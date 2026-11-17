@@ -1,0 +1,456 @@
+/* ============================================================
+   core.js —— 引擎无关的基础设施层
+   数学 / 随机 / 输入 / 相机 / 音效 / 粒子 / 存档 / 测试
+   全部手写，不依赖任何引擎或第三方库
+   ============================================================ */
+(function (window) {
+  'use strict';
+
+  var G = window.G || (window.G = {});
+
+  G.VERSION = '0.1.0';
+  G.TILE = 32;
+  G.VIEW_W = 960;
+  G.VIEW_H = 540;
+
+  /* ------------------------------------------------------------
+     数学
+     ------------------------------------------------------------ */
+  G.clamp = function (v, a, b) { return v < a ? a : (v > b ? b : v); };
+  G.lerp = function (a, b, t) { return a + (b - a) * t; };
+  G.len = function (x, y) { return Math.sqrt(x * x + y * y); };
+  G.dist = function (ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+  G.norm = function (x, y) {
+    var l = G.len(x, y);
+    if (l < 0.00001) return { x: 0, y: 0 };
+    return { x: x / l, y: y / l };
+  };
+  G.angleDiff = function (a, b) {
+    var d = (b - a) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  };
+
+  /* mulberry32：小而稳定的确定性伪随机，用于地图生成与掉落重放 */
+  G.mulberry32 = function (seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  /* 二维哈希，用于瓦片装饰的确定性抖动 */
+  G.hash2 = function (x, y, seed) {
+    var h = (x * 374761393 + y * 668265263 + (seed || 0) * 1442695040888963407) >>> 0;
+    h = (h ^ (h >>> 13)) >>> 0;
+    h = Math.imul(h, 1274126177) >>> 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+
+  /* ------------------------------------------------------------
+     输入
+     ------------------------------------------------------------ */
+  var KEYMAP = {
+    KeyW: 'up', ArrowUp: 'up',
+    KeyS: 'down', ArrowDown: 'down',
+    KeyA: 'left', ArrowLeft: 'left',
+    KeyD: 'right', ArrowRight: 'right',
+    KeyJ: 'attack', KeyK: 'attack', Space: 'attack',
+    ShiftLeft: 'dash', ShiftRight: 'dash',
+    KeyE: 'interact', KeyB: 'inventory',
+    Enter: 'confirm',
+    Escape: 'pause', KeyP: 'pause',
+    KeyR: 'restart'
+  };
+  var PREVENT = { up: 1, down: 1, left: 1, right: 1, attack: 1, dash: 1 };
+
+  var held = Object.create(null);
+  var fresh = Object.create(null);
+
+  G.Input = {
+    init: function () {
+      window.addEventListener('keydown', function (e) {
+        var act = KEYMAP[e.code] || KEYMAP[e.key];
+        if (!act) return;
+        if (PREVENT[act]) e.preventDefault();
+        if (!held[act]) fresh[act] = true;
+        held[act] = true;
+      }, { passive: false });
+
+      window.addEventListener('keyup', function (e) {
+        var act = KEYMAP[e.code] || KEYMAP[e.key];
+        if (!act) return;
+        held[act] = false;
+      });
+
+      window.addEventListener('blur', function () {
+        held = Object.create(null);
+        fresh = Object.create(null);
+      });
+    },
+    down: function (a) { return !!held[a]; },
+    pressed: function (a) { return !!fresh[a]; },
+    /* 消费一次按下：只清掉"本帧新按下"的边沿。
+       held 保持不动 —— 否则键盘自动重复（keydown repeat）会把它重新点亮，
+       变成按住不放就连续触发。剧情层用它防止同一次按键被两处逻辑各吃一遍。 */
+    consume: function (a) { fresh[a] = false; },
+    endFrame: function () { fresh = Object.create(null); },
+    clear: function () { held = Object.create(null); fresh = Object.create(null); },
+    axis: function () {
+      return {
+        x: (held.right ? 1 : 0) - (held.left ? 1 : 0),
+        y: (held.down ? 1 : 0) - (held.up ? 1 : 0)
+      };
+    }
+  };
+
+  /* ------------------------------------------------------------
+     音效：WebAudio 现场合成，无音频文件
+     ------------------------------------------------------------ */
+  G.Audio = {
+    ctx: null,
+    master: null,
+    volume: 0.55,
+    ready: false,
+
+    unlock: function () {
+      if (this.ready) return;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try {
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = this.volume * 0.45;
+        this.master.connect(this.ctx.destination);
+        this.ready = true;
+      } catch (err) {
+        this.ready = false;
+      }
+    },
+
+    setVolume: function (v) {
+      this.volume = G.clamp(v, 0, 1);
+      if (this.master) this.master.gain.value = this.volume * 0.45;
+    },
+
+    blip: function (freq, dur, type, gain, slideTo) {
+      if (!this.ready) return;
+      try {
+        var t = this.ctx.currentTime;
+        var osc = this.ctx.createOscillator();
+        var env = this.ctx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t + dur);
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.exponentialRampToValueAtTime(gain || 0.14, t + Math.min(0.02, dur * 0.3));
+        env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(env);
+        env.connect(this.master);
+        osc.start(t);
+        osc.stop(t + dur + 0.02);
+      } catch (err) { /* 音频不可用时静默降级 */ }
+    },
+
+    play: function (name) {
+      switch (name) {
+        case 'hit': this.blip(210, 0.1, 'square', 0.12, 90); break;
+        case 'crit': this.blip(520, 0.14, 'square', 0.14, 140); break;
+        case 'hurt': this.blip(150, 0.22, 'sawtooth', 0.16, 60); break;
+        case 'dash': this.blip(420, 0.13, 'sine', 0.08, 760); break;
+        case 'kill': this.blip(300, 0.18, 'triangle', 0.1, 120); break;
+        case 'coin': this.blip(880, 0.09, 'triangle', 0.1, 1320); break;
+        case 'heal': this.blip(620, 0.22, 'sine', 0.11, 940); break;
+        case 'portal': this.blip(240, 0.5, 'sine', 0.12, 720); break;
+        case 'shoot': this.blip(340, 0.1, 'sawtooth', 0.07, 220); break;
+        case 'start': this.blip(300, 0.3, 'sine', 0.1, 620); break;
+        case 'over': this.blip(220, 0.6, 'sawtooth', 0.12, 70); break;
+        /* 剧情用音效：不加新素材，还是同一条 blip 合成管线 */
+        case 'pickup': this.blip(660, 0.16, 'triangle', 0.09, 990); break;
+        case 'door': this.blip(120, 0.42, 'sawtooth', 0.09, 74); break;
+        case 'thud': this.blip(90, 0.34, 'square', 0.13, 46); break;
+        case 'whisper': this.blip(300, 0.5, 'sine', 0.05, 176); break;
+        default: break;
+      }
+    }
+  };
+
+  /* ------------------------------------------------------------
+     相机：平滑跟随 + 边界钳制 + 屏幕震动
+     ------------------------------------------------------------ */
+  G.Camera = {
+    x: 0, y: 0,
+    shake: 0,
+    ox: 0, oy: 0,
+
+    follow: function (tx, ty, dt, world) {
+      var k = 1 - Math.exp(-9 * dt);
+      this.x = G.lerp(this.x, tx - G.VIEW_W / 2, k);
+      this.y = G.lerp(this.y, ty - G.VIEW_H / 2, k);
+      this.clampTo(world);
+    },
+
+    snapTo: function (tx, ty, world) {
+      this.x = tx - G.VIEW_W / 2;
+      this.y = ty - G.VIEW_H / 2;
+      this.clampTo(world);
+      if (G.Render3D && G.Render3D.snap) G.Render3D.snap(tx, ty);
+    },
+
+    clampTo: function (world) {
+      if (!world) return;
+      var mw = world.pixelW, mh = world.pixelH;
+      this.x = mw > G.VIEW_W ? G.clamp(this.x, 0, mw - G.VIEW_W) : (mw - G.VIEW_W) / 2;
+      this.y = mh > G.VIEW_H ? G.clamp(this.y, 0, mh - G.VIEW_H) : (mh - G.VIEW_H) / 2;
+    },
+
+    kick: function (amt) { this.shake = Math.min(20, this.shake + amt); },
+
+    update: function (dt) {
+      this.shake *= Math.exp(-8 * dt);
+      if (this.shake < 0.12) this.shake = 0;
+      this.ox = (Math.random() - 0.5) * this.shake * 2;
+      this.oy = (Math.random() - 0.5) * this.shake * 2;
+    }
+  };
+
+  /* ------------------------------------------------------------
+     特效：粒子 + 飘字
+     ------------------------------------------------------------ */
+  var parts = [];
+  var floats = [];
+
+  /* 颜色字符串 → 数值分量，供 3D 粒子直接叠加到像素缓冲 */
+  function colorRGB(str) {
+    var out = { r: 240, g: 201, b: 135 };
+    if (!str || typeof str !== 'string') return out;
+    var s = str.trim();
+    if (s.charAt(0) === '#') {
+      var hx = s.slice(1);
+      if (hx.length === 3) hx = hx[0] + hx[0] + hx[1] + hx[1] + hx[2] + hx[2];
+      if (hx.length >= 6) {
+        out.r = parseInt(hx.slice(0, 2), 16) || 0;
+        out.g = parseInt(hx.slice(2, 4), 16) || 0;
+        out.b = parseInt(hx.slice(4, 6), 16) || 0;
+      }
+      return out;
+    }
+    var m = s.match(/(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/);
+    if (m) {
+      out.r = G.clamp(parseFloat(m[1]) || 0, 0, 255);
+      out.g = G.clamp(parseFloat(m[2]) || 0, 0, 255);
+      out.b = G.clamp(parseFloat(m[3]) || 0, 0, 255);
+    }
+    return out;
+  }
+
+  G.FX = {
+    reset: function () { parts.length = 0; floats.length = 0; },
+
+    /* 供 3D 渲染器读取（粒子在世界空间，带独立高度） */
+    items: function () { return parts; },
+    floating: function () { return floats; },
+
+    burst: function (x, y, count, color, speed, size) {
+      var rgb = colorRGB(color);
+      for (var i = 0; i < count; i++) {
+        var a = Math.random() * Math.PI * 2;
+        var s = (speed || 120) * (0.35 + Math.random() * 0.85);
+        parts.push({
+          x: x, y: y,
+          z: 6 + Math.random() * 20,
+          vx: Math.cos(a) * s,
+          vy: Math.sin(a) * s,
+          vz: 14 + Math.random() * 26,
+          life: 0.35 + Math.random() * 0.45,
+          max: 0.8,
+          size: (size || 3) * (0.6 + Math.random() * 0.9),
+          color: color || '#f0c987',
+          r: rgb.r, g: rgb.g, b: rgb.b,
+          drag: 3.2
+        });
+      }
+    },
+
+    num: function (x, y, text, color) {
+      floats.push({
+        x: x + (Math.random() - 0.5) * 8,
+        y: y - 6,
+        text: String(text),
+        color: color || '#ffffff',
+        life: 0.75,
+        max: 0.75,
+        vy: -52
+      });
+    },
+
+    update: function (dt) {
+      var i, p;
+      for (i = parts.length - 1; i >= 0; i--) {
+        p = parts[i];
+        p.life -= dt;
+        if (p.life <= 0) { parts.splice(i, 1); continue; }
+        var d = Math.exp(-p.drag * dt);
+        p.vx *= d;
+        p.vy *= d;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vz *= Math.exp(-2.2 * dt);
+        p.z += p.vz * dt;
+        if (p.z < 1) { p.z = 1; p.vz = 0; }
+      }
+      for (i = floats.length - 1; i >= 0; i--) {
+        var f = floats[i];
+        f.life -= dt;
+        if (f.life <= 0) { floats.splice(i, 1); continue; }
+        f.y += f.vy * dt;
+        f.vy *= Math.exp(-2.4 * dt);
+      }
+    },
+
+    draw: function (ctx) {
+      var i, p;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < parts.length; i++) {
+        p = parts[i];
+        ctx.globalAlpha = G.clamp(p.life / p.max, 0, 1) * 0.9;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (i = 0; i < floats.length; i++) {
+        var f = floats[i];
+        var t = G.clamp(f.life / f.max, 0, 1);
+        ctx.globalAlpha = t;
+        ctx.font = '700 14px "Segoe UI", "Microsoft YaHei", sans-serif';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(6,9,14,0.85)';
+        ctx.strokeText(f.text, f.x, f.y);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
+      }
+      ctx.restore();
+    },
+
+    count: function () { return parts.length + floats.length; }
+  };
+
+  /* ------------------------------------------------------------
+     存档：localStorage，带降级
+     ------------------------------------------------------------ */
+  G.Save = {
+    KEY: 'crow5.dungeon.save.v1',
+
+    defaults: function () {
+      return {
+        best: 0, coins: 0, runs: 0, volume: 0.55, difficulty: 'normal',
+        // 剧情进度：跨局保留。地牢每局重来，故事不会重来。
+        story: { flags: {}, seen: {} }
+      };
+    },
+
+    read: function () {
+      var base = this.defaults();
+      try {
+        var raw = window.localStorage.getItem(this.KEY);
+        if (!raw) return base;
+        var o = JSON.parse(raw);
+        for (var k in base) {
+          if (Object.prototype.hasOwnProperty.call(base, k) && o && o[k] !== undefined && o[k] !== null) {
+            base[k] = o[k];
+          }
+        }
+      } catch (err) { /* 无 localStorage（file:// 或隐私模式）时退回默认值 */ }
+      return base;
+    },
+
+    write: function (data) {
+      try {
+        window.localStorage.setItem(this.KEY, JSON.stringify(data));
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+  };
+
+  /* ------------------------------------------------------------
+     自检：纯逻辑断言，可在 test/selftest.html 中独立运行
+     ------------------------------------------------------------ */
+  G.Test = {
+    run: function () {
+      var out = [];
+      function ok(name, cond, detail) {
+        out.push({ name: name, pass: !!cond, detail: detail || '' });
+      }
+
+      ok('clamp 边界', G.clamp(-5, 0, 10) === 0 && G.clamp(50, 0, 10) === 10 && G.clamp(5, 0, 10) === 5);
+      ok('lerp 中点', Math.abs(G.lerp(0, 100, 0.25) - 25) < 1e-9);
+      ok('dist 3-4-5', Math.abs(G.dist(0, 0, 3, 4) - 5) < 1e-9);
+      ok('angleDiff 环绕', Math.abs(G.angleDiff(Math.PI * 0.95, -Math.PI * 0.95) - 0.1 * Math.PI) < 1e-6);
+
+      var r1 = G.mulberry32(12345), r2 = G.mulberry32(12345);
+      var same = true;
+      for (var i = 0; i < 50; i++) if (r1() !== r2()) { same = false; break; }
+      ok('随机数可复现', same);
+
+      var rr = G.mulberry32(999);
+      var inRange = true;
+      for (var j = 0; j < 500; j++) {
+        var v = rr();
+        if (!(v >= 0 && v < 1)) { inRange = false; break; }
+      }
+      ok('随机数落在 [0,1)', inRange);
+
+      // 世界生成
+      var W = G.World;
+      W.generate(20261116, 1);
+      var floors = 0;
+      for (var t = 0; t < W.grid.length; t++) if (W.grid[t] === 0) floors++;
+      ok('地图生成出可行走区域', floors > 500, 'floor tiles=' + floors);
+      ok('地图边界为墙', W.isWall(0, 0) && W.isWall(W.W - 1, W.H - 1) && W.isWall(-1, 5));
+      ok('房间数量合理', W.rooms.length >= 5, 'rooms=' + W.rooms.length);
+
+      // 碰撞求解：把圆心塞进墙里，应被推出
+      var r = W.rooms[0];
+      var wx = (r.x - 1) * G.TILE + G.TILE / 2;
+      var wy = (r.y + 1) * G.TILE + G.TILE / 2;
+      var res = W.resolveCircle(wx, wy, 11);
+      ok('碰撞求解把实体推出墙体', !W.isWall(Math.floor(res.x / G.TILE), Math.floor(res.y / G.TILE)),
+        'res=' + Math.round(res.x) + ',' + Math.round(res.y));
+
+      // 数值公式
+      var e1 = G.createEnemy('slime', 1);
+      var e2 = G.createEnemy('slime', 10);
+      ok('敌人属性随层数成长', e2.maxHp > e1.maxHp, e1.maxHp + ' -> ' + e2.maxHp);
+      ok('敌人半径为正', e1.r > 0 && e2.r > 0);
+
+      var p = G.createPlayer(100, 100);
+      ok('玩家初始血量', p.hp === p.maxHp && p.maxHp > 0, 'hp=' + p.hp);
+
+      // 存档序列化
+      var d = G.Save.defaults();
+      var round = JSON.parse(JSON.stringify(d));
+      ok('存档结构可序列化', round.best === 0 && round.difficulty === 'normal');
+
+      var pass = 0;
+      for (var k = 0; k < out.length; k++) if (out[k].pass) pass++;
+      return { total: out.length, pass: pass, cases: out };
+    }
+  };
+})(window);

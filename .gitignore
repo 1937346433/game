@@ -1,0 +1,395 @@
+# ============================================================
+# .gitignore —— 深渊回响 / Crow5
+#
+# 组织方式：按"类别"分组，每组一段注释。项目新增技术栈时，
+# 按类别往里追加即可，不必重排整个文件。
+#
+# 规则速记：
+#   foo/     忽略整个目录（含其子目录）
+#   /foo     只忽略仓库根下的 foo
+#   *.log    任意层级的匹配
+#   !foo     取消忽略（例外必须写在对应忽略规则之后）
+#   #        只有行首的 # 才是注释；行尾 "#" 会被当成路径的一部分
+#   尾随空格会被视为路径的一部分，别在行尾留空格
+# ============================================================
+
+
+# ------------------------------------------------------------
+# 1. 依赖与包管理器
+# ------------------------------------------------------------
+node_modules/
+bower_components/
+jspm_packages/
+.pnp
+.pnp.*
+.pnpm-store/
+.npm/
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
+# PHP(composer) / Go 拉取的第三方代码
+vendor/
+
+
+# ------------------------------------------------------------
+# 2. 构建产物与打包输出
+# ------------------------------------------------------------
+dist/
+dist-ssr/
+build/
+builds/
+out/
+output/
+target/
+lib-cov/
+.next/
+.nuxt/
+.svelte-kit/
+.output/
+.nitro/
+.vercel/
+.netlify/
+.firebase/
+.parcel-cache/
+.webpack/
+.rollup.cache/
+.vite/
+.turbo/
+.nx/
+storybook-static/
+public/build/
+public/hot
+*.tsbuildinfo
+*.bundle.js
+*.bundle.css
+
+
+# ------------------------------------------------------------
+# 3. 缓存 / 临时文件
+# ------------------------------------------------------------
+.cache/
+.cache-loader/
+.tmp/
+tmp/
+temp/
+.temp/
+.sass-cache/
+*.tmp
+*.temp
+*.bak
+*.backup
+*.old
+*.orig
+*.rej
+*.pid
+*.pid.lock
+*.seed
+.eslintcache
+.stylelintcache
+.nyc_output/
+coverage/
+coverage-final.json
+lcov.info
+
+
+# ------------------------------------------------------------
+# 4. 日志
+# ------------------------------------------------------------
+*.log
+logs/
+log/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.rush/temp/
+
+
+# ------------------------------------------------------------
+# 5. 测试输出
+# ------------------------------------------------------------
+test-results/
+test-report/
+playwright-report/
+blob-report/
+.playwright/
+.cypress/videos/
+.cypress/screenshots/
+junit.xml
+*.lcov
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+
+
+# ------------------------------------------------------------
+# 6. 操作系统生成文件
+# ------------------------------------------------------------
+# macOS
+.DS_Store
+.DS_Store?
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+Icon?
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+*.stackdump
+# Linux
+.directory
+.Trash-*
+.nfs*
+
+
+# ------------------------------------------------------------
+# 7. 编辑器与 IDE
+# ------------------------------------------------------------
+# VS Code：默认忽略目录内全部内容。
+# 若想共享调试配置/推荐扩展，把下面两行取消注释即可（用 .vscode/* 而非
+# .vscode/，因为被整体排除的目录里的文件无法再被 ! 召回）。
+.vscode/*
+# !.vscode/settings.json
+# !.vscode/extensions.json
+
+# JetBrains 全家桶
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Vim / Emacs
+*.swp
+*.swo
+*.swn
+*~
+\#*\#
+.\#*
+
+# Sublime / VSCodium / Fleet / Zed
+*.sublime-workspace
+*.sublime-project
+*.code-workspace
+.history/
+.fleet/
+.zed/
+.localhistory/
+
+# Eclipse / NetBeans
+.project
+.classpath
+.factorypath
+.settings/
+nbproject/private/
+nbbuild/
+
+
+# ------------------------------------------------------------
+# 8. 环境变量 / 敏感配置
+# ------------------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+*.local
+*.local.*
+!*.local.example
+.envrc
+.direnv/
+secrets/
+secrets.json
+secrets.yml
+secrets.yaml
+secrets.toml
+secrets.ini
+!secrets.example.*
+# 证书与密钥（绝对不要进仓库）
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+.htpasswd
+.pypirc
+.aws/
+.gcloud/
+.azure/
+
+
+# ------------------------------------------------------------
+# 9. 各语言 / 运行时
+# ------------------------------------------------------------
+# --- JavaScript / TypeScript ---
+*.js.map
+*.css.map
+.npm-cache/
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+develop-eggs/
+downloads/
+eggs/
+.eggs/
+parts/
+sdist/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+venv/
+.venv/
+env/
+ENV/
+.python-version
+# --- Java / Kotlin / Gradle ---
+*.class
+*.war
+*.ear
+*.nar
+.gradle/
+gradle-app.setting
+hs_err_pid*
+replay_pid*
+# --- C / C++ ---
+*.o
+*.obj
+*.lo
+*.la
+*.a
+*.lib
+*.dll
+*.dylib
+*.dylib.*
+*.exe
+*.out
+*.app
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.gch
+*.pch
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+compile_commands.json
+# --- C# / .NET ---
+[Bb]in/
+[Oo]bj/
+*.user
+*.userprefs
+*.suo
+*.userosscache
+*.sln.docstates
+*.csproj.user
+packages/
+TestResults/
+.vs/
+# --- Unity ---
+[Ll]ibrary/
+[Tt]emp/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Pp]roject[Ss]ettings/
+*.unityproj
+*.csproj
+*.pidb
+*.booproj
+*.svd
+*.apk
+*.aab
+sysinfo.txt
+# --- Godot ---
+.godot/
+.import/
+*.translation
+# --- Unreal ---
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+*.sln.DotSettings.user
+# --- Go ---
+*.test
+*.prof
+*.coverprofile
+go.work.sum
+# --- Rust ---
+**/*.rs.bk
+# --- Ruby / PHP ---
+.bundle/
+.php-cs-fixer.cache
+.phpunit.result.cache
+# --- Dart / Flutter ---
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.g.dart
+# --- Swift / Xcode ---
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.hmap
+*.ipa
+
+
+# ------------------------------------------------------------
+# 10. 杂项 / 归档
+# ------------------------------------------------------------
+*.zip
+*.tar
+*.tar.gz
+*.7z
+*.rar
+*.iso
+*.dmg
+*.pkg
+
+
+# ============================================================
+# 11. 本项目专用（Crow5 · 零依赖静态前端）
+# ------------------------------------------------------------
+# 临时验证目录（曾用于放 selftest 副本，不应入库）
+.tmp-verify/
+
+# 个人化的编辑器/助手本地配置与日志。
+# 注意：.claude/launch.json 与 .claude/serve.ps1 是本项目唯一的
+# 工具链（静态服务器），必须保持被跟踪 —— 所以只忽略下面三项。
+.claude/settings.local.json
+.claude/*.local.json
+.claude/logs/
+
+# 截图流水线的中间产物。
+# doc/ 下已定稿的 shot-*.png 是文档的一部分，需要入库，这里不忽略。
+doc/*.tmp
+doc/_raw/
+doc/tmp/
+
+# 将来引入 npm / 构建时预留（当前纯静态，用不到）
+# node_modules/
+# project/frontend/dist/
+# project/frontend/build/

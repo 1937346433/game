@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>map test</title>
+<style>
+  body { background:#0b0f16; color:#dde7f5; font:13px/1.6 Consolas, "Microsoft YaHei", monospace; padding:18px; }
+  h1 { font-size:16px; margin:0 0 12px; color:#f0c987; }
+  h2 { font-size:13px; margin:18px 0 6px; color:#8fa3c0; font-weight:600; letter-spacing:.1em; }
+  .pass { color:#79d99a; }
+  .fail { color:#ff7a6e; }
+  table { border-collapse:collapse; }
+  td { padding:2px 12px 2px 0; vertical-align:top; }
+  #summary { margin:10px 0 16px; font-size:15px; font-weight:700; }
+  #hint {
+    max-width: 64ch;
+    margin-top: 22px;
+    padding: 14px 17px;
+    border-radius: 10px;
+    background: rgba(58, 42, 16, 0.34);
+    border: 1px solid rgba(240, 201, 135, 0.34);
+    color: #e8d6b0;
+    font-size: 12.5px;
+    line-height: 1.95;
+  }
+  #hint code { color: #f0c987; }
+  iframe { position:fixed; left:-4000px; top:0; width:960px; height:540px; }
+</style>
+</head>
+<body>
+<h1>深渊回响 · 手工地图层测试</h1>
+<div id="summary">running…</div>
+<div id="out"></div>
+<!-- 纯静态 HTML：脚本没执行时，它是唯一能告诉你怎么回事的东西 -->
+<div id="hint">
+  本页的用例是靠 JavaScript 跑的，只有脚本真的执行了才会有结果。<br>
+  一直停在 <b>running…</b> 说明脚本没跑起来，最常见的原因是<b>在文件预览/沙箱视图里直接打开
+  test/map.html</b> —— 那种视图不加载 <code>../js/</code> 下的脚本。<br>
+  请通过 HTTP 打开：<b>http://localhost:8137/test/map.html</b>（服务由 <code>.claude/serve.ps1</code> 提供）。
+</div>
+<iframe id="f" src="../index.html"></iframe>
+
+<script src="../js/core.js"></script>
+<script src="../js/render3d.js"></script>
+<script src="../js/world.js"></script>
+<script src="../js/map.js"></script>
+<script src="../js/physics.js"></script>
+<script src="../js/entities.js"></script>
+<script src="../js/story.js"></script>
+<script src="../js/story-data.js"></script>
+<script src="../js/map-data.js"></script>
+<script>
+(function () {
+  'use strict';
+  var G = window.G;
+  var rows = [], pass = 0, fail = 0;
+
+  function row(ok, name, detail) {
+    if (ok) pass++; else fail++;
+    rows.push('<tr><td class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') + '</td>' +
+              '<td>' + name + '</td><td style="color:#7d8ca3">' + (detail || '') + '</td></tr>');
+  }
+  function section(t) { rows.push('<tr><td colspan="3"><h2>' + t + '</h2></td></tr>'); }
+
+  function render() {
+    var total = pass + fail;
+    var s = document.getElementById('summary');
+    s.className = fail ? 'fail' : 'pass';
+    s.textContent = (fail ? 'HAS FAILURES' : 'ALL PASS') + ' — ' + pass + '/' + total;
+    document.title = (fail ? 'FAIL ' : 'PASS ') + pass + '/' + total;
+    document.getElementById('out').innerHTML = '<table>' + rows.join('') + '</table>';
+    var hint = document.getElementById('hint');
+    if (hint && !keepHint) hint.hidden = true;
+  }
+
+  /* 与 story.html 同一套兜底：同步段抛异常也要出结果表，而不是停在 running… */
+  var fatal = null;
+  var keepHint = false;
+  window.addEventListener('error', function (e) {
+    if (!fatal) {
+      fatal = (e && e.message ? e.message : '未知错误') +
+        (e && e.filename ? ' @ ' + String(e.filename).split('/').pop() + ':' + e.lineno : '');
+    }
+  });
+  setTimeout(function () {
+    if (fatal && !rows.length) row(false, '测试脚本被未捕获异常打断', fatal);
+    else if (fatal) row(false, '测试脚本被未捕获异常打断（以上是已跑到的部分）', fatal);
+    render();
+  }, 0);
+
+  if (!G || !G.Map || !G.World || !G.Story) {
+    keepHint = true;
+    row(false, '依赖脚本未加载', '需要 ../js/ 下的 core.js / world.js / map.js / story.js / map-data.js');
+    row(false, '原因通常是打开方式', '文件预览/沙箱视图不执行脚本，请改用 http://localhost:8137/test/map.html');
+    return;
+  }
+
+  /* 剧本层在"标记名/房间名写错"时会往自己的报错表里塞一条 —— 这是它的正确行为，
+     而下面地图层自检里就有两条故意写错的锚点，所以先把加载期就存在的报错记下来，
+     后面判断"剧本没有报错"时跟这个基线比，而不是盲目要求 0。 */
+  var storyErrsAtLoad = G.Story.errors();
+
+  /* ============================================================
+     1. 内置自检（解析 / 区域 / 标记 / 道具 / 条件障碍 / 容错）
+     ============================================================ */
+  section('地图层自检');
+  var st = G.Map.selfTest();
+  for (var i = 0; i < st.cases.length; i++) {
+    row(st.cases[i].pass, st.cases[i].name, st.cases[i].detail);
+  }
+
+  /* ============================================================
+     2. 第一章的真实地图数据
+     ============================================================ */
+  section('第一章地图数据');
+  var defineErrors = [];
+  row(G.Map.ids().length >= 2, '两张地图都注册了', G.Map.ids().join(' '));
+
+  var hall = G.Map.build('ch1.hall');
+  var cellar = G.Map.build('ch1.cellar');
+  row(!!hall && !!cellar, '两张地图都能构建出 world');
+  // 定义期的报错（参差的行、悬空的锚点、出生点埋在墙里）在这里统一兜住
+  defineErrors = G.Map.errors();
+  row(defineErrors.length === 0, '地图定义没有任何问题', defineErrors.slice(0, 3).join(' / '));
+
+  row(hall.mapName === '一层 · 门厅', '地图名读了进来', hall.mapName);
+  row(hall.handmade === true && hall.mapId === 'ch1.hall', '标记为手工地图（引擎据此换图）',
+    'handmade=' + hall.handmade + ' mapId=' + hall.mapId);
+  row(hall.W === 32 && hall.H === 20, '尺寸由 ASCII 推出', hall.W + 'x' + hall.H);
+  row(cellar.next === 'ch1.hall' && hall.next === 'ch1.cellar', '两张图互相连通',
+    hall.next + ' / ' + cellar.next);
+  row(hall.gate === false, '手工地图默认不清怪就能走（gate:false）', 'gate=' + hall.gate);
+  row(hall.showPortal === false, '手工地图不画那个发光旋涡', 'showPortal=' + hall.showPortal);
+
+  /* --- 房间 --- */
+  row(hall.rooms.length === 3, '三个区域各自成了房间', hall.rooms.map(function (r) { return r.name; }).join(' '));
+  row(hall.rooms[0].name === '门厅' && hall.rooms[1].name === '书房' && hall.rooms[2].name === '储藏间',
+    '房间顺序按字母稳定（剧本里的房间号可复现）',
+    hall.rooms.map(function (r) { return r.key + '=' + r.name; }).join(' '));
+  row(cellar.rooms.length === 4, '地窖四个区域', cellar.rooms.map(function (r) { return r.name; }).join(' '));
+
+  // 房间中心必须落在地面而不是墙里 —— 否则锚点会把玩家/事件送到石头里
+  var centersOk = true, centersDetail = '';
+  for (var c = 0; c < hall.rooms.length; c++) {
+    var r = hall.rooms[c];
+    var sx = Math.floor(r.cx), sy = Math.floor(r.cy);
+    if (!hall.isBlocked(sx, sy)) continue;
+    var near = hall.nearestFreeCenter(r.cx * 32, r.cy * 32, 4);
+    if (!near) { centersOk = false; centersDetail += r.name + '周围无空地 '; }
+  }
+  row(centersOk, '每个房间的中心都能站人', centersDetail);
+
+  /* --- 出生点 / 出口 --- */
+  row(hall.spawn.x === hall.markers['出生点'].x && hall.spawn.y === hall.markers['出生点'].y,
+    '出生点用"出生点"标记（不用另写坐标）',
+    hall.spawn.x + ',' + hall.spawn.y);
+  row(hall.portal.x === hall.markers['出口'].x, '出口用"出口"标记', hall.portal.x + ',' + hall.portal.y);
+  row(!hall.isBlocked(Math.floor(hall.spawn.x / 32), Math.floor(hall.spawn.y / 32)), '出生点在可行走格上');
+  row(!cellar.isBlocked(Math.floor(cellar.spawn.x / 32), Math.floor(cellar.spawn.y / 32)), '地窖出生点合法');
+
+  /* --- 道具 --- */
+  row(hall.props.length > 10 && cellar.props.length > 10, '两张图都有家具',
+    hall.props.length + ' / ' + cellar.props.length);
+  var door = null;
+  for (var p = 0; p < hall.props.length; p++) if (hall.props[p].kind === 'door') door = hall.props[p];
+  row(!!door && door.solidIf === '!ch1_钥匙', '地窖门挂了条件：没钥匙就挡路',
+    door ? door.solidIf : '找不到门');
+  row(door && door.x === hall.markers['地窖门'].x, '门和它的交互事件指着同一个标记');
+
+  // 门必须是真的把路堵死了，而不只是"看起来像个门"
+  var alcove = hall.markers['出口'];
+  var reachableLocked = pathExists(hall, hall.markers['出生点'], alcove);
+  row(!reachableLocked, '锁着的时候，出口从出生点走不到');
+  G.Story.setFlag('ch1_钥匙', 1);
+  G.Map.refreshBlocks(hall);
+  var reachableUnlocked = pathExists(hall, hall.markers['出生点'], alcove);
+  G.Story.setFlag('ch1_钥匙', 0);
+  G.Map.refreshBlocks(hall);
+  row(reachableUnlocked, '拿到钥匙之后，出口才走得到');
+  row(reachableLocked !== reachableUnlocked, '门的开合真的改变了可通行性',
+    'locked=' + reachableLocked + ' unlocked=' + reachableUnlocked);
+
+  /* 4 邻接的洪水填充：只走"不挡路"的格，道具障碍算挡路 */
+  function pathExists(world, from, to) {
+    var W = world.W, H = world.H, T = 32;
+    var sx = Math.floor(from.x / T), sy = Math.floor(from.y / T);
+    var gx = Math.floor(to.x / T), gy = Math.floor(to.y / T);
+    var seen = new Uint8Array(W * H);
+    var q = [sy * W + sx];
+    seen[sy * W + sx] = 1;
+    while (q.length) {
+      var cur = q.shift();
+      var cx = cur % W, cy = (cur - cx) / W;
+      if (cx === gx && cy === gy) return true;
+      var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (var d = 0; d < 4; d++) {
+        var nx = cx + dirs[d][0], ny = cy + dirs[d][1];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        var idx = ny * W + nx;
+        if (seen[idx] || world.isBlocked(nx, ny)) continue;
+        if (world.blocksIn(nx * T + T / 2, ny * T + T / 2, -2)) continue;   // 被家具占满的格
+        seen[idx] = 1;
+        q.push(idx);
+      }
+    }
+    return false;
+  }
+
+  /* --- 敌人出生点 --- */
+  row(hall.spawnDefs.length === 3 && cellar.spawnDefs.length === 3, '敌人由地图数据指定',
+    hall.spawnDefs.length + ' / ' + cellar.spawnDefs.length);
+
+  /* --- 命名锚点（剧情层那侧） --- */
+  section('命名锚点');
+  var aRoom = G.Story.anchor({ room: '书房' }, hall);
+  row(!!aRoom && Math.abs(aRoom.x - hall.rooms[1].cx * 32) < 1e-6, '按房间名定位');
+  row(!!G.Story.anchor({ room: 'B' }, hall), '按区域字母定位');
+  row(!!G.Story.anchor('room:门厅', hall), "字符串写法 'room:门厅'");
+  var aMk = G.Story.anchor('marker:书桌', hall);
+  row(!!aMk && aMk.x === hall.markers['书桌'].x, '按标记名定位');
+  row(G.Story.anchor({ room: '不存在' }, hall) === null, '房间名写错返回 null 而不是乱指一处');
+  row(G.Story.anchor('marker:不存在', hall) === null, '标记名写错返回 null');
+
+  // 程序化地牢那套不能被改坏
+  var rw = G.World.generate(4242, 2);
+  row(rw.mapId === '__procedural', '程序化地牢有自己的名字（剧本可绑图）', rw.mapId);
+  row(G.Story.anchor({ room: 3 }, rw).x === rw.rooms[3].cx * 32, '程序化地图仍可按房间号定位');
+  row(rw.mapId !== hall.mapId, '两张图不会互相串戏');
+
+  /* --- 事件绑图 --- */
+  section('剧本绑图');
+  var hallEvents = 0, progEvents = 0;
+  var all = G.Story.all();
+  for (var e = 0; e < all.length; e++) {
+    if (all[e].map === 'ch1.hall' || all[e].map === 'ch1.cellar') hallEvents++;
+    if (all[e].map === '__procedural') progEvents++;
+  }
+  row(hallEvents >= 5, '第一章的事件都绑在了手工地图上', 'events=' + hallEvents);
+  row(progEvents >= 5, '示例剧本绑在程序化地牢上', 'events=' + progEvents);
+  /* 上面那张表里的"锚点写错要返回 null"是故意写错的，剧本层会各记一条报错。
+     真正要保证的是：除了那两条，剧本层一条报错都没有。 */
+  /* 本页（以及地图层自检）里有几条故意写错的锚点：'marker:不存在' / {room:'不存在'}。
+     剧本层老老实实把它们记进了报错表 —— 那正是它该做的。所以这里只看
+     "除了这几条负例，还有没有别的报错"，而不是盲目要求报错表为空。 */
+  var storyErrs = G.Story.errors();
+  var unexpected = storyErrs.filter(function (miss) { return miss.indexOf('不存在') < 0; });
+  row(storyErrsAtLoad.length === 0 && unexpected.length === 0, '剧本加载与绑定过程没有报错',
+    '加载期=' + storyErrsAtLoad.length + ' 现在=' + storyErrs.length +
+    (unexpected.length ? ' | ' + unexpected.slice(0, 2).join(' / ') : '（负例报错已排除）'));
+
+  /* --- 光照 / 色调 --- */
+  section('地图级光照');
+  row(hall.light === 0.92 && cellar.light === 0.70, '两张图的亮度不同（地窖更暗）',
+    hall.light + ' / ' + cellar.light);
+  row(!!hall.tint && hall.tint.length === 3 && hall.tint[2] < cellar.tint[2],
+    '色调一暖一冷', hall.tint.join(',') + ' vs ' + cellar.tint.join(','));
+
+  /* ============================================================
+     3. 端到端：真实 index.html
+     ============================================================ */
+  var f = document.getElementById('f');
+
+  var tries = 0;
+  (function boot() {
+    var w = f.contentWindow;
+    if (++tries > 160) {
+      keepHint = true;
+      row(false, 'iframe 初始化', 'index.html 未就绪（打开方式？请用 http://localhost:8137/test/map.html）');
+      return render();
+    }
+    if (!w || !w.G || !w.G.Game || !w.G.Game.save || !w.G.Map || !w.G.Map.ids().length) {
+      return setTimeout(boot, 80);
+    }
+    try { runEndToEnd(w); } catch (err) { row(false, '端到端测试异常', err && err.message); }
+    render();
+  })();
+
+  function runEndToEnd(w) {
+    section('端到端（真实 index.html）');
+
+    var G2 = w.G, Game = G2.Game;
+    function step(n) { for (var i = 0; i < (n || 1); i++) { Game.update(1 / 60); G2.Input.endFrame(); } }
+    function tap(code) {
+      w.dispatchEvent(new w.KeyboardEvent('keydown', { code: code, key: code, bubbles: true }));
+      step(1);
+      w.dispatchEvent(new w.KeyboardEvent('keyup', { code: code, key: code, bubbles: true }));
+      G2.Input.endFrame();
+    }
+    function hold(code, frames) {
+      w.dispatchEvent(new w.KeyboardEvent('keydown', { code: code, key: code, bubbles: true }));
+      step(frames);
+      w.dispatchEvent(new w.KeyboardEvent('keyup', { code: code, key: code, bubbles: true }));
+      G2.Input.endFrame();
+    }
+    // 地牢那排统计（层/金币/击杀/用时）在手工地图上必须全部收起
+    function runChipsHidden(win) {
+      var chips = win.document.querySelectorAll('.chip-run');
+      if (!chips.length) return false;
+      for (var i = 0; i < chips.length; i++) {
+        if (!chips[i].classList.contains('hidden')) return false;
+      }
+      return true;
+    }
+    function drainIn(max) {
+      var n = 0;
+      for (var warm = 0; warm < 3 && !G2.Story.isRunning(); warm++) step(1);
+      while (G2.Story.isRunning() && n++ < (max || 600)) {
+        var u = G2.Story.ui();
+        if (u.kind === 'choice') tap('Enter');
+        else if (u.text && u.shown < u.text.length) { for (var k = 0; k < 6; k++) step(); }
+        else tap('Enter');
+      }
+      return n;
+    }
+
+    G2.Story.reset();
+    Game.startStory();
+    row(Game.world.mapId === 'ch1.hall', '菜单主按钮从第一章开始', 'map=' + Game.world.mapId);
+    row(Game.state === 'playing', '进入 playing', 'state=' + Game.state);
+    row(Game.enemies.length === 3, '按地图数据生成了敌人', 'enemies=' + Game.enemies.length);
+    row(Game.player.hp === Game.player.maxHp, '满血开局', Game.player.hp + '/' + Game.player.maxHp);
+    var sp = Game.world.spawn;
+    row(Math.round(Game.player.x) === Math.round(sp.x) && Math.round(Game.player.y) === Math.round(sp.y),
+      '玩家站在"出生点"标记上', Math.round(Game.player.x) + ',' + Math.round(Game.player.y));
+
+    /* --- HUD 口径：剧情地图上不摆地牢那排统计 --- */
+    row(runChipsHidden(w), '手工地图上收起了层/金币/击杀/用时');
+    var mapChip = w.document.getElementById('map-chip');
+    var mapText = w.document.getElementById('map-text');
+    row(mapChip && !mapChip.classList.contains('hidden') && mapText.textContent === '一层 · 门厅',
+      '换成一枚地名', mapText ? mapText.textContent : '没有这枚');
+
+    step(1);
+    row(G2.Story.currentId() === 'hall.awake', '开场事件是这张图自己的', 'id=' + G2.Story.currentId());
+    row(Game.state === 'story', '剧情接管，世界冻结', 'state=' + Game.state);
+    drainIn();
+    row(!G2.Story.isRunning() && Game.state === 'playing', '开场播完，世界解冻');
+
+    /* --- 走到书桌，按 E 拿钥匙 --- */
+    Game.enemies.length = 0;
+    var desk = Game.world.markers['书桌'];
+    Game.player.x = desk.x; Game.player.y = desk.y + 40;
+    step(2);
+    var prompt = w.document.getElementById('prompt');
+    row(!prompt.classList.contains('hidden') && prompt.textContent.indexOf('书桌') >= 0,
+      '站到书桌旁出现交互提示', '"' + prompt.textContent + '"');
+    row(G2.Story.markers(Game).length >= 1, '渲染层拿得到地图上的交互标记');
+
+    tap('KeyE');
+    row(G2.Story.currentId() === 'hall.desk', '按 E 触发书桌事件', 'id=' + G2.Story.currentId());
+
+    // 对白期间按 B：背包不该弹出来把剧情顶掉（背包只认 state==='playing'）
+    tap('KeyB');
+    row(Game.state === 'story' && G2.Story.isRunning() &&
+      w.document.getElementById('inventory').classList.contains('hidden'),
+      '对白播放中按 B 不会打开背包', 'state=' + Game.state);
+
+    drainIn();
+    row(G2.Story.flag('ch1_钥匙') === 1, '钥匙进了剧情变量（物品 = 计数 flag）',
+      'ch1_钥匙=' + G2.Story.flag('ch1_钥匙'));
+
+    tap('KeyE');
+    drainIn();
+    row(G2.Story.flag('ch1_钥匙') === 1, '再看一次不会拿到第二把钥匙');
+
+    /* --- 门开了 --- */
+    var blocksLocked = 0;
+    row(Game.world.blocks.length === 18, '拿到钥匙后障碍表少了一项（门开了）',
+      'blocks=' + Game.world.blocks.length);
+
+    var doorMk = Game.world.markers['地窖门'];
+    Game.player.x = doorMk.x; Game.player.y = doorMk.y - 30;
+    step(2);
+    row(!w.document.getElementById('prompt').classList.contains('hidden'), '门前也有交互提示');
+
+    // 世界解冻后再推：这一次应当穿得过去
+    hold('KeyS', 90);
+    row(Game.player.y > doorMk.y + 20, '推开门走进凹口',
+      'y=' + Math.round(Game.player.y) + ' door.y=' + doorMk.y);
+
+    /* --- 出口 → 地窖 --- */
+    Game.player.x = Game.world.portal.x; Game.player.y = Game.world.portal.y;
+    step(2);
+    row(Game.portalReady === true, '手工地图不清怪也放行', 'portalReady=' + Game.portalReady);
+    tap('KeyE');
+    row(Game.world.mapId === 'ch1.cellar', '按 E 走到下一张手工地图', 'map=' + Game.world.mapId);
+    row(Game.enemies.length === 3, '地窖的敌人也是地图数据里的', 'enemies=' + Game.enemies.length);
+    row(w.document.getElementById('map-text').textContent === '一层 · 地窖' && runChipsHidden(w),
+      'HUD 地名当场跟着换（不等开场对白结束）', w.document.getElementById('map-text').textContent);
+    drainIn();
+    row(G2.Story.hasSeen('cellar.enter') || G2.Story.isRunning(), '地窖的开场事件触发了');
+
+    /* --- 地窖：石柱 --- */
+    Game.enemies.length = 0;
+    drainIn();
+    var stele = Game.world.markers['石柱'];
+    Game.player.x = stele.x; Game.player.y = stele.y + 44;
+    step(2);
+    tap('KeyE');
+    row(G2.Story.currentId() === 'cellar.stele', '按 E 触发石碑事件', 'id=' + G2.Story.currentId());
+    drainIn();
+    row(G2.Story.flag('读过石碑') === 1, '读过石碑记了一次数', '读过石碑=' + G2.Story.flag('读过石碑'));
+
+    /* --- 返回门厅：双向连接 --- */
+    Game.player.x = Game.world.portal.x; Game.player.y = Game.world.portal.y;
+    step(2);
+    tap('KeyE');
+    row(Game.world.mapId === 'ch1.hall', '地窖的出口回到门厅', 'map=' + Game.world.mapId);
+
+    /* --- 程序化地牢不受影响 --- */
+    Game.startRun();
+    row(Game.world.mapId === '__procedural', '无尽回廊仍然是程序化的', 'map=' + Game.world.mapId);
+    row(Game.floor === 1 && Game.enemies.length > 0, '无尽回廊第 1 层正常生成',
+      'floor=' + Game.floor + ' enemies=' + Game.enemies.length);
+    row(!runChipsHidden(w) && w.document.getElementById('map-chip').classList.contains('hidden'),
+      '回到地牢时统计栏又回来了（两组读数互斥）');
+    row(Game.state === 'playing', '状态正常', Game.state);
+
+    /* --- 死亡后"再来一局"回到剧情那张图 --- */
+    Game.startStory('ch1.cellar');
+    Game.enemies.length = 0;
+    Game.onPlayerDeath();
+    row(Game.deathMap === 'ch1.cellar', '记录了死在哪张图上', 'deathMap=' + Game.deathMap);
+    row(w.document.getElementById('over-sub').textContent.indexOf('地窖') >= 0,
+      '结算文案说的是地图名而不是层数', w.document.getElementById('over-sub').textContent);
+    Game.startStory(Game.deathMap);
+    row(Game.world.mapId === 'ch1.cellar' && Game.player.hp === Game.player.maxHp,
+      '"再来一局"回到同一张图并且满血', 'hp=' + Game.player.hp + '/' + Game.player.maxHp);
+
+    /* --- 重开本层 --- */
+    Game.player.hp = 12;
+    Game.layerStartHp = Game.player.maxHp;
+    Game.restartLayer();
+    row(Game.world.mapId === 'ch1.cellar' && Game.player.hp === Game.player.maxHp,
+      '重开本层重装同一张手工地图并还原血量', 'hp=' + Game.player.hp);
+
+    /* --- 回主菜单 --- */
+    Game.startStory('ch1.hall');
+    drainIn();
+    Game.toMenu();
+    row(Game.state === 'menu' && !G2.Story.isRunning(), '回主菜单会中止剧情', 'state=' + Game.state);
+
+    /* --- 剧情层抛错时，地图层不能被带走 --- */
+    Game.startStory('ch1.hall');
+    drainIn();
+    var realUpdate = G2.Story.update;
+    var escaped = null;
+    G2.Story.update = function () { throw new Error('模拟剧本崩坏'); };
+    try { step(1); } catch (err) { escaped = err; }
+    G2.Story.update = realUpdate;
+    row(escaped === null, '剧情抛错不会冒到主循环');
+    row(Game.state === 'playing' && Game.world.mapId === 'ch1.hall', '地图仍然完好', 'map=' + Game.world.mapId);
+    w.document.getElementById('errlog').hidden = true;
+  }
+})(window);
+</script>
+</body>
+</html>

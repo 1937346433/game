@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>selftest</title>
+<style>
+  body { background:#0b0f16; color:#dde7f5; font:13px/1.6 Consolas, "Microsoft YaHei", monospace; padding:18px; }
+  h1 { font-size:16px; margin:0 0 12px; color:#f0c987; }
+  .pass { color:#79d99a; }
+  .fail { color:#ff7a6e; }
+  table { border-collapse:collapse; }
+  td { padding:2px 12px 2px 0; vertical-align:top; }
+  #summary { margin:10px 0 16px; font-size:15px; font-weight:700; }
+  #hint {
+    max-width: 64ch;
+    margin-top: 22px;
+    padding: 14px 17px;
+    border-radius: 10px;
+    background: rgba(58, 42, 16, 0.34);
+    border: 1px solid rgba(240, 201, 135, 0.34);
+    color: #e8d6b0;
+    font-size: 12.5px;
+    line-height: 1.95;
+  }
+  #hint code { color: #f0c987; }
+</style>
+</head>
+<body>
+<h1>深渊回响 · 自检</h1>
+<div id="summary">running…</div>
+<div id="out"></div>
+<!-- 纯静态 HTML：脚本没执行时，它是唯一能告诉你怎么回事的东西 -->
+<div id="hint">
+  本页的用例是靠 JavaScript 跑的，只有脚本真的执行了才会有结果。<br>
+  一直停在 <b>running…</b> 说明脚本没跑起来，最常见的原因是<b>在文件预览/沙箱视图里直接打开
+  test/selftest.html</b> —— 那种视图不加载 <code>../js/</code> 下的脚本。<br>
+  请通过 HTTP 打开：<b>http://localhost:8137/test/selftest.html</b>（用 <code>.claude/serve.ps1</code> 起服务）。
+</div>
+
+<script src="../js/core.js"></script>
+<script src="../js/lights.js"></script>
+<script src="../js/render3d.js"></script>
+<script src="../js/world.js"></script>
+<script src="../js/map.js"></script>
+<script src="../js/physics.js"></script>
+<script src="../js/entities.js"></script>
+<script src="../js/story.js"></script>
+<script>
+(function () {
+  var G = window.G;
+  var lines = [];
+  var pass = 0, fail = 0;
+
+  function row(ok, name, detail) {
+    if (ok) pass++; else fail++;
+    lines.push('<tr><td class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') + '</td>' +
+               '<td>' + name + '</td><td style="color:#7d8ca3">' + (detail || '') + '</td></tr>');
+  }
+
+  /* 兜底一：把输出提前排进宏任务队列。同步用例中途抛异常也拦不住它，
+     页面一定会出结果（哪怕只有一行"被异常打断"），不会停在 running…。 */
+  var fatal = null;
+  var keepHint = false;
+  window.addEventListener('error', function (e) {
+    if (!fatal) {
+      fatal = (e && e.message ? e.message : '未知错误') +
+        (e && e.filename ? ' @ ' + String(e.filename).split('/').pop() + ':' + e.lineno : '');
+    }
+  });
+  setTimeout(function () {
+    if (fatal && !lines.length) row(false, '测试脚本被未捕获异常打断', fatal);
+    else if (fatal) row(false, '测试脚本被未捕获异常打断（以上是已跑到的部分）', fatal);
+    emit();
+  }, 0);
+
+  /* 兜底二：依赖脚本没加载时，后面一行都跑不了 —— 给出能直接照做的说明 */
+  if (!G || !G.Test || !G.World || !G.Render3D || !G.Story || !G.Map) {
+    keepHint = true;
+    row(false, '依赖脚本未加载', '需要 ../js/ 下的 core.js / render3d.js / world.js / map.js / entities.js / story.js');
+    row(false, '原因通常是打开方式', '文件预览/沙箱视图不执行脚本，请改用 http://localhost:8137/test/selftest.html');
+    return;
+  }
+
+  /* ---------- 1. 单元测试（core.js 内置） ---------- */
+  var unit = G.Test.run();
+  for (var i = 0; i < unit.cases.length; i++) {
+    row(unit.cases[i].pass, unit.cases[i].name, unit.cases[i].detail);
+  }
+
+  /* ---------- 1b. 3D 渲染器数学自检 ---------- */
+  var r3 = G.Render3D.selfTest();
+  for (var ri = 0; ri < r3.cases.length; ri++) {
+    row(r3.cases[ri].pass, '[3D] ' + r3.cases[ri].name, r3.cases[ri].detail);
+  }
+
+  /* ---------- 1c. 剧情层自检（条件求值 / 解释器 / 存档） ---------- */
+  var st = G.Story.selfTest();
+  for (var si = 0; si < st.cases.length; si++) {
+    row(st.cases[si].pass, '[剧情] ' + st.cases[si].name, st.cases[si].detail);
+  }
+
+  /* ---------- 1c2. 光照层自检（遮挡走格 / 衰减 / 烘焙确定性） ---------- */
+  if (G.Lights) {
+    var lt = G.Lights.selfTest();
+    for (var li = 0; li < lt.cases.length; li++) {
+      row(lt.cases[li].pass, lt.cases[li].name, lt.cases[li].detail);
+    }
+  }
+
+  /* ---------- 1d. 地图层自检（ASCII 解析 / 区域 / 道具障碍 / 容错） ---------- */
+  var mt = G.Map.selfTest();
+  for (var mi = 0; mi < mt.cases.length; mi++) {
+    row(mt.cases[mi].pass, '[地图] ' + mt.cases[mi].name, mt.cases[mi].detail);
+  }
+
+  /* ---------- 1e. 单位碰撞自检（分离 / 容差 / 同心 / 高速 / 夹墙） ---------- */
+  if (G.Physics) {
+    var ph = G.Physics.selfTest();
+    for (var pi = 0; pi < ph.cases.length; pi++) {
+      row(ph.cases[pi].pass, ph.cases[pi].name, ph.cases[pi].detail);
+    }
+  } else {
+    row(false, '[单位] physics.js 未加载', '需要 ../js/physics.js');
+  }
+
+  /* ---------- 1f. 氛围：黑暗梯度真的被局内光照帧打开 ----------
+     上面那组验的是 gloomAt 这个函数本身；这里验的是"进关卡之后
+     它确实被接上了" —— 少这一条，把 frame 里那两行删掉也不会有人发现。 */
+  if (G.Lights) {
+    var gloomWorld = G.World.generate(20261117, 1);
+    var gloomPlayer = G.createPlayer(gloomWorld.spawn.x, gloomWorld.spawn.y);
+    var gloomGame = {
+      world: gloomWorld, player: gloomPlayer, floor: 1, time: 0,
+      enemies: [], bullets: [], pickups: [], state: 'menu'
+    };
+    G.Lights.frame(gloomGame, gloomPlayer.x, gloomPlayer.y);
+
+    var lamp = G.Lights.playerLight();
+    row(G.Lights.gloomOn() === true, '进关卡后黑暗梯度自动启用', '');
+    row(!!lamp && Math.abs(lamp.x - gloomPlayer.x) < 0.01,
+      '黑暗中心锁定玩家位置', lamp ? 'lamp=' + lamp.x.toFixed(1) + ',' + lamp.y.toFixed(1) : '无提灯');
+    row(G.Lights.gloomAt(gloomPlayer.x, gloomPlayer.y) === 1,
+      '玩家脚下是唯一不被压暗的区域', '');
+    var deep = G.Lights.gloomAt(gloomPlayer.x + 900, gloomPlayer.y);
+    row(deep === G.Lights.gloomConfig.min, '远处压到下限而不是纯黑',
+      'deep=' + deep.toFixed(3));
+
+    // 提灯随玩家移动：换个位置，黑暗中心必须跟着走
+    gloomPlayer.x += 240;
+    G.Lights.frame(gloomGame, gloomPlayer.x, gloomPlayer.y);
+    var lamp2 = G.Lights.playerLight();
+    row(lamp2 && Math.abs(lamp2.x - lamp.x - 240) < 0.01,
+      '黑暗中心随玩家实时移动', lamp2 ? 'Δx=' + (lamp2.x - lamp.x).toFixed(1) : '无提灯');
+    G.Lights.reset();
+  }
+
+  /* ---------- 2. 碰撞：玩家不能穿墙 ---------- */
+  G.World.generate(4242, 1);
+  var W = G.World;
+  var blocked = true;
+  var testX = 0, testY = 0;
+  // 找一堵墙，尝试从左右两侧把 11px 半径实体推入
+  outer:
+  for (var ty = 1; ty < W.H - 1; ty++) {
+    for (var tx = 1; tx < W.W - 1; tx++) {
+      if (W.isWall(tx, ty) && !W.isWall(tx - 1, ty) && !W.isWall(tx + 1, ty)) {
+        testX = tx * G.TILE + G.TILE / 2;
+        testY = ty * G.TILE + G.TILE / 2;
+        blocked = false;
+        break outer;
+      }
+    }
+  }
+  if (blocked) {
+    row(false, '找到可测试的墙体用例', '未找到 1 格厚的墙');
+  } else {
+    var r1 = W.resolveCircle(testX - G.TILE / 2 - 2, testY, 11);
+    row(!W.isSolidAt(r1.x, r1.y), '左侧推入墙体后被推出', 'x=' + r1.x.toFixed(1));
+    var r2 = W.resolveCircle(testX + G.TILE / 2 + 2, testY, 11);
+    row(!W.isSolidAt(r2.x, r2.y), '右侧推入墙体后被推出', 'x=' + r2.x.toFixed(1));
+  }
+
+  // 快速横穿整张地图，位置必须始终合法
+  var probe = { x: W.spawn.x, y: W.spawn.y, r: 11 };
+  var escaped = null;
+  for (var step = 0; step < 900; step++) {
+    var mx = Math.cos(step * 0.07) * 6.5;
+    var my = Math.sin(step * 0.11) * 6.5;
+    probe = W.resolveCircle(probe.x + mx, probe.y, probe.r);
+    probe = W.resolveCircle(probe.x, probe.y + my, probe.r);
+    if (W.isSolidAt(probe.x, probe.y)) { escaped = step; break; }
+  }
+  row(escaped === null, '连续 900 帧碰撞推进不穿墙', escaped === null ? 'final=' + probe.x.toFixed(0) + ',' + probe.y.toFixed(0) : '第 ' + escaped + ' 帧穿墙');
+
+  /* ---------- 3. 连通性：出生点到传送门存在路径 ---------- */
+  function bfsReach(world, ax, ay, bx, by) {
+    var sx = Math.floor(ax / G.TILE), sy = Math.floor(ay / G.TILE);
+    var gx = Math.floor(bx / G.TILE), gy = Math.floor(by / G.TILE);
+    var seen = new Uint8Array(world.W * world.H);
+    var q = [sx + sy * world.W];
+    seen[q[0]] = 1;
+    while (q.length) {
+      var cur = q.shift();
+      var cx = cur % world.W, cy = (cur - cx) / world.W;
+      if (cx === gx && cy === gy) return true;
+      var dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+      for (var d = 0; d < 4; d++) {
+        var nx = cx + dirs[d][0], ny = cy + dirs[d][1];
+        if (nx < 0 || ny < 0 || nx >= world.W || ny >= world.H) continue;
+        var idx = nx + ny * world.W;
+        if (seen[idx]) continue;
+        if (world.grid[idx] === 1) continue;
+        seen[idx] = 1;
+        q.push(idx);
+      }
+    }
+    return false;
+  }
+
+  var allConnected = true;
+  for (var f = 1; f <= 6; f++) {
+    var w = G.World.generate((1000 + f * 37) >>> 0, f);
+    if (!bfsReach(w, w.spawn.x, w.spawn.y, w.portal.x, w.portal.y)) { allConnected = false; break; }
+    if (w.rooms.length < 8) { allConnected = false; break; }
+  }
+  row(allConnected, '6 个随机地图：出生点到传送门均连通', 'seed 1000+');
+
+  /* ---------- 4. 无头战斗模拟（真实实体代码） ---------- */
+  var sim = runSim(12);
+  row(sim.state === 'finished', '12 秒战斗模拟完成', 'frames=' + sim.frames);
+  row(sim.enemiesKilled >= 0 && sim.moved > 200, '玩家在模拟中真实移动', 'moved=' + Math.round(sim.moved) + 'px');
+  row(sim.attacks > 0, '攻击动作被触发', 'attacks=' + sim.attacks);
+  row(sim.damageDealt >= 0, '伤害结算无异常', 'dealt=' + sim.damageDealt);
+  row(sim.hp >= 0 && sim.hp <= 120, '血量始终在合法区间', 'hp=' + sim.hp);
+  row(sim.outOfBounds === 0, '模拟期间玩家从未进入墙体', 'violations=' + sim.outOfBounds);
+  row(sim.unitOverlap === 0, '模拟期间玩家与怪物从未重叠', 'violations=' + sim.unitOverlap);
+  row(sim.nanFree, '位置与血量无 NaN', '');
+
+  function runSim(seconds) {
+    var world = G.World.generate(777, 2);
+    var player = G.createPlayer(world.spawn.x, world.spawn.y);
+    var enemies = [];
+    var rnd = G.mulberry32(31337);
+    for (var i = 0; i < 6; i++) {
+      var room = world.rooms[(i + 1) % world.rooms.length];
+      var pos = world.randomFloorInRoom(room, rnd);
+      var e = G.createEnemy(i % 2 ? 'crawler' : 'slime', 2);
+      e.x = pos.x; e.y = pos.y; e.knockX = 0; e.knockY = 0;
+      enemies.push(e);
+    }
+
+    var pressQueue = {};
+    var axis = { x: 0, y: 0 };
+    var g = {
+      world: world,
+      player: player,
+      enemies: enemies,
+      bullets: [],
+      pickups: [],
+      stats: { kills: 0, coins: 0, dealt: 0, taken: 0 },
+      onPlayerDeath: function () { player.hp = 0; g._dead = true; },
+      input: {
+        down: function (a) { return !!pressQueue['hold_' + a]; },
+        pressed: function (a) { return !!pressQueue[a]; },
+        axis: function () { return axis; }
+      }
+    };
+
+    G.FX.reset();
+    var frames = Math.round(seconds * 60);
+    var moved = 0, attacks = 0, outOfBounds = 0, unitOverlap = 0;
+    var lastX = player.x, lastY = player.y;
+
+    for (var f = 0; f < frames; f++) {
+      pressQueue = {};
+
+      // 追踪最近敌人并朝它移动
+      var target = null, best = 1e9;
+      for (var k = 0; k < enemies.length; k++) {
+        if (!enemies[k].alive) continue;
+        var dd = G.dist(player.x, player.y, enemies[k].x, enemies[k].y);
+        if (dd < best) { best = dd; target = enemies[k]; }
+      }
+
+      axis = { x: 0, y: 0 };
+      if (target) {
+        var nx = target.x - player.x, ny = target.y - player.y;
+        var nl = Math.sqrt(nx * nx + ny * ny) || 1;
+        if (nl > 26) { axis.x = nx / nl > 0.3 ? 1 : (nx / nl < -0.3 ? -1 : 0); axis.y = ny / nl > 0.3 ? 1 : (ny / nl < -0.3 ? -1 : 0); }
+        if (nl < 60 && f % 20 === 0) { pressQueue.attack = true; attacks++; }
+      } else if (f % 90 < 45) {
+        axis.x = 1;
+      }
+
+      G.Ent.updatePlayer(g, 1 / 60);
+      for (var m = 0; m < enemies.length; m++) if (enemies[m].alive) G.Ent.updateEnemy(g, enemies[m], 1 / 60);
+      // 与 game.js 的编排顺序保持一致：单位全动完再统一分离，然后才结算子弹
+      if (G.Physics) G.Physics.step(g, 1 / 60);
+      G.Ent.updateBullets(g, 1 / 60);
+      G.FX.update(1 / 60);
+
+      if (world.isSolidAt(player.x, player.y)) outOfBounds++;
+
+      /* 真实战斗里的单位重叠检测：这里跑的是完整的 AI + 攻击 + 击退，
+         比纯 physics 自检更接近实际 —— 击退和受击位移都会直接改坐标。 */
+      var units = [player];
+      for (var u = 0; u < enemies.length; u++) if (enemies[u].alive) units.push(enemies[u]);
+      for (var ua = 0; ua < units.length; ua++) {
+        for (var ub = ua + 1; ub < units.length; ub++) {
+          var need = units[ua].r + units[ub].r;
+          if (G.dist(units[ua].x, units[ua].y, units[ub].x, units[ub].y) < need - 1.0) unitOverlap++;
+        }
+      }
+
+      moved += G.dist(lastX, lastY, player.x, player.y);
+      lastX = player.x; lastY = player.y;
+      if (g._dead) break;
+    }
+
+    var nanFree = isFinite(player.x) && isFinite(player.y) && isFinite(player.hp) &&
+                  !isNaN(g.stats.dealt) && !isNaN(g.stats.taken);
+
+    return {
+      state: 'finished',
+      frames: frames,
+      moved: moved,
+      attacks: attacks,
+      damageDealt: Math.round(g.stats.dealt),
+      hp: Math.round(player.hp),
+      outOfBounds: outOfBounds,
+      unitOverlap: unitOverlap,
+      nanFree: nanFree,
+      enemiesKilled: g.stats.kills
+    };
+  }
+
+  /* ---------- 输出 ---------- */
+  function emit() {
+    var total = pass + fail;
+    var summary = document.getElementById('summary');
+    summary.className = fail ? 'fail' : 'pass';
+    summary.textContent = (fail === 0 ? 'ALL PASS' : 'HAS FAILURES') + ' — ' + pass + '/' + total;
+    document.getElementById('out').innerHTML = '<table>' + lines.join('') + '</table>';
+    document.title = (fail === 0 ? 'PASS' : 'FAIL') + ' ' + pass + '/' + total;
+    var hint = document.getElementById('hint');
+    if (hint && !keepHint) hint.hidden = true;
+  }
+})(window);
+</script>
+</body>
+</html>

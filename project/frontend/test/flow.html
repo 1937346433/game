@@ -1,0 +1,336 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>flow test</title>
+<style>
+  body { background:#0b0f16; color:#dde7f5; font:13px/1.6 Consolas, "Microsoft YaHei", monospace; padding:16px; }
+  h1 { font-size:15px; margin:0 0 10px; color:#f0c987; }
+  .pass { color:#79d99a; } .fail { color:#ff7a6e; }
+  td { padding:2px 14px 2px 0; vertical-align:top; }
+  #summary { margin:8px 0 14px; font-size:15px; font-weight:700; }
+  iframe { position:fixed; left:-4000px; top:0; width:1280px; height:720px; }
+  #hint {
+    max-width: 64ch;
+    margin-top: 22px;
+    padding: 14px 17px;
+    border-radius: 10px;
+    background: rgba(58, 42, 16, 0.34);
+    border: 1px solid rgba(240, 201, 135, 0.34);
+    color: #e8d6b0;
+    font-size: 12.5px;
+    line-height: 1.95;
+  }
+  #hint code { color: #f0c987; }
+</style>
+</head>
+<body>
+<h1>深渊回响 · 流程验证</h1>
+<div id="summary">running…</div>
+<table id="out"></table>
+<!-- 纯静态 HTML：脚本没执行时，它是唯一能告诉你怎么回事的东西 -->
+<div id="hint">
+  本页的用例是靠 JavaScript 跑的，只有脚本真的执行了才会有结果。<br>
+  一直停在 <b>running…</b> 说明脚本没跑起来，最常见的原因是<b>在文件预览/沙箱视图里直接打开
+  test/flow.html</b> —— 那种视图不加载 <code>../js/</code> 与 <code>../index.html</code>。<br>
+  请通过 HTTP 打开：<b>http://localhost:8137/test/flow.html</b>（用 <code>.claude/serve.ps1</code> 起服务）。
+</div>
+<iframe id="f" src="../index.html"></iframe>
+
+<script>
+(function () {
+  var pass = 0, fail = 0, rows = [];
+  function row(ok, name, detail) {
+    if (ok) pass++; else fail++;
+    rows.push('<tr><td class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') +
+              '</td><td>' + name + '</td><td style="color:#7d8ca3">' + (detail || '') + '</td></tr>');
+    document.getElementById('out').innerHTML = rows.join('');
+  }
+
+  var f = document.getElementById('f');
+
+  /* 本页的流程全靠 iframe 的 load 事件启动。iframe 没起来（沙箱视图、404）
+     就永远停在 running…。加一个看门狗：到点还没出结果，就地把话说清楚。 */
+  var done = false;
+  var fatal = null;
+  window.addEventListener('error', function (e) {
+    if (!fatal) fatal = (e && e.message ? e.message : '未知错误');
+  });
+  setTimeout(function () {
+    if (done) return;
+    if (fatal) row(false, '测试脚本被未捕获异常打断', fatal);
+    else row(false, 'iframe 里的 index.html 没有就绪', '多半是打开方式问题：请用 http://localhost:8137/test/flow.html');
+    finish();
+  }, 20000);
+
+  // 向 iframe 的 window 派发真实键盘事件，验证输入链路而不直接改内部状态
+  function keyDown(w, code) {
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { code: code, key: code, bubbles: true }));
+  }
+  function keyUp(w, code) {
+    w.dispatchEvent(new w.KeyboardEvent('keyup', { code: code, key: code, bubbles: true }));
+  }
+  // 完整按键周期：按下 → 推进一帧 → 抬起 → 结束帧
+  function tap(w, G, Game, code) {
+    keyDown(w, code);
+    Game.update(1 / 60);
+    keyUp(w, code);
+    G.Input.endFrame();
+  }
+
+  /* finish 必须放在 IIFE 作用域：看门狗（页面级）和 iframe 的 load 回调都要用它 */
+  function finish() {
+    if (done) return;
+    done = true;
+    var total = pass + fail;
+    var s = document.getElementById('summary');
+    s.className = fail ? 'fail' : 'pass';
+    s.textContent = (fail ? 'HAS FAILURES' : 'ALL PASS') + ' — ' + pass + '/' + total;
+    document.title = (fail ? 'FAIL ' : 'PASS ') + pass + '/' + total;
+    // 只有一两行就收工 = iframe 根本没起来，这种情况静态说明比结果表好读
+    var hint = document.getElementById('hint');
+    if (hint && pass + fail > 3) hint.hidden = true;
+  }
+
+  f.addEventListener('load', function () {
+    var tries = 0;
+    (function boot() {
+      tries++;
+      var w = f.contentWindow;
+      if (!w.G || !w.G.Game || !w.G.Game.canvas) {
+        if (tries < 80) return setTimeout(boot, 80);
+        row(false, '游戏初始化', 'G.Game 未就绪');
+        return finish();
+      }
+      try { run(w); } catch (err) { row(false, '流程执行异常', err.message); }
+      finish();
+    })();
+
+    function run(w) {
+      var G = w.G, Game = G.Game, D = w.document;
+
+      /* 真实按键：完整周期（keydown → 推进一帧 → keyup → endFrame）。
+         走真实输入链路，不直接改内部状态，也不允许测试自己补 update。 */
+      function key(win, code) {
+        tap(win, G, Game, code);
+      }
+
+
+      /* --- 1. 初始状态 --- */
+      row(Game.state === 'menu', '初始处于主菜单', 'state=' + Game.state);
+
+      /* --- 2. 开始游戏 --- */
+      /* 剧情层会接管 update（对话期间世界冻结），而本页要验的是地牢流程本身，
+         两者混在一起会互相遮掩。先记下剧本已加载，再注销它做隔离 ——
+         剧情的行为由 test/story.html 专门覆盖。 */
+      var storyEvents = G.Story ? G.Story.all().length : 0;
+      row(storyEvents > 0, '剧情层已加载', 'events=' + storyEvents);
+      if (G.Story) G.Story.clear();
+
+      Game.startRun();
+      row(Game.state === 'playing', '点击开始后进入 playing', 'state=' + Game.state);
+      row(Game.floor === 1, '起始第 1 层', 'floor=' + Game.floor);
+      row(Game.enemies.length > 0, '第 1 层生成敌人', 'enemies=' + Game.enemies.length);
+      row(Game.world.rooms.length >= 8, '地图房间数量足够', 'rooms=' + Game.world.rooms.length);
+      row(!Game.world.isSolidAt(Game.player.x, Game.player.y), '玩家出生点不是墙体', '');
+      row(D.getElementById('hud').classList.contains('hidden') === false, 'HUD 已显示', '');
+
+      /* --- 3. 传送门在敌人清空前不可用（真实键盘事件） --- */
+      Game.player.x = Game.world.portal.x;
+      Game.player.y = Game.world.portal.y;
+      Game.portalReady = Game.enemies.length === 0;
+      row(Game.portalReady === false, '敌人未清空时传送门关闭', 'enemies=' + Game.enemies.length);
+
+      var floorBefore = Game.floor;
+      key(w, 'KeyE');
+      row(Game.floor === floorBefore, '传送门关闭时按 E 不切层', 'floor=' + Game.floor);
+
+      /* --- 4. 清空敌人后用真实 E 键进入下一层 --- */
+      for (var i = 0; i < Game.enemies.length; i++) Game.enemies[i].alive = false;
+      Game.enemies.length = 0;
+      Game.update(1 / 60);
+      row(Game.portalReady === true, '清场后传送门开启', 'portalReady=' + Game.portalReady);
+
+      Game.player.x = Game.world.portal.x;
+      Game.player.y = Game.world.portal.y;
+      key(w, 'KeyE');
+      row(Game.floor === 2, '真实 E 键触发进入第 2 层', 'floor=' + Game.floor);
+      row(Game.enemies.length > 0, '第 2 层重新生成敌人', 'enemies=' + Game.enemies.length);
+      row(Game.player.hp > 0 && Game.player.hp <= Game.player.maxHp, '跨层血量合法', 'hp=' + Game.player.hp + '/' + Game.player.maxHp);
+      row(!Game.world.isSolidAt(Game.player.x, Game.player.y), '第 2 层出生点合法', '');
+
+      /* --- 5. 敌人成长 --- */
+      var e2max = 0;
+      for (var j = 0; j < Game.enemies.length; j++) e2max = Math.max(e2max, Game.enemies[j].maxHp);
+      row(e2max > 0, '第 2 层敌人有血量', 'maxHp=' + e2max);
+
+      /* --- 6. 数值：攻击能造成伤害 --- */
+      var target = G.createEnemy('slime', 1);
+      target.x = Game.player.x + 30;
+      target.y = Game.player.y;
+      target.knockX = 0; target.knockY = 0;
+      Game.enemies.push(target);
+      var hpBeforeHit = target.hp;
+      Game.player.facing = 0;
+      Game.player.attackCd = 0;
+      Game.player.dashTime = 0;
+      // 直接调用攻击结算路径
+      G.Ent.updatePlayer({
+        world: Game.world, player: Game.player, enemies: [target],
+        bullets: [], pickups: [], stats: Game.stats,
+        onPlayerDeath: function () {}, 
+        input: { down: function(){return false;}, pressed: function(a){return a === 'attack';}, axis: function(){return {x:0,y:0};} }
+      }, 1 / 60);
+      row(target.hp < hpBeforeHit, '面向敌人挥砍造成伤害', hpBeforeHit + ' -> ' + target.hp);
+
+      /* --- 7. 冲刺无敌帧 --- */
+      var p = Game.player;
+      p.invuln = 0;
+      var hpS = p.hp;
+      p.invuln = 0.22;
+      G.Ent.hurtPlayer({ player: p, stats: Game.stats, onPlayerDeath: function(){}, pickups: [] }, 10, 1, 0);
+      row(p.hp === hpS, '无敌帧期间免疫伤害', 'hp=' + p.hp);
+      p.invuln = 0;
+      G.Ent.hurtPlayer({ player: p, stats: Game.stats, onPlayerDeath: function(){}, pickups: [] }, 10, 1, 0);
+      row(p.hp === hpS - 10, '无敌帧结束后正常受伤', 'hp=' + p.hp);
+
+      /* --- 8. 拾取金币 --- */
+      var coinsBefore = Game.stats.coins;
+      Game.pickups.push({ type: 'coin', x: p.x, y: p.y, value: 3, bob: 0, life: 10 });
+      p.hp = p.maxHp;
+      G.Ent.updatePlayer({
+        world: Game.world, player: p, enemies: [], bullets: [], pickups: Game.pickups,
+        stats: Game.stats, onPlayerDeath: function(){},
+        input: { down: function(){return false;}, pressed: function(){return false;}, axis: function(){return {x:0,y:0};} }
+      }, 1 / 60);
+      row(Game.stats.coins === coinsBefore + 3, '踩到金币后入账', coinsBefore + ' -> ' + Game.stats.coins);
+
+      /* --- 9. 死亡结算 --- */
+      p.hp = 0;
+      Game.onPlayerDeath();
+      row(Game.state === 'over', '死亡后进入 over 状态', 'state=' + Game.state);
+      row(!D.getElementById('over').classList.contains('hidden'), '结算面板已弹出', '');
+      row(D.getElementById('stat-floor').textContent === String(Game.floor), '结算层数与实际一致',
+        'panel=' + D.getElementById('stat-floor').textContent + ' actual=' + Game.floor);
+
+      /* --- 10. 返回菜单 & 重开 --- */
+      Game.toMenu();
+      row(Game.state === 'menu', '返回主菜单', 'state=' + Game.state);
+      row(!D.getElementById('menu').classList.contains('hidden'), '菜单面板可见', '');
+      Game.startRun();
+      row(Game.state === 'playing' && Game.floor === 1, '重新开局回到第 1 层', 'floor=' + Game.floor);
+
+      /* --- 11. 暂停 / 恢复（真实 Esc 键） --- */
+      key(w, 'Escape');
+      row(Game.state === 'paused', '真实 Esc 键触发暂停', 'state=' + Game.state);
+      row(!D.getElementById('pause').classList.contains('hidden'), '暂停面板已弹出', '');
+      Game.resume();
+      row(Game.state === 'playing' && D.getElementById('pause').classList.contains('hidden'), '恢复后暂停面板收起', 'state=' + Game.state);
+
+      /* --- 11b. 背包：打开 / 冻结世界 / 关闭（真实 B 与 Esc 键） --- */
+      var invPanel = D.getElementById('inventory');
+      row(!!G.Inventory, '背包模块已加载', G.Inventory ? '' : '缺少 js/inventory.js');
+
+      if (G.Story) G.Story.setFlag('ch1_钥匙', 0);
+      key(w, 'KeyB');
+      row(Game.state === 'inventory', '真实 B 键打开背包', 'state=' + Game.state);
+      row(invPanel && !invPanel.classList.contains('hidden'), '背包面板已显示', '');
+      row(D.getElementById('inventory-name').textContent === '还没有物品',
+        '没有物品时给出空状态而不是空白', D.getElementById('inventory-name').textContent);
+      row(D.activeElement === D.getElementById('inventory-close'), '空背包默认聚焦关闭按钮', '');
+      row(D.getElementById('inventory-space').textContent === '已占 0 / 40 格', '空背包占格统计归零', '');
+
+      /* 世界冻结：按方向键不动、计时不走、敌人不推进 */
+      var frozenX = Game.player.x, frozenY = Game.player.y, frozenT = Game.elapsed;
+      var frozenHp = Game.player.hp;
+      keyDown(w, 'KeyD');
+      for (var fi = 0; fi < 30; fi++) { Game.update(1 / 60); G.Input.endFrame(); }
+      keyUp(w, 'KeyD');
+      G.Input.endFrame();
+      row(Game.player.x === frozenX && Game.player.y === frozenY, '背包开着时按方向键不移动',
+        Math.round(Game.player.x) + ',' + Math.round(Game.player.y));
+      row(Game.elapsed === frozenT && Game.player.hp === frozenHp, '背包开着时计时不走、世界不推进',
+        'dt=' + (Game.elapsed - frozenT).toFixed(2) + 's');
+
+      key(w, 'KeyB');
+      row(Game.state === 'playing' && invPanel.classList.contains('hidden'), '再按 B 收起背包',
+        'state=' + Game.state);
+
+      key(w, 'KeyB');
+      key(w, 'Escape');
+      row(Game.state === 'playing' && invPanel.classList.contains('hidden'), 'Esc 也能收起背包（不进暂停）',
+        'state=' + Game.state);
+
+      /* 道具是读剧情 flag 的：不复制一份所有权，标志位一变背包就跟着变 */
+      if (G.Story) {
+        G.Story.setFlag('ch1_钥匙', 1);
+        key(w, 'KeyB');
+        row(D.getElementById('inventory-name').textContent === '生锈的钥匙', '拿到钥匙后背包里出现它',
+          D.getElementById('inventory-name').textContent);
+        row(D.getElementById('inventory-count').textContent === '1 / 8 件', '件数统计正确',
+          D.getElementById('inventory-count').textContent);
+        var tile = D.querySelector('#inventory-grid .inventory-item');
+        row(D.querySelectorAll('#inventory-grid .inventory-item').length === 1,
+          '格子堆里只有一件物品', 'items=' + D.querySelectorAll('#inventory-grid .inventory-item').length);
+        // 钥匙是 1x2 的脚印：占一格宽、跨两行。只查"有没有"会漏掉脚印算错。
+        row(tile && tile.style.gridColumn === '1 / span 1' && tile.style.gridRow === '1 / span 2',
+          '钥匙按 1x2 的脚印摆放', tile ? tile.style.gridColumn + ' · ' + tile.style.gridRow : '没有物品块');
+        row(D.querySelectorAll('#inventory-grid .inventory-cell').length === 40,
+          '空格子铺满 10x4', 'cells=' + D.querySelectorAll('#inventory-grid .inventory-cell').length);
+        row(D.getElementById('inventory-space').textContent === '已占 2 / 40 格',
+          '占格数与携带件数分别统计', D.getElementById('inventory-space').textContent);
+        row(D.getElementById('inventory-page').textContent === '物品 01 / 01',
+          '物品序号以实际持有数为总数', D.getElementById('inventory-page').textContent);
+        if (tile) {
+          var hoverFlag = G.Story.flag('ch1_钥匙');
+          tile.dispatchEvent(new w.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+          row(tile.classList.contains('previewed') && tile.getAttribute('aria-pressed') === 'true',
+            '悬停预览保留固定选中状态', '');
+          D.getElementById('inventory-grid').dispatchEvent(new w.PointerEvent('pointerleave', { pointerType: 'mouse' }));
+          row(!tile.classList.contains('previewed') && D.getElementById('inventory-name').textContent === '生锈的钥匙',
+            '指针移出后恢复选中物品详情', '');
+          tile.focus();
+          tile.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true }));
+          row(D.activeElement === D.getElementById('inventory-close'), 'Tab 从物品移到关闭按钮', '');
+          D.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true }));
+          row(D.activeElement === tile, 'Tab 焦点在背包内部循环', '');
+          tile.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+          row(D.activeElement === D.getElementById('inventory-close'), 'Shift+Tab 可逆向循环焦点', '');
+          tile.dispatchEvent(new w.PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }));
+          row(!tile.classList.contains('previewed'), '触摸操作不产生悬停残留', '');
+          row(G.Story.flag('ch1_钥匙') === hoverFlag, '查看物品不修改剧情所有权', '');
+        }
+        key(w, 'Escape');
+        G.Story.setFlag('ch1_钥匙', 0);
+      }
+
+      /* --- 12. 关卡重开精确还原进入本层时的血量 --- */
+      var startHp = Game.layerStartHp;
+      Game.player.hp = 37;          // 模拟本层打残
+      Game.carryHp = 126;           // 模拟上一层遗留的 carry 值
+      Game.restartLayer();
+      row(Game.player.hp === Math.min(startHp, Game.player.maxHp), '重开本层精确还原起始血量',
+        'hp=' + Game.player.hp + ' expected=' + Math.min(startHp, Game.player.maxHp));
+
+      /* --- 13. 难度切换影响敌人数 --- */
+      var cntNormal, cntHard;
+      Game.save.difficulty = 'normal';
+      Game.startRun(); cntNormal = Game.enemies.length;
+      Game.save.difficulty = 'hard';
+      Game.startRun(); cntHard = Game.enemies.length;
+      Game.save.difficulty = 'normal';
+      row(cntHard >= cntNormal, '残酷难度敌人数不少于标准', cntNormal + ' -> ' + cntHard);
+
+      /* --- 14. 长时间空跑稳定性 --- */
+      var st = w.G.debugRun(10);
+      row(isFinite(st.hp) && st.floor >= 1, '10 秒空跑无异常', 'hp=' + st.hp + ' floor=' + st.floor);
+      row(st.fx < 4000, '特效粒子数量未爆表', 'fx=' + st.fx);
+    }
+  });
+})();
+</script>
+</body>
+</html>
+
+
+

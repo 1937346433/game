@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "static",
+      "runtimeExecutable": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-File",
+        "C:\\Users\\Administrator\\Desktop\\game\\.claude\\serve.ps1",
+        "-Port",
+        "8137"
+      ],
+      "port": 8137
+    }
+  ]
+}

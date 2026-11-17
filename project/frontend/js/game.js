@@ -1,0 +1,821 @@
+/* ============================================================
+   game.js —— 编排层：状态机 / 主循环 / 楼层 / HUD
+   ============================================================ */
+(function (window) {
+  'use strict';
+
+  var G = window.G;
+  var T = G.TILE;
+
+  var DIFF = {
+    easy:   { label: '轻松', hp: 0.78, dmg: 0.72, count: 0.8, speed: 0.92 },
+    normal: { label: '标准', hp: 1.0,  dmg: 1.0,  count: 1.0, speed: 1.0 },
+    hard:   { label: '残酷', hp: 1.32, dmg: 1.38, count: 1.35, speed: 1.1 }
+  };
+
+  var el = {};
+  function $(id) { return document.getElementById(id); }
+
+  var Game = {
+    state: 'menu',
+    world: null,
+    player: null,
+    enemies: [],
+    bullets: [],
+    pickups: [],
+    floor: 1,
+    elapsed: 0,
+    stats: null,
+    time: 0,
+    save: null,
+    seedBase: 0,
+    lastTs: 0,
+    canvas: null,
+    ctx: null,
+    dpr: 1,
+    scale: 1,             // 960x540 坐标系 → 真实画布的折算系数（见 resize）
+    input: G.Input,
+    portalReady: false,
+    currentMap: null,     // 当前手工地图的 id（程序化地牢时是 null）
+    deathMap: null,       // 死在哪张手工地图上，"再来一局"回到这里
+    _hudMapMode: undefined  // HUD 当前是"剧情口径"还是"地牢口径"，见 syncHudMode
+  };
+
+  function freshStats() {
+    return { kills: 0, coins: 0, dealt: 0, taken: 0 };
+  }
+
+  /* ---------------- 初始化 ---------------- */
+  Game.init = function () {
+    el = {
+      canvas: $('stage'),
+      hud: $('hud'),
+      hpText: $('hp-text'),
+      hpFill: $('hp-fill'),
+      dashFill: $('dash-fill'),
+      floorText: $('floor-text'),
+      coinText: $('coin-text'),
+      killText: $('kill-text'),
+      timeText: $('time-text'),
+      // 手工地图专用的那一枚：显示地名，替代地牢那排统计
+      mapChip: $('map-chip'),
+      mapText: $('map-text'),
+      runChips: document.querySelectorAll('.chip-run'),
+      toast: $('toast'),
+      menu: $('menu'),
+      pause: $('pause'),
+      over: $('over'),
+      settings: $('settings'),
+      menuBest: $('menu-best'),
+      menuCoins: $('menu-coins'),
+      menuVersion: $('menu-version'),
+      overBest: $('over-best'),
+      volRange: $('vol-range'),
+      volVal: $('vol-val'),
+      diffGroup: $('diff-group'),
+      menuStory: $('menu-story'),
+      setStory: $('set-story'),
+      btnStory: $('btn-story')
+    };
+
+    this.canvas = el.canvas;
+    this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.save = G.Save.read();
+
+    // 剧情层接管存档：进度（flags / seen）随存档走，跨局保留
+    if (G.Story) {
+      G.Story.load(this.save);
+      G.Story.onChange(function () {
+        /* 变量一变，手工地图上的"条件障碍"可能就换态了（钥匙到手 → 门开）。
+           重建障碍表比每帧重新求值便宜得多：flag 的变化频率是人类按键级的。 */
+        if (Game.world && Game.world.props && G.Map) G.Map.refreshBlocks(Game.world);
+        if (Game.save) Game.persist();
+      });
+    }
+
+    G.Input.init();
+    this.resize();
+    window.addEventListener('resize', this.resize.bind(this));
+
+    el.menuVersion.textContent = G.VERSION;
+    el.menuBest.textContent = this.save.best;
+    el.menuCoins.textContent = this.save.coins;
+    this.syncStoryProgress();
+    this.syncStoryButton();
+
+    el.volRange.value = Math.round(this.save.volume * 100);
+    el.volVal.textContent = Math.round(this.save.volume * 100) + '%';
+    G.Audio.setVolume(this.save.volume);
+    this.syncDiffButtons();
+
+    this.bindUI();
+    if (G.Inventory) G.Inventory.init(this);
+    this.lastTs = performance.now();
+    requestAnimationFrame(this.frame.bind(this));
+  };
+
+  /* canvas 的后备缓冲直接开到元素的真实像素尺寸，而不是固定的 960x540。
+     旧做法是后备缓冲恒为 960 宽、再由 CSS 拉满元素 —— 于是每帧都要过两次
+     重采样：320→960（最近邻，可控）和 960→元素宽度（浏览器自己决定，默认
+     双线性）。第二次就是"画面发虚"的元凶；只加 image-rendering: pixelated
+     能把它从模糊换成"块宽差 1px"，但仍然是我们说了不算的一步。
+     把后备缓冲对齐元素之后只剩一次重采样，而且完全捏在自己手里。
+     叠加层照旧按 960x540 的坐标系写（G.VIEW_W/H 不变），靠 scale 折算过去。 */
+  Game.resize = function () {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = this.canvas.clientWidth || G.VIEW_W;
+    this.dpr = dpr;
+    this.scale = w / G.VIEW_W;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round((this.canvas.clientHeight || G.VIEW_H) * dpr);
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
+    if (this.ctx) this.ctx.imageSmoothingEnabled = false;
+  };
+
+  /* 所有画布的绘制都走这个变换：dpr 之外再乘 scale，
+     让按 960x540 写的坐标铺满真实画布。 */
+  Game.layerTransform = function (ctx) {
+    var s = this.dpr * (this.scale || 1);
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+  };
+
+  Game.bindUI = function () {
+    var self = this;
+
+    $('btn-story').addEventListener('click', function () { self.startStory(); });
+    $('btn-start').addEventListener('click', function () { self.startRun(); });
+    $('btn-settings').addEventListener('click', function () { self.openSettings(); });
+    $('btn-settings-close').addEventListener('click', function () { self.closeSettings(); });
+    $('btn-resume').addEventListener('click', function () { self.resume(); });
+    $('btn-restart-layer').addEventListener('click', function () { self.restartLayer(); self.resume(); });
+    $('btn-to-menu').addEventListener('click', function () { self.toMenu(); });
+    /* "再来一局"要回到玩家刚刚所在的那张图：在剧情里死掉又被丢进随机地牢，
+       是很难理解的一次跳转。 */
+    $('btn-again').addEventListener('click', function () {
+      if (self.deathMap && G.Map && G.Map.has(self.deathMap)) self.startStory(self.deathMap);
+      else self.startRun();
+    });
+    $('btn-over-menu').addEventListener('click', function () { self.toMenu(); });
+    $('btn-reset-story').addEventListener('click', function () {
+      G.Story.reset();
+      self.syncStoryProgress();
+      self.toast('剧情进度已重置');
+    });
+
+    el.volRange.addEventListener('input', function () {
+      var v = Number(this.value) / 100;
+      el.volVal.textContent = Math.round(v * 100) + '%';
+      G.Audio.setVolume(v);
+      self.save.volume = v;
+      G.Save.write(self.save);
+    });
+
+    el.diffGroup.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('button[data-diff]') : null;
+      if (!btn) return;
+      self.save.difficulty = btn.getAttribute('data-diff');
+      G.Save.write(self.save);
+      self.syncDiffButtons();
+      self.toast('难度：' + DIFF[self.save.difficulty].label);
+    });
+  };
+
+  Game.syncDiffButtons = function () {
+    var btns = el.diffGroup.querySelectorAll('button[data-diff]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('active', btns[i].getAttribute('data-diff') === this.save.difficulty);
+    }
+  };
+
+  /* 运行期错误落点：index.html 里的 #errlog 已经是既有的错误可视化面板 */
+  function showRuntimeError(msg) {
+    if (window.console && window.console.warn) window.console.warn('[game] ' + msg);
+    var box = $('errlog');
+    if (!box) return;
+    box.hidden = false;
+    box.textContent = String(msg).slice(0, 600);
+  }
+
+  /* ---------------- 剧情存档 ---------------- */
+  /* 剧情层只管改自己的状态，落盘时机由这里统一决定：
+     一次事件结束、玩家死亡、开局。写得太频繁没有意义，写得太少会丢进度。 */
+  Game.persist = function () {
+    if (G.Story) G.Story.flush(this.save);
+    return G.Save.write(this.save);
+  };
+
+  Game.syncStoryProgress = function () {
+    if (!G.Story) return;
+    var p = G.Story.progress();
+    var text = p.done + '/' + p.total;
+    if (el.menuStory) el.menuStory.textContent = text;
+    if (el.setStory) el.setStory.textContent = text;
+  };
+
+  /* 主菜单的主按钮指向哪里，由"有没有剧本地图"决定。
+     第一章的地图没定义时不能留一个按下去没反应的按钮。 */
+  Game.syncStoryButton = function () {
+    if (!el.btnStory) return;
+    var entry = G.Map ? G.Map.entry() : null;
+    var def = entry && G.Map.get(entry);
+    el.btnStory.textContent = def ? (def.label || def.name || entry) : '开始探索';
+    el.btnStory.setAttribute('data-entry', entry || '');
+  };
+
+  /* ---------------- 提示 ---------------- */
+  var toastTimer = 0;
+  Game.toast = function (msg) {
+    if (!el.toast) return;
+    el.toast.textContent = msg;
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 1800);
+  };
+
+  /* ---------------- 流程 ---------------- */
+  Game.startRun = function () {
+    if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
+    G.Audio.unlock();
+    G.Audio.play('start');
+    this.seedBase = (Date.now() % 100000) >>> 0;
+    this.floor = 1;
+    this.elapsed = 0;
+    this.carryHp = undefined;
+    this.stats = freshStats();
+    this.bullets = [];
+    this.pickups = [];
+    G.FX.reset();
+    this.save.runs = (this.save.runs || 0) + 1;
+
+    this.loadFloor(1);
+    this.persist();
+
+    el.menu.classList.add('hidden');
+    el.over.classList.add('hidden');
+    el.pause.classList.add('hidden');
+    el.hud.classList.remove('hidden');
+    this.state = 'playing';
+    this.toast('第 1 层 · 清空敌人后进入传送门');
+  };
+
+  // hpOverride：本层起始血量。跨层由 nextFloor 传入，重开本层沿用进入时的血量。
+  Game.loadFloor = function (floor, hpOverride) {
+    this.floor = floor;
+    var seed = (this.seedBase + floor * 7919) >>> 0;
+
+    this.world = G.World.generate(seed, floor);
+    this.currentMap = null;
+    this.player = G.createPlayer(this.world.spawn.x, this.world.spawn.y);
+
+    var startHp = hpOverride;
+    if (startHp === undefined && this.carryHp !== undefined) startHp = this.carryHp;
+
+    this.enemies = [];
+    this.bullets = [];
+    this.pickups = [];
+    this.spawnEnemies(floor);
+    this.portalReady = false;
+    G.Camera.snapTo(this.player.x, this.player.y, this.world);
+
+    // 排队本层的 auto 事件。这里不直接触发：loadFloor 被 startRun / nextFloor 调用时
+    // state 还没切回 playing，此刻开跑会被随后的 state 赋值顶掉。见 story.js 的 queueAuto。
+    if (G.Story) G.Story.queueAuto(this);
+
+    // 轻松难度略微提高玩家容错上限（不改数值流派，只调血条）
+    var d = DIFF[this.save.difficulty] || DIFF.normal;
+    this.player.maxHp = Math.round(100 + (d.hp < 1 ? 20 : 0));
+
+    if (startHp !== undefined) {
+      this.player.hp = G.clamp(Math.round(startHp), 1, this.player.maxHp);
+    }
+    this.player.speed = 190;
+
+    // 记录本层起始血量，供"重开本层"精确还原
+    this.layerStartHp = this.player.hp;
+
+    this.syncHudMode();
+  };
+
+  Game.spawnEnemies = function (floor) {
+    var d = DIFF[this.save.difficulty] || DIFF.normal;
+    var rnd = G.mulberry32((this.seedBase + floor * 104729) >>> 0);
+    var rooms = this.world.rooms;
+
+    var baseCount = 3 + Math.floor(floor * 0.9);
+    var count = Math.max(2, Math.round(baseCount * d.count));
+
+    var pool = ['slime'];
+    if (floor >= 2) pool.push('crawler');
+    if (floor >= 3) pool.push('crawler', 'shooter');
+    if (floor >= 5) pool.push('shooter', 'slime');
+    if (floor >= 7) pool.push('crawler', 'shooter');
+
+    var placed = 0;
+    var guard = 0;
+    while (placed < count && guard < 400) {
+      guard++;
+      // 跳过出生房与传送门房，避免开局贴脸
+      var ri = 1 + Math.floor(rnd() * Math.max(1, rooms.length - 1));
+      var room = rooms[ri % rooms.length];
+      var pos = this.world.randomFloorInRoom(room, rnd);
+      if (G.dist(pos.x, pos.y, this.world.spawn.x, this.world.spawn.y) < 260) continue;
+
+      var type = pool[Math.floor(rnd() * pool.length)];
+      var e = G.createEnemy(type, floor);
+      e.x = pos.x;
+      e.y = pos.y;
+      e.maxHp = Math.round(e.maxHp * d.hp);
+      e.hp = e.maxHp;
+      e.dmg = Math.round(e.dmg * d.dmg);
+      e.speed *= d.speed;
+      e.knockX = 0;
+      e.knockY = 0;
+      this.enemies.push(e);
+      placed++;
+    }
+  };
+
+  /* ============================================================
+     手工地图（map.js）
+     与 loadFloor 的关系：loadFloor 生成一张随机地牢，loadMap 装一张画好的图。
+     装完之后，world 的接口完全一致，所以下面的敌人生成 / 传送门 / 渲染
+     都不需要分两套代码 —— 真正不同的只有"这张图从哪来"。
+     ============================================================ */
+
+  /* opts.at    落点锚点（'marker:门口' / {room:'门厅'} / …），默认用地图的 enter
+     opts.hp    起始血量，默认沿用当前血量（跨房间不该回血）
+     opts.via   'exit' | 'story' | 'restart'，只用于调试与提示语 */
+  Game.loadMap = function (id, opts) {
+    opts = opts || {};
+    if (!G.Map) { showRuntimeError('map.js 未加载'); return false; }
+    if (!G.Map.has(id)) {
+      showRuntimeError('没有名为 "' + id + '" 的手工地图');
+      return false;
+    }
+
+    var prevHp = this.player ? this.player.hp : undefined;
+    var w = G.Map.build(id);
+    if (!w) {
+      showRuntimeError('地图 "' + id + '" 载入失败：' + G.Map.errors().join('；'));
+      return false;
+    }
+
+    // 地图定义里报出来的问题（悬空锚点、出生点埋在墙里……）照样要浮上来，
+    // 否则作者只会看到"某个道具不见了"，查半天。
+    if (G.Map.errors().length) showRuntimeError('地图 ' + id + ' 有问题：' + G.Map.errors().join('；'));
+
+    this.world = w;
+    this.floor = w.floor;
+
+    var start = null;
+    if (opts.at && G.Story && G.Story.anchor) start = G.Story.anchor(opts.at, w);
+    if (!start) start = w.enter || w.spawn;
+    start = w.resolveCircle(start.x, start.y, 11);   // 别把玩家塞进刚放好的书柜里
+
+    this.player = G.createPlayer(start.x, start.y);
+    var d = DIFF[this.save.difficulty] || DIFF.normal;
+    this.player.maxHp = Math.round(100 + (d.hp < 1 ? 20 : 0));
+    this.player.speed = 190;
+
+    /* 血量三种来源，优先级从高到低：
+         fullHp  满血（从菜单进本章、或者死在本章里重来）
+         hp      调用方指定（跨房间带血、重开本层还原）
+         prevHp  沿用当前血量（默认：走门进下一张图）
+       注意 startStory 走的是 fullHp：上一局的 player.hp 可能是 0。 */
+    var hp;
+    if (opts.fullHp) hp = this.player.maxHp;
+    else if (opts.hp !== undefined) hp = opts.hp;
+    else hp = prevHp;
+    if (hp !== undefined) this.player.hp = G.clamp(Math.round(hp), 1, this.player.maxHp);
+
+    this.enemies = [];
+    this.bullets = [];
+    this.pickups = [];
+    this.spawnMapEnemies(w);
+    this.portalReady = false;
+    G.Camera.snapTo(this.player.x, this.player.y, w);
+
+    // 与 loadFloor 同理：此刻 state 可能还不是 playing，auto 事件要排队
+    if (G.Story) G.Story.queueAuto(this);
+
+    this.layerStartHp = this.player.hp;
+    this.currentMap = id;
+    this.syncHudMode();
+    return true;
+  };
+
+  /* 手工地图上的敌人由地图数据指名道姓地摆，不随机刷 */
+  Game.spawnMapEnemies = function (w) {
+    var d = DIFF[this.save.difficulty] || DIFF.normal;
+    var list = w.spawnDefs || [];
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      // 出生点可以挂条件：同一张图，第一次来有埋伏，第二次来是空的
+      if (s.cond && G.Story && !G.Story.test(s.cond)) continue;
+
+      var e = G.createEnemy(s.kind, this.floor);
+      // 落在桌子/书架里的出生点会被推出来，而不是卡在里面原地抽搐
+      var pos = w.resolveCircle(s.x, s.y, e.r);
+      e.x = pos.x;
+      e.y = pos.y;
+      e.maxHp = Math.round(e.maxHp * d.hp);
+      e.hp = e.maxHp;
+      e.dmg = Math.round(e.dmg * d.dmg);
+      e.speed *= d.speed;
+      e.knockX = 0;
+      e.knockY = 0;
+      if (s.faceX !== undefined && s.faceY !== undefined) {
+        e.faceYaw = Math.atan2(s.faceY - e.y, s.faceX - e.x);
+      }
+      this.enemies.push(e);
+    }
+  };
+
+  Game.startStory = function (mapId) {
+    if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
+    var id = mapId || (G.Map ? G.Map.entry() : null);
+    if (!id) { this.startRun(); return; }   // 没有剧本地图时退回无尽地牢
+
+    G.Audio.unlock();
+    G.Audio.play('start');
+    this.seedBase = (Date.now() % 100000) >>> 0;
+    this.elapsed = 0;
+    this.carryHp = undefined;
+    this.stats = freshStats();
+    this.bullets = [];
+    this.pickups = [];
+    G.FX.reset();
+    this.save.runs = (this.save.runs || 0) + 1;
+
+    /* 注意：这里不重置剧情进度。第一章的旗标与"已触发"记录是存档的一部分，
+       重进第一章是"继续"而不是"重开"。要真的从头再来，用设置里的重置按钮。 */
+    if (!this.loadMap(id, { fullHp: true })) return;
+    this.deathMap = null;
+    this.persist();
+
+    el.menu.classList.add('hidden');
+    el.over.classList.add('hidden');
+    el.pause.classList.add('hidden');
+    el.hud.classList.remove('hidden');
+    this.state = 'playing';
+    this.syncStoryProgress();
+    this.toast(this.world.mapName || id);
+  };
+
+  Game.onPlayerDeath = function () {
+    if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
+    this.state = 'over';
+    G.Audio.play('over');
+    G.FX.burst(this.player.x, this.player.y, 40, '#ff9a8f', 260, 3.6);
+    G.Camera.kick(16);
+
+    this.save.coins = (this.save.coins || 0) + this.stats.coins;
+    if (this.floor > this.save.best) this.save.best = this.floor;
+    this.persist();
+    this.syncStoryProgress();
+
+    this.deathMap = this.world && this.world.handmade ? this.world.mapId : null;
+
+    $('over-title').textContent = '你倒下了';
+    $('over-sub').textContent = this.deathMap
+      ? '你在' + (this.world.mapName || this.deathMap) + '里停下了。'
+      : '第 ' + this.floor + ' 层的地板很凉，但比你的血条暖。';
+    $('stat-floor').textContent = this.floor;
+    $('stat-kills').textContent = this.stats.kills;
+    $('stat-coins').textContent = this.stats.coins;
+    $('stat-time').textContent = fmtTime(this.elapsed);
+    $('stat-dealt').textContent = this.stats.dealt;
+    $('stat-taken').textContent = this.stats.taken;
+    $('over-best').textContent = this.save.best;
+
+    el.over.classList.remove('hidden');
+  };
+
+  Game.nextFloor = function () {
+    /* 手工地图自己去哪，写在数据里（map 的 next 字段）。
+       没写 next 的图 = 这一章的终点，出口不做任何事 ——
+       该发生什么由剧情事件负责，不该由引擎猜。 */
+    var w = this.world;
+    if (w && w.handmade) {
+      if (!w.next) return;
+      var nextHp = this.player.hp + (w.healHp || 0);
+      G.Audio.play('portal');
+      G.FX.reset();
+      if (this.loadMap(w.next, { hp: nextHp, via: 'exit' })) {
+        this.carryHp = this.player.hp;
+        this.toast((this.world.mapName || w.next) + (this.enemies.length ? ' · 敌人 ' + this.enemies.length : ''));
+      }
+      return;
+    }
+
+    G.Audio.play('portal');
+    var hp2 = this.player.hp + 26; // 每层补一点，保持推进节奏
+    G.FX.reset();
+    this.loadFloor(this.floor + 1, hp2);
+    this.carryHp = this.player.hp;
+    this.toast('第 ' + this.floor + ' 层 · 敌人 ' + this.enemies.length);
+  };
+
+  Game.restartLayer = function () {
+    // 精确还原进入本层时的血量，而不是继承可能已过期的 carryHp
+    var w = this.world;
+    if (w && w.handmade) {
+      var id = w.mapId;
+      if (this.loadMap(id, { hp: this.layerStartHp, via: 'restart' })) {
+        this.toast('重开 ' + (this.world.mapName || id));
+      }
+      return;
+    }
+    this.loadFloor(this.floor, this.layerStartHp);
+    this.toast('重开第 ' + this.floor + ' 层');
+  };
+
+  Game.pause = function () {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    el.pause.classList.remove('hidden');
+  };
+
+  Game.resume = function () {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    el.pause.classList.add('hidden');
+    this.lastTs = performance.now();
+  };
+
+  Game.toMenu = function () {
+    if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
+    // 剧情必须先收摊：否则解释器还活着，它结束时会把 state 又写回 playing
+    if (G.Story && G.Story.isRunning()) G.Story.stop(null);
+    this.state = 'menu';
+    el.pause.classList.add('hidden');
+    el.over.classList.add('hidden');
+    el.hud.classList.add('hidden');
+    el.menu.classList.remove('hidden');
+    el.menuBest.textContent = this.save.best;
+    el.menuCoins.textContent = this.save.coins;
+    this.syncStoryProgress();
+    G.Input.clear();
+  };
+
+  Game.openSettings = function () {
+    el.settings.classList.remove('hidden');
+  };
+
+  Game.closeSettings = function () {
+    el.settings.classList.add('hidden');
+  };
+
+  /* ---------------- 主循环 ---------------- */
+  Game.frame = function (ts) {
+    var dt = (ts - Game.lastTs) / 1000;
+    Game.lastTs = ts;
+    if (!isFinite(dt) || dt < 0) dt = 0;
+    dt = Math.min(dt, 0.05); // 防止切标签页后瞬移穿墙
+
+    Game.update(dt);
+    Game.render(dt);
+    G.Input.endFrame();
+
+    requestAnimationFrame(Game.frame);
+  };
+
+  Game.update = function (dt) {
+    this.time += dt;
+
+    /* 剧情层先跑：它会读取本帧的按键边沿，并可能在同帧把 state 切成 'story'
+       （对话中世界冻结）。放在最前面，才能保证它优先消费掉 E / 回车 / 空格。
+
+       之所以包 try/catch：剧本是手写数据，以后会长期增删，
+       而 rAF 只在 frame 末尾重新排程 —— update 抛出去 = 整个游戏冻住。
+       一条写坏的指令不该有这种杀伤力，所以中止剧情、报出来、继续跑。 */
+    if (G.Story) {
+      try {
+        G.Story.update(this, dt);
+      } catch (err) {
+        G.Story.stop(this);
+        showRuntimeError('剧情指令出错（已中止该事件）：' + (err && err.message ? err.message : err));
+      }
+    }
+
+    if (this.state === 'inventory') {
+      if (G.Input.pressed('inventory') || G.Input.pressed('pause')) G.Inventory.close(this);
+      return;
+    }
+
+    if (this.state === 'playing') {
+      if (G.Input.pressed('inventory') && G.Inventory && G.Inventory.open(this)) return;
+      this.elapsed += dt;
+
+      if (G.Input.pressed('pause')) { this.pause(); return; }
+      if (G.Input.pressed('restart')) { this.restartLayer(); return; }
+
+      var p = this.player;
+      G.Ent.updatePlayer(this, dt);
+      if (this.state !== 'playing') return; // 玩家可能在本帧死亡
+
+      for (var i = 0; i < this.enemies.length; i++) {
+        if (this.enemies[i].alive) G.Ent.updateEnemy(this, this.enemies[i], dt);
+      }
+      this.enemies = this.enemies.filter(function (e) { return e.alive; });
+
+      /* 单位间碰撞的帧末求解。必须在所有单位都移动完之后：
+         移动阶段的阻挡只能保证"我不走进别人身体"，但对方随后
+         也会移动，这一帧结束时仍可能重叠。这里统一分开一次。
+         放在子弹之前 —— 子弹的命中判定要用分离后的最终位置。 */
+      if (G.Physics) G.Physics.step(this, dt);
+
+      G.Ent.updateBullets(this, dt);
+
+      /* 出口开不开：程序化地牢默认要清场（这是它的玩法）；
+         手工地图可以在数据里写 gate:false —— 解谜图不该逼玩家把敌人清光才能走动。
+         注意 story.update 在本帧更早的地方跑，它若用 E 做了交互会先把边沿吃掉，
+         所以"门"和"出口"重叠时以剧情为准。 */
+      var gated = !this.world || this.world.gate !== false;
+      this.portalReady = !gated || this.enemies.length === 0;
+      if (this.portalReady && G.Input.pressed('interact')) {
+        if (G.dist(p.x, p.y, this.world.portal.x, this.world.portal.y) < 64) {
+          this.nextFloor();
+          return;
+        }
+      }
+
+      G.Camera.follow(p.x, p.y, dt, this.world);
+      G.Camera.update(dt);
+      G.FX.update(dt);
+      this.updateHud();
+    } else {
+      G.FX.update(dt * 0.6);
+      G.Camera.update(dt);
+      if (this.state === 'menu') {
+        // 菜单上的回车进剧情：这是主线入口，无尽地牢要点按钮
+        if (G.Input.pressed('confirm')) this.startStory();
+      }
+    }
+  };
+
+  Game.updateHud = function () {
+    var p = this.player;
+    el.hpText.textContent = Math.max(0, Math.round(p.hp)) + ' / ' + p.maxHp;
+    el.hpFill.style.width = G.clamp(p.hp / p.maxHp, 0, 1) * 100 + '%';
+    el.dashFill.style.width = G.clamp(1 - p.dashCd / 0.85, 0, 1) * 100 + '%';
+
+    this.syncHudMode();
+    if (!(this.world && this.world.handmade)) {
+      el.floorText.textContent = this.floor;
+      el.coinText.textContent = this.stats.coins;
+      el.killText.textContent = this.stats.kills;
+      el.timeText.textContent = fmtTime(this.elapsed);
+    }
+  };
+
+  /* 手工地图换成剧情口径。地牢那排（层 / 金币 / 击杀 / 用时）是给"一局一局往下刷"
+     设计的，放在剧情房间里既没用又出戏 —— 此时玩家真正需要的只有"我在哪"。
+     两组读数互斥，同屏出现两套坐标系只会更乱。
+
+     单独拎成一个函数、并且在 loadMap / loadFloor 里也调一次，是因为它必须
+     在"换了地图"那一刻就生效：剧情地图进门都带开场对白，那几秒世界是冻结的，
+     updateHud 根本不跑 —— 等世界解冻再换，玩家会先看到上一张图的地名。 */
+  Game.syncHudMode = function () {
+    var handmade = !!(this.world && this.world.handmade);
+    if (handmade !== this._hudMapMode) {
+      this._hudMapMode = handmade;
+      for (var i = 0; i < el.runChips.length; i++) {
+        el.runChips[i].classList.toggle('hidden', handmade);
+      }
+      if (el.mapChip) el.mapChip.classList.toggle('hidden', !handmade);
+    }
+    if (handmade && el.mapText) {
+      var name = this.world.mapName || this.world.mapId || '';
+      if (el.mapText.textContent !== name) el.mapText.textContent = name;
+    }
+  };
+
+  /* ---------------- 渲染 ---------------- */
+  /* 3D 像素管线：由 render3d.js 负责美术（低分辨率缓冲 + z-buffer + 平面着色），
+     game.js 只保留 HUD / 暗角 / 楼层角标这些屏幕空间叠加层。 */
+  Game.render = function (dt) {
+    var ctx = this.ctx;
+    if (!ctx) return;
+
+    if (G.Render3D) {
+      G.Render3D.render(this, dt || 1 / 60);
+    } else {
+      this.renderFallback(ctx);
+    }
+
+    this.layerTransform(ctx);
+    this.drawVignette(ctx);
+    this.drawFloorBadge(ctx);
+    this.drawStoryFx(ctx);
+  };
+
+  /* 剧情演出：目前只有闪屏。放屏幕空间是因为它必须盖住 HUD 之外的一切，
+     但又不能盖住对话框 —— 对话框是 DOM，天然在这一层之上。 */
+  Game.drawStoryFx = function (ctx) {
+    if (!G.Story) return;
+    var f = G.Story.flashState();
+    if (f.a <= 0.002) return;
+    ctx.save();
+    ctx.globalAlpha = G.clamp(f.a, 0, 1) * 0.88;
+    ctx.fillStyle = 'rgb(' + f.color + ')';
+    ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
+    ctx.restore();
+  };
+
+  /* 兜底：渲染器不可用时退回纯色背景，避免整屏黑掉 */
+  Game.renderFallback = function (ctx) {
+    this.layerTransform(ctx);
+    ctx.fillStyle = '#070a10';
+    ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
+    ctx.save();
+    ctx.fillStyle = 'rgba(240, 201, 135, 0.75)';
+    ctx.font = '600 14px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText('3D 渲染器未就绪', 24, 28);
+    ctx.restore();
+  };
+
+  Game.drawBackdrop = function (ctx) {
+    var g = ctx.createRadialGradient(G.VIEW_W / 2, G.VIEW_H * 0.42, 40, G.VIEW_W / 2, G.VIEW_H * 0.42, 520);
+    g.addColorStop(0, '#151d2c');
+    g.addColorStop(1, '#05070b');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
+  };
+
+  Game.drawVignette = function (ctx) {
+    var g = ctx.createRadialGradient(
+      G.VIEW_W / 2, G.VIEW_H / 2, G.VIEW_H * 0.42,
+      G.VIEW_W / 2, G.VIEW_H / 2, G.VIEW_H * 1.0
+    );
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.42)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
+
+    // 低血量红边
+    if (this.player && this.state === 'playing') {
+      var low = 1 - G.clamp(this.player.hp / this.player.maxHp, 0, 1);
+      if (low > 0.55) {
+        var a = (low - 0.55) / 0.45 * (0.32 + Math.sin(this.time * 7) * 0.08);
+        var rg = ctx.createRadialGradient(
+          G.VIEW_W / 2, G.VIEW_H / 2, G.VIEW_H * 0.3,
+          G.VIEW_W / 2, G.VIEW_H / 2, G.VIEW_H * 0.86
+        );
+        rg.addColorStop(0, 'rgba(180,20,20,0)');
+        rg.addColorStop(1, 'rgba(190,30,25,' + Math.max(0, a).toFixed(3) + ')');
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
+      }
+    }
+  };
+
+  Game.drawFloorBadge = function (ctx) {
+    if (this.state !== 'playing') return;
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.textAlign = 'center';
+    ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = '#c9d6ea';
+    var label = 'FLOOR ' + this.floor + (this.portalReady ? ' · GATE OPEN' : '');
+    ctx.fillText(label, G.VIEW_W / 2, G.VIEW_H - 34);
+    ctx.restore();
+  };
+
+  function fmtTime(s) {
+    s = Math.max(0, Math.floor(s));
+    var m = Math.floor(s / 60);
+    var ss = s % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (ss < 10 ? '0' : '') + ss;
+  }
+
+  G.Game = Game;
+  G.DIFF = DIFF;
+
+  window.addEventListener('DOMContentLoaded', function () {
+    try {
+      Game.init();
+    } catch (err) {
+      var box = document.getElementById('errlog');
+      if (box) { box.hidden = false; box.textContent = '初始化失败: ' + (err && err.message ? err.message : err); }
+    }
+  });
+
+  // 供自动化验证读取
+  G.debugRun = function (seconds) {
+    var steps = Math.round((seconds || 3) * 60);
+    for (var i = 0; i < steps; i++) {
+      Game.update(1 / 60);
+      G.Input.endFrame();
+    }
+    Game.render(1 / 60);
+    return {
+      state: Game.state,
+      floor: Game.floor,
+      enemies: Game.enemies.length,
+      hp: Game.player ? Game.player.hp : 0,
+      fx: G.FX.count()
+    };
+  };
+})(window);

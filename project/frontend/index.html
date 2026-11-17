@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>深渊回响 · 引擎无关实现</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/inventory.css">
+</head>
+<body>
+<div id="app">
+  <div class="stage-wrap">
+    <canvas id="stage" width="960" height="540"></canvas>
+    <div class="scanlines"></div>
+
+    <div id="hud" class="hud hidden">
+      <div class="hud-top">
+        <div class="hp-wrap">
+          <div class="hp-label"><span>生命</span><b id="hp-text">100 / 100</b></div>
+          <div class="bar"><i id="hp-fill"></i></div>
+          <div class="bar small"><i id="dash-fill"></i></div>
+        </div>
+        <!-- 两组读数口径互斥，由 updateHud 按 world.handmade 切换：
+             程序化地牢要的是"层 / 金币 / 击杀 / 用时"；
+             手工剧情地图上这些都没有意义，该回答的是"我在哪"。 -->
+        <div class="hud-right">
+          <div class="chip chip-map hidden" id="map-chip"><span class="k">所在</span><b id="map-text"></b></div>
+          <div class="chip chip-run"><span class="k">层</span><b id="floor-text">1</b></div>
+          <div class="chip chip-run"><span class="k">金币</span><b id="coin-text">0</b></div>
+          <div class="chip chip-run"><span class="k">击杀</span><b id="kill-text">0</b></div>
+          <div class="chip chip-run"><span class="k">用时</span><b id="time-text">00:00</b></div>
+        </div>
+      </div>
+      <div class="hud-hint">WASD 移动 · J 攻击 · Shift 冲刺 · E 交互 · B 背包 · Esc 暂停</div>
+      <div class="toast" id="toast"></div>
+    </div>
+
+    <!-- 交互提示：站在可交互物旁边时出现 -->
+    <div id="prompt" class="prompt hidden"></div>
+
+    <!-- ============ 剧情对话层 ============ -->
+    <div id="dialogue" class="dialogue hidden">
+      <div class="dlg-box">
+        <div class="dlg-who hidden" id="dlg-who"></div>
+        <div class="dlg-text" id="dlg-text"></div>
+        <div class="dlg-next hidden" id="dlg-next">▼</div>
+      </div>
+      <div class="dlg-choices hidden" id="dlg-choices"></div>
+    </div>
+  </div>
+
+
+  <!-- ============ 主菜单 ============ -->
+  <div class="overlay" id="menu">
+    <div class="panel">
+      <div class="brand"><span class="dot"></span>Crow5 · 零依赖实验</div>
+      <h1>深渊回响</h1>
+      <p class="sub">纯原生 JavaScript 实现的地牢动作 Demo：<em>没有游戏引擎</em>，没有第三方库。手写软件 3D 光栅器，上面叠了一层<em>数据驱动的剧情事件系统</em>。</p>
+
+      <p class="section-title">操作</p>
+      <ul class="keys">
+        <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</li>
+        <li><kbd>J</kbd> 挥砍</li>
+        <li><kbd>Shift</kbd> 冲刺（无敌帧）</li>
+        <li><kbd>E</kbd> 交互 / 进门</li>
+        <li><kbd>B</kbd> 背包</li>
+        <li><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd> 对话与选项</li>
+        <li><kbd>Esc</kbd><kbd>R</kbd> 暂停 / 重开本层</li>
+      </ul>
+
+      <div class="divider"></div>
+
+      <div class="actions">
+        <!-- 主按钮指向剧情第一章；地图没定义时 JS 会把它降级成"开始探索" -->
+        <button class="btn btn-primary" id="btn-story" type="button">进入第一章</button>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="btn-start" type="button">无尽回廊</button>
+          <button class="btn btn-ghost" id="btn-settings" type="button">设置</button>
+        </div>
+      </div>
+
+      <div class="meta-row">
+        <span>历史最深 <b id="menu-best">0</b> 层</span>
+        <span>累计金币 <b id="menu-coins">0</b></span>
+        <span>剧情进度 <b id="menu-story">0/0</b></span>
+        <span>版本 <b id="menu-version">0.1.0</b></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 随身物证 ============ -->
+  <div class="inventory-overlay hidden" id="inventory" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-hidden="true">
+    <div class="inventory-frame">
+      <header class="inventory-head">
+        <svg class="inventory-emblem" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M11 9V7a5 5 0 0 1 10 0v2M7 10h18l2 17H5zM7 10l2 8h14l2-8M13 16h6v5h-6zM10 23v4m12-4v4"/></svg>
+        <h2 class="inventory-title" id="inventory-title">随身物品</h2>
+        <span class="inventory-place" id="inventory-place">无尽回廊</span>
+        <button class="inventory-close" id="inventory-close" type="button" aria-label="关闭背包">关闭<kbd>Esc</kbd></button>
+      </header>
+      <div class="inventory-body">
+        <section class="inventory-pack" aria-label="行囊">
+          <div class="inventory-pack-head"><span>行囊</span><span class="inventory-count" id="inventory-count">0 / 8 件</span></div>
+          <div class="inventory-grid" id="inventory-grid" role="group" aria-label="物品格"></div>
+          <div class="inventory-pack-foot"><span id="inventory-space">已占 0 / 40 格</span><span>随身携带</span></div>
+          <p class="inventory-hint" id="inventory-hint">悬停查看物品 · 点击选中</p>
+        </section>
+        <aside class="inventory-tip" id="inventory-detail" aria-live="polite" aria-atomic="true" aria-label="物品详情">
+          <div class="inventory-tip-heading"><span class="inventory-tip-type" id="inventory-type">行囊</span><span id="inventory-size"></span></div>
+          <div class="inventory-tip-art" id="inventory-art" aria-hidden="true"></div>
+          <h3 class="inventory-tip-name" id="inventory-name">还没有物品</h3>
+          <p class="inventory-tip-desc" id="inventory-description">调查房间里的东西，线索会留在这里。</p>
+          <p class="inventory-tip-note" id="inventory-note"></p>
+          <p class="inventory-tip-use" id="inventory-use"></p>
+        </aside>
+      </div>
+      <footer class="inventory-foot">
+        <span class="inventory-foot-hint"><kbd>↑↓←→</kbd> 选择 <kbd>Tab</kbd> 切换 <kbd>B</kbd><kbd>Esc</kbd> 返回</span>
+        <span class="inventory-page" id="inventory-page">尚未收纳物品</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ============ 暂停 ============ -->
+  <div class="overlay hidden" id="pause">
+    <div class="panel">
+      <div class="brand"><span class="dot"></span>已暂停</div>
+      <h1 style="font-size:32px">喘口气</h1>
+      <p class="sub">地牢不会跑，但你的无敌帧会过期。</p>
+      <div class="actions">
+        <button class="btn btn-primary" id="btn-resume" type="button">继续</button>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="btn-restart-layer" type="button">重开本层</button>
+          <button class="btn btn-ghost" id="btn-to-menu" type="button">返回主菜单</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 结算 ============ -->
+  <div class="overlay hidden" id="over">
+    <div class="panel">
+      <div class="brand"><span class="dot"></span>本次结算</div>
+      <h1 id="over-title" style="font-size:34px">你倒下了</h1>
+      <p class="sub" id="over-sub">深渊记住了你的名字，但没记住你的血条。</p>
+
+      <div class="stats">
+        <div class="stat"><span class="k">到达层数</span><b class="gold" id="stat-floor">1</b></div>
+        <div class="stat"><span class="k">击杀</span><b id="stat-kills">0</b></div>
+        <div class="stat"><span class="k">金币</span><b class="gold" id="stat-coins">0</b></div>
+        <div class="stat"><span class="k">用时</span><b id="stat-time">00:00</b></div>
+        <div class="stat"><span class="k">造成伤害</span><b id="stat-dealt">0</b></div>
+        <div class="stat"><span class="k">受到伤害</span><b id="stat-taken">0</b></div>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="btn-again" type="button">再来一局</button>
+        <button class="btn btn-ghost" id="btn-over-menu" type="button">返回主菜单</button>
+      </div>
+
+      <div class="meta-row"><span>历史最深 <b id="over-best">0</b> 层</span></div>
+    </div>
+  </div>
+
+  <!-- ============ 设置 ============ -->
+  <div class="overlay hidden" id="settings">
+    <div class="panel">
+      <div class="brand"><span class="dot"></span>设置</div>
+      <h1 style="font-size:30px">调试台</h1>
+
+      <div class="field">
+        <label for="vol-range">音量 <b id="vol-val">55%</b></label>
+        <input id="vol-range" type="range" min="0" max="100" step="5" value="55">
+      </div>
+
+      <div class="field">
+        <label>难度</label>
+        <div class="segment" id="diff-group">
+          <button type="button" data-diff="easy">轻松</button>
+          <button type="button" data-diff="normal" class="active">标准</button>
+          <button type="button" data-diff="hard">残酷</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>剧情进度 <b id="set-story">0/0</b></label>
+        <button class="btn btn-ghost" id="btn-reset-story" type="button">重置剧情进度</button>
+        <p class="field-note">清空已触发的事件与剧情变量，用来从头测一遍剧本。地牢成绩与设置不受影响。</p>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="btn-settings-close" type="button">保存并关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="errlog" hidden></div>
+</div>
+
+<script>
+  // 运行期错误可视化：任何未捕获异常都会显示在左下角，便于自检
+  (function () {
+    var box = document.getElementById('errlog');
+    function show(msg) {
+      if (!box) return;
+      box.hidden = false;
+      box.textContent = String(msg).slice(0, 1200);
+      document.title = 'ERROR ' + String(msg).slice(0, 120);
+    }
+    window.addEventListener('error', function (e) {
+      show((e && e.message ? e.message : 'unknown') + '\n' + (e && e.filename ? e.filename : '') + ':' + (e && e.lineno ? e.lineno : ''));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      show('unhandled rejection: ' + (e && e.reason));
+    });
+  })();
+</script>
+<script src="js/core.js"></script>
+<script src="js/lights.js"></script>
+<script src="js/render3d.js"></script>
+<script src="js/world.js"></script>
+<script src="js/map.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/story.js"></script>
+<script src="js/story-data.js"></script>
+<script src="js/map-data.js"></script>
+<script src="js/inventory.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

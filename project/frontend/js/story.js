@@ -1,0 +1,1036 @@
+/* ============================================================
+   story.js —— 剧情层：数据驱动的事件系统
+   ------------------------------------------------------------
+   目的：让"剧情与谜题"活在数据里，而不是硬编码进 game.js。
+   三个部件，全部手写、无第三方库：
+
+   1) 条件求值器（词法 + 递归下降）
+      不用 eval / new Function —— 剧本数据将来可能来自外部文件，
+      一个能执行任意代码的求值器等于给自己留后门。
+   2) 事件解释器（显式栈，非生成器）
+      事件 = 一串指令。用栈保存"执行到哪"，所以能随时暂停去等玩家按键，
+      再原样续播。ES5 下没有 generator，这也比 generator 更好调。
+   3) 触发器（auto / touch / interact）
+      与 3D 世界用世界坐标锚点绑定：房间中心 / 传送门 / 出生点 / 绝对坐标。
+      手写地图接进来时，只要让新地图也提供 rooms / spawn / portal 即可。
+
+   状态分两份，都随存档持久化（跨局推进的剧情进度）：
+     flags —— 剧情变量。物品就是计数 flag（拿到钥匙 = flags.钥匙 = 1）
+     seen  —— 一次性事件的触发记录
+   ============================================================ */
+(function (window) {
+  'use strict';
+
+  var G = window.G;
+  if (!G) return;
+
+  var T = G.TILE;
+
+  /* ============================================================
+     状态
+     ============================================================ */
+  var flags = {};   // 剧情变量 / 物品计数
+  var seen = {};    // 一次性事件的触发记录
+  var events = [];  // 已注册事件，保持注册顺序（同层同触发时按此顺序判定）
+  var byId = {};    // id -> event
+  var pending = []; // 等状态切回 playing 后再触发的 auto 事件 id
+
+  var MAX_ERRORS = 20;
+  var errors = [];
+  var reported = {};  // 同类错误只记一次，避免每帧刷屏
+
+  var condCache = {}; // 条件源码 -> AST（或 null 表示解析失败）
+
+  function report(msg) {
+    if (reported[msg]) return;
+    reported[msg] = 1;
+    if (errors.length < MAX_ERRORS) errors.push(msg);
+    if (window.console && window.console.warn) window.console.warn('[story] ' + msg);
+  }
+
+  /* ============================================================
+     数值/真值工具
+     ============================================================ */
+  function numOf(v) {
+    if (typeof v === 'number') return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (v === undefined || v === null) return 0;
+    var n = parseFloat(v);
+    return isNaN(n) ? 0 : n;
+  }
+
+  function truthy(v) {
+    if (v === undefined || v === null || v === false) return false;
+    if (v === true) return true;
+    if (typeof v === 'number') return v !== 0;
+    if (typeof v === 'string') return v.length > 0;
+    return true;
+  }
+
+  function eqOf(a, b) {
+    if (typeof a === 'boolean' || typeof b === 'boolean') return truthy(a) === truthy(b);
+    if (typeof a === 'number' || typeof b === 'number') return numOf(a) === numOf(b);
+    if (a === undefined || a === null || b === undefined || b === null) return a === b;
+    return String(a) === String(b);
+  }
+
+  /* ============================================================
+     条件表达式
+     ------------------------------------------------------------
+     文法（优先级从低到高）：
+       or    := and ('||' and)*
+       and   := not ('&&' not)*
+       not   := '!' not | cmp
+       cmp   := atom (('>='|'<='|'=='|'!='|'>'|'<') atom)?
+       atom  := 数字 | 字符串 | 标识符 | '(' or ')'
+     标识符就是 flag 名，未定义时取 0（"没用过"和"是 0"对剧本是同一件事）。
+     中文标识符可用：'读过碑文 >= 3' 是合法条件。
+     ============================================================ */
+  var CMP = { '>': 1, '<': 1, '>=': 1, '<=': 1, '==': 1, '!=': 1 };
+  var ID_HEAD = /[A-Za-z_一-龥]/;
+  var ID_BODY = /[A-Za-z0-9_.一-龥]/;
+  var DIGIT = /[0-9.]/;
+
+  function tokenize(src) {
+    var toks = [], i = 0, n = src.length, c, two, j, buf;
+
+    while (i < n) {
+      c = src.charAt(i);
+
+      if (c === ' ' || c === '\t' || c === '\n' || c === '\r') { i++; continue; }
+
+      // 双字符运算符必须先于单字符判断，否则 "!=" 会被切成 "!" + "="
+      two = src.substr(i, 2);
+      if (two === '&&' || two === '||' || two === '>=' || two === '<=' || two === '==' || two === '!=') {
+        toks.push({ k: 'op', v: two }); i += 2; continue;
+      }
+      if (c === '!' || c === '>' || c === '<') {
+        toks.push({ k: 'op', v: c }); i++; continue;
+      }
+      if (c === '(' || c === ')') { toks.push({ k: c, v: c }); i++; continue; }
+
+      if (c === "'" || c === '"') {
+        j = i + 1; buf = '';
+        while (j < n && src.charAt(j) !== c) { buf += src.charAt(j); j++; }
+        if (j >= n) throw new Error('字符串缺少收尾引号');
+        toks.push({ k: 'str', v: buf }); i = j + 1; continue;
+      }
+
+      if (DIGIT.test(c)) {
+        j = i; buf = '';
+        while (j < n && DIGIT.test(src.charAt(j))) { buf += src.charAt(j); j++; }
+        toks.push({ k: 'num', v: parseFloat(buf) }); i = j; continue;
+      }
+
+      if (ID_HEAD.test(c)) {
+        j = i; buf = '';
+        while (j < n && ID_BODY.test(src.charAt(j))) { buf += src.charAt(j); j++; }
+        toks.push({ k: 'id', v: buf }); i = j; continue;
+      }
+
+      throw new Error('无法识别的字符 "' + c + '"');
+    }
+    return toks;
+  }
+
+  function parse(toks) {
+    var pos = 0;
+
+    function peek() { return toks[pos]; }
+    function isOp(v) { var t = toks[pos]; return !!t && t.k === 'op' && t.v === v; }
+
+    function parseOr() {
+      var left = parseAnd();
+      while (isOp('||')) { pos++; left = { t: 'bin', op: '||', a: left, b: parseAnd() }; }
+      return left;
+    }
+
+    function parseAnd() {
+      var left = parseNot();
+      while (isOp('&&')) { pos++; left = { t: 'bin', op: '&&', a: left, b: parseNot() }; }
+      return left;
+    }
+
+    function parseNot() {
+      if (isOp('!')) { pos++; return { t: 'not', a: parseNot() }; }
+      return parseCmp();
+    }
+
+    function parseCmp() {
+      var left = parseAtom();
+      var t = toks[pos];
+      if (t && t.k === 'op' && CMP[t.v]) { pos++; return { t: 'bin', op: t.v, a: left, b: parseAtom() }; }
+      return left;
+    }
+
+    function parseAtom() {
+      var t = toks[pos];
+      if (!t) throw new Error('表达式意外结束');
+      if (t.k === '(') {
+        pos++;
+        var inner = parseOr();
+        var close = toks[pos];
+        if (!close || close.k !== ')') throw new Error('缺少 ")"');
+        pos++;
+        return inner;
+      }
+      if (t.k === 'num' || t.k === 'str' || t.k === 'id') { pos++; return { t: t.k, v: t.v }; }
+      throw new Error('意外的记号 "' + t.v + '"');
+    }
+
+    if (!toks.length) throw new Error('空表达式');
+
+    var ast = parseOr();
+    if (pos < toks.length) throw new Error('多余的记号 "' + toks[pos].v + '"');
+    return ast;
+  }
+
+  function evalNode(n, f) {
+    if (n.t === 'num' || n.t === 'str') return n.v;
+    if (n.t === 'id') {
+      if (n.v === 'true') return true;
+      if (n.v === 'false') return false;
+      if (n.v === 'null') return null;
+      var v = f[n.v];
+      return v === undefined ? 0 : v;
+    }
+    if (n.t === 'not') return !truthy(evalNode(n.a, f));
+
+    var op = n.op;
+    // 短路：右边有副作用的话（比如条件函数）不该被无条件求值
+    if (op === '&&') return truthy(evalNode(n.a, f)) ? truthy(evalNode(n.b, f)) : false;
+    if (op === '||') return truthy(evalNode(n.a, f)) ? true : truthy(evalNode(n.b, f));
+
+    var l = evalNode(n.a, f), r = evalNode(n.b, f);
+    if (op === '==') return eqOf(l, r);
+    if (op === '!=') return !eqOf(l, r);
+
+    var ln = numOf(l), rn = numOf(r);
+    if (op === '>') return ln > rn;
+    if (op === '<') return ln < rn;
+    if (op === '>=') return ln >= rn;
+    return ln <= rn;
+  }
+
+  function compile(src) {
+    if (Object.prototype.hasOwnProperty.call(condCache, src)) return condCache[src];
+    var ast = null;
+    try {
+      ast = parse(tokenize(src));
+    } catch (err) {
+      report('条件表达式解析失败："' + src + '" —— ' + err.message);
+    }
+    condCache[src] = ast;
+    return ast;
+  }
+
+  /* cond 支持：字符串表达式 / 布尔 / 数字 / 函数 / 空（视为真） */
+  function testCond(cond, f) {
+    if (cond === undefined || cond === null || cond === '' || cond === true) return true;
+    if (cond === false) return false;
+    if (typeof cond === 'number') return cond !== 0;
+    if (typeof cond === 'function') {
+      try { return !!cond(f); } catch (err) { report('条件函数抛错：' + err.message); return false; }
+    }
+    if (typeof cond === 'object') return true;
+
+    var ast = compile(String(cond));
+    if (!ast) return false;
+    try { return truthy(evalNode(ast, f)); }
+    catch (err) { report('条件求值失败："' + cond + '" —— ' + err.message); return false; }
+  }
+
+  /* ============================================================
+     锚点：把 at 描述解析成世界坐标
+     at 可以是：
+       'spawn' / 'portal'            —— 命名锚点
+       { room: 2, dx: 10, dy: -6 }   —— 第 3 个房间的中心（生成顺序，非空间顺序）
+       { x: 320, y: 448 }            —— 绝对坐标
+     ============================================================ */
+  var anchorWarned = {};
+
+  function anchorOf(at, world) {
+    if (!at || !world) return null;
+
+    if (at === 'spawn' && world.spawn) return { x: world.spawn.x, y: world.spawn.y };
+    if (at === 'portal' && world.portal) return { x: world.portal.x, y: world.portal.y };
+
+    if (typeof at === 'string') {
+      var m = /^room:(\d+)$/.exec(at);
+      var mm = /^marker:(.+)$/.exec(at);
+      var nn = /^room:(.+)$/.exec(at);
+      if (m) at = { room: Number(m[1]) };
+      else if (mm) at = { marker: mm[1] };
+      else if (nn) at = { room: nn[1] };
+      else { report('无法识别的锚点 "' + at + '"'); return null; }
+    }
+
+    /* 手工地图上的命名标记点。程序化地图没有 markers，这条自然落空。 */
+    if (at.marker !== undefined) {
+      var mk = world.markers && world.markers[at.marker];
+      if (!mk) {
+        var mkey = 'marker:' + at.marker;
+        if (!anchorWarned[mkey]) {
+          anchorWarned[mkey] = 1;
+          report('锚点引用了不存在的标记 "' + at.marker + '"');
+        }
+        return null;
+      }
+      return { x: mk.x + (at.dx || 0), y: mk.y + (at.dy || 0) };
+    }
+
+    if (at.room !== undefined) {
+      if (!world.rooms || !world.rooms.length) return null;
+      var room = null;
+
+      // 房间可以按序号或按名字引用。名字是手工地图才有的东西，
+      // 但程序化地图也补了 "房间N" 的别名，两套地图用同一套剧本写法。
+      if (typeof at.room === 'number') {
+        var idx = at.room;
+        if (idx < 0 || idx >= world.rooms.length) {
+          var key = 'room:' + idx;
+          if (!anchorWarned[key]) {
+            anchorWarned[key] = 1;
+            report('锚点引用了不存在的房间 ' + idx + '（本层只有 ' + world.rooms.length + ' 间），已退回最后一间');
+          }
+          idx = world.rooms.length - 1;
+        }
+        room = world.rooms[idx];
+      } else {
+        for (var i = 0; i < world.rooms.length; i++) {
+          var r = world.rooms[i];
+          if (r.name === at.room || r.key === at.room) { room = r; break; }
+        }
+        if (!room) {
+          var nkey = 'room名:' + at.room;
+          if (!anchorWarned[nkey]) {
+            anchorWarned[nkey] = 1;
+            report('锚点引用了不存在的房间 "' + at.room + '"（本层有：' + roomNames(world) + '）');
+          }
+          return null;
+        }
+      }
+      return { x: room.cx * T + (at.dx || 0), y: room.cy * T + (at.dy || 0) };
+    }
+
+    if (at.x !== undefined) return { x: at.x, y: at.y || 0 };
+    return null;
+  }
+
+  /* 报错里列出可用房间名，省得作者去翻地图数据 */
+  function roomNames(world) {
+    if (!world.rooms) return '';
+    var out = [];
+    for (var i = 0; i < world.rooms.length; i++) {
+      out.push(world.rooms[i].name || world.rooms[i].key || String(i));
+      if (out.length >= 8) { out.push('…'); break; }
+    }
+    return out.join(' / ');
+  }
+
+  /* ============================================================
+     事件注册
+     ============================================================ */
+  function normalize(def, i) {
+    var e = {};
+    for (var k in def) if (Object.prototype.hasOwnProperty.call(def, k)) e[k] = def[k];
+    if (!e.id) e.id = 'event#' + i;
+    if (!e.cmds) e.cmds = [];
+    if (e.trigger !== undefined && e.trigger !== 'auto' && e.trigger !== 'touch' && e.trigger !== 'interact') {
+      report('事件 "' + e.id + '" 的 trigger 非法："' + e.trigger + '"（应为 auto / touch / interact）');
+      e.trigger = undefined;
+    }
+    return e;
+  }
+
+  function define(list) {
+    if (!list) return;
+    for (var i = 0; i < list.length; i++) {
+      var e = normalize(list[i], events.length);
+      if (byId[e.id]) report('事件 id 重复："' + e.id + '"，后者会覆盖前者');
+      byId[e.id] = e;
+      events.push(e);
+    }
+    return events.length;
+  }
+
+  function clear() {
+    events.length = 0;
+    byId = {};
+    pending.length = 0;
+    anchorWarned = {};
+  }
+
+  /* ============================================================
+     解释器
+     ------------------------------------------------------------
+     vm.stack 是"帧"的栈：一帧 = 一份指令数组 + 执行到第几条。
+     if / call 靠 push 一帧实现，执行完自动弹回父帧继续 —— 不需要生成器，
+     也天然支持任意深度嵌套。
+     ============================================================ */
+  var vm = {
+    active: false,
+    event: null,
+    stack: [],
+    blocked: null,     // { kind: 'say' | 'choice' | 'wait' }
+    waitLeft: 0,
+    text: '',
+    shown: 0,
+    who: '',
+    choice: null,      // { options: [], index: 0, clicked: false }
+    clickAdvance: false,
+    flashA: 0,
+    flashDur: 0.32,
+    flashColor: '255,255,255',
+    speed: 32         // 打字机速度：字/秒
+  };
+
+  var MAX_STEPS = 20000;   // 单帧指令上限：goto 成环时用来兜底，而不是让页面卡死
+
+  function step(game) {
+    var guard = 0;
+    while (vm.stack.length) {
+      if (++guard > MAX_STEPS) {
+        report('单帧执行了超过 ' + MAX_STEPS + ' 条指令（多半是 goto 成环），已中止该事件');
+        vm.stack.length = 0;
+        break;
+      }
+      var frame = vm.stack[vm.stack.length - 1];
+      if (frame.i >= frame.cmds.length) { vm.stack.pop(); continue; }
+      var cmd = frame.cmds[frame.i++];
+      if (!cmd) continue;
+      if (exec(cmd, game)) return;   // 进入等待，把控制权交回主循环
+    }
+    finish(game);
+  }
+
+  function pushFrame(cmds, game) {
+    vm.stack.push({ cmds: cmds || [], i: 0 });
+    step(game);
+  }
+
+  function exec(cmd, game) {
+    switch (cmd.t) {
+      /* ---------- 阻塞类 ---------- */
+      case 'say': {
+        showBox(cmd.who, cmd.text);
+        vm.shown = 0;                 // 逐字显示
+        renderText();
+        vm.blocked = { kind: 'say' };
+        if (G.Audio && G.Audio.blip) G.Audio.blip(430, 0.05, 'triangle', 0.026, 540);
+        return true;
+      }
+
+      case 'choice': {
+        var src = cmd.options || [];
+        var opts = [], n;
+        for (n = 0; n < src.length; n++) {
+          if (testCond(src[n].cond, flags)) opts.push(src[n]);
+        }
+        // 条件全不满足：跳过这个选择，不要让玩家对着空气做决定
+        if (!opts.length) { report('事件 "' + (vm.event ? vm.event.id : '?') + '" 的 choice 没有任何可用分支'); return false; }
+        showBox(cmd.who, cmd.text);
+        vm.choice = { options: opts, index: 0, clicked: false };
+        vm.blocked = { kind: 'choice' };
+        fillChoices();
+        return true;
+      }
+
+      case 'wait':
+        vm.waitLeft = numOf(cmd.sec);
+        if (vm.waitLeft <= 0) return false;
+        vm.blocked = { kind: 'wait' };
+        return true;
+
+      /* ---------- 状态类 ---------- */
+      case 'set': flags[cmd.flag] = cmd.value; return false;
+      case 'add': flags[cmd.flag] = numOf(flags[cmd.flag]) + numOf(cmd.value); return false;
+
+      case 'if': {
+        var branch = testCond(cmd.cond, flags) ? cmd.then : cmd.else;
+        vm.stack.push({ cmds: branch || [], i: 0 });
+        return false;
+      }
+
+      /* ---------- 演出类 ---------- */
+      case 'play': if (G.Audio && G.Audio.play) G.Audio.play(cmd.sfx); return false;
+      case 'shake': if (G.Camera && G.Camera.kick) G.Camera.kick(numOf(cmd.amt) || 8); return false;
+
+      case 'flash':
+        vm.flashA = 1;
+        vm.flashDur = numOf(cmd.dur) || 0.32;
+        vm.flashColor = cmd.color || '255,255,255';
+        return false;
+
+      /* ---------- 跳转类 ---------- */
+      case 'call': {
+        var callee = byId[cmd.id];
+        if (!callee) { report('call 指向不存在的事件："' + cmd.id + '"'); return false; }
+        vm.stack.push({ cmds: callee.cmds, i: 0 });
+        return false;
+      }
+
+      case 'goto': {
+        var target = byId[cmd.id];
+        if (!target) { report('goto 指向不存在的事件："' + cmd.id + '"'); vm.stack.length = 0; return false; }
+        // goto 是尾调用：丢掉当前栈，包括调用自己的那一帧
+        vm.stack.length = 0;
+        vm.stack.push({ cmds: target.cmds, i: 0 });
+        if (target.once !== false) seen[target.id] = 1;
+        return false;
+      }
+
+      case 'end':
+        vm.stack.length = 0;
+        return false;
+
+      /* ---------- 世界类 ---------- */
+      case 'tp': {
+        if (!game || !game.player) return false;
+
+        /* 先换地图再解析 to：game.world 已经变了，锚点必须在新的那张图上找。
+           （这条路只给"剧本里写死的转场"用；普通进出房间由地图的 next 字段走，
+             不经过解释器，免得每次开门都占用一帧解释器栈。） */
+        if (cmd.map) {
+          if (!game.loadMap) { report('tp 指定了 map，但 game 没有 loadMap'); return false; }
+          if (!game.loadMap(cmd.map, { via: 'story' })) return false;
+        }
+
+        var dest = null;
+        if (cmd.to) dest = anchorOf(cmd.to, game.world);
+        if (!dest && cmd.x !== undefined) dest = { x: numOf(cmd.x), y: numOf(cmd.y) };
+        if (!dest) { report('tp 指令没有可用的目标'); return false; }
+        game.player.x = dest.x;
+        game.player.y = dest.y;
+        if (G.Camera && G.Camera.snapTo) G.Camera.snapTo(dest.x, dest.y, game.world);
+        return false;
+      }
+
+      case 'log':
+        if (window.console && window.console.log) window.console.log('[story]', cmd.text);
+        return false;
+
+      default:
+        report('未知指令类型："' + cmd.t + '"（事件 ' + (vm.event ? vm.event.id : '?') + '）');
+        return false;
+    }
+  }
+
+  /* ============================================================
+     运行控制
+     ============================================================ */
+  var onChange = null;   // 事件结束时回调（game.js 用来落盘）
+
+  function start(idOrEvent, game) {
+    var ev = typeof idOrEvent === 'string' ? byId[idOrEvent] : idOrEvent;
+    if (!ev) { report('start 找不到事件："' + idOrEvent + '"'); return false; }
+
+    vm.active = true;
+    vm.event = ev;
+    vm.stack = [{ cmds: ev.cmds, i: 0 }];
+    vm.blocked = null;
+    vm.choice = null;
+    vm.clickAdvance = false;
+    vm.waitLeft = 0;
+
+    // 开跑就记账：否则事件跑到一半被打断（切层/重开）会重复触发
+    if (ev.once !== false) seen[ev.id] = 1;
+    if (game && game.state === 'playing') game.state = 'story';
+
+    step(game);
+    return true;
+  }
+
+  function finish(game) {
+    vm.active = false;
+    vm.event = null;
+    vm.stack.length = 0;
+    vm.blocked = null;
+    vm.choice = null;
+    vm.clickAdvance = false;
+    hideUI();
+    if (game && game.state === 'story') game.state = 'playing';
+    if (onChange) onChange();
+  }
+
+  function tickVM(dt, game) {
+    if (vm.flashA > 0) {
+      vm.flashA -= dt / (vm.flashDur || 0.32);
+      if (vm.flashA < 0) vm.flashA = 0;
+    }
+    if (!vm.blocked) { step(game); return; }
+
+    if (vm.blocked.kind === 'wait') {
+      vm.waitLeft -= dt;
+      if (vm.waitLeft <= 0) { vm.blocked = null; step(game); }
+      return;
+    }
+
+    if (vm.blocked.kind === 'say') {
+      var clicking = vm.clickAdvance;
+      vm.clickAdvance = false;
+      var pressed = G.Input.pressed('confirm') || G.Input.pressed('interact') || G.Input.pressed('attack');
+
+      if (vm.shown < vm.text.length) {
+        vm.shown += vm.speed * dt;
+        if (vm.shown > vm.text.length) vm.shown = vm.text.length;
+        renderText();
+        // 打字未完时按键 = 快进本行，不推进到下一句（否则一路狂按会读不到字）
+        if (clicking || pressed) { vm.shown = vm.text.length; renderText(); consumeAdvance(); }
+        return;
+      }
+
+      if (clicking || pressed) {
+        consumeAdvance();
+        vm.blocked = null;
+        step(game);
+      }
+      return;
+    }
+
+    if (vm.blocked.kind === 'choice') {
+      var c = vm.choice;
+      var total = c.options.length;
+      if (G.Input.pressed('up')) { c.index = (c.index - 1 + total) % total; fillChoices(); }
+      if (G.Input.pressed('down')) { c.index = (c.index + 1) % total; fillChoices(); }
+
+      var take = c.clicked;
+      c.clicked = false;
+      if (!take && (G.Input.pressed('confirm') || G.Input.pressed('interact') || G.Input.pressed('attack'))) take = true;
+      if (!take) return;
+
+      consumeAdvance();
+      var picked = c.options[c.index];
+      vm.choice = null;
+      vm.blocked = null;
+      hideChoices();
+      pushFrame(picked.cmds, game);
+      return;
+    }
+  }
+
+  function consumeAdvance() {
+    G.Input.consume('confirm');
+    G.Input.consume('interact');
+    G.Input.consume('attack');
+  }
+
+  /* ============================================================
+     触发器
+     ============================================================ */
+  /* 事件绑定在哪张地图上：
+       e.map   'ch1.hall'        手工地图的 id（推荐）
+       e.floor 3                 程序化地牢的层号（无尽回廊那套还在用）
+     两个都不写 = 任何地图都算。两个都写 = 先看 map，且不再看 floor。 */
+  function candidates(game, trigger, floor) {
+    var out = [];
+    var mapId = (game && game.world && game.world.mapId) || null;
+    for (var i = 0; i < events.length; i++) {
+      var e = events[i];
+      if (e.trigger !== trigger) continue;              // 无 trigger 的"库事件"只能被 call/goto 调用
+      if (e.map !== undefined && e.map !== null) {
+        if (e.map !== mapId) continue;
+      } else if (e.floor !== undefined && e.floor !== null && e.floor !== floor) {
+        continue;
+      }
+      if (e.once !== false && seen[e.id]) continue;
+      if (!testCond(e.cond, flags)) continue;
+      out.push(e);
+    }
+    return out;
+  }
+
+  /* 进层时排队本层的 auto 事件。
+     不在这里直接开跑：loadFloor 往往发生在 state 还没切回 playing 的时候
+     （startRun / nextFloor），直接触发会被随后的 state 赋值顶掉。 */
+  function queueAuto(game) {
+    pending.length = 0;
+    if (!game) return;
+    var list = candidates(game, 'auto', game.floor);
+    for (var i = 0; i < list.length; i++) pending.push(list[i].id);
+  }
+
+  function nearestInteract(game, world, p) {
+    var list = candidates(game, 'interact', game.floor);
+    var best = null, bestD = 1e9;
+    for (var i = 0; i < list.length; i++) {
+      var a = anchorOf(list[i].at, world);
+      if (!a) continue;
+      var d = G.dist(p.x, p.y, a.x, a.y);
+      if (d <= (list[i].radius || 62) && d < bestD) { bestD = d; best = list[i]; }
+    }
+    return best;
+  }
+
+  function update(game, dt) {
+    dt = dt || 0;
+
+    if (vm.active) { tickVM(dt, game); setPrompt(''); return; }
+
+    // 闪屏衰减要在没有剧情时也继续，否则截断的闪屏会永久糊在屏幕上
+    if (vm.flashA > 0) {
+      vm.flashA -= dt / (vm.flashDur || 0.32);
+      if (vm.flashA < 0) vm.flashA = 0;
+    }
+
+    if (!game || !game.world || !game.player) { setPrompt(''); return; }
+    if (game.state !== 'playing') { setPrompt(''); return; }
+
+    if (pending.length) {
+      var id = pending.shift();
+      var ev = byId[id];
+      if (ev && testCond(ev.cond, flags) && !(ev.once !== false && seen[ev.id])) { start(ev, game); return; }
+    }
+
+    var world = game.world, p = game.player;
+
+    // touch：走进圆形区域即触发。先于 interact 判定，避免站在两者重叠处时抢按键
+    var touch = candidates(game, 'touch', game.floor);
+    for (var i = 0; i < touch.length; i++) {
+      var ta = anchorOf(touch[i].at, world);
+      if (!ta) continue;
+      if (G.dist(p.x, p.y, ta.x, ta.y) <= (touch[i].radius || 46)) { start(touch[i], game); return; }
+    }
+
+    var best = nearestInteract(game, world, p);
+    setPrompt(best ? (best.prompt || '按 E 交互') + (best.label ? '：' + best.label : '') : '');
+
+    if (best && G.Input.pressed('interact')) {
+      // 消费掉这次按下：否则事件在同帧结束时，这个边沿会漏给"进入传送门"那套逻辑
+      G.Input.consume('interact');
+      start(best, game);
+    }
+  }
+
+  /* 供渲染层：当前可见的交互/触碰标记 */
+  function markers(game) {
+    if (vm.active || !game || !game.world || !game.player) return [];
+    if (game.state !== 'playing') return [];
+    var world = game.world, p = game.player;
+    var out = [], i, a;
+
+    var inter = candidates(game, 'interact', game.floor);
+    for (i = 0; i < inter.length; i++) {
+      a = anchorOf(inter[i].at, world);
+      if (!a) continue;
+      out.push({ x: a.x, y: a.y, kind: 'interact', label: inter[i].label || '',
+        near: G.dist(p.x, p.y, a.x, a.y) <= (inter[i].radius || 62) });
+    }
+
+    var touch = candidates(game, 'touch', game.floor);
+    for (i = 0; i < touch.length; i++) {
+      a = anchorOf(touch[i].at, world);
+      if (!a) continue;
+      out.push({ x: a.x, y: a.y, kind: 'touch', label: touch[i].label || '', near: false });
+    }
+
+    return out;
+  }
+
+  /* ============================================================
+     对话 UI（DOM 层，与项目既有的 HUD/overlay 一致）
+     全部做了空值保护：无 DOM 时解释器仍可无头运行（自检页就是这么跑的）
+     ============================================================ */
+  var el = null;
+  var lastPrompt = null;
+
+  function ensureDom() {
+    if (el) return el;
+    var d = window.document;
+    if (!d || !d.getElementById) { el = {}; return el; }
+
+    el = {
+      root: d.getElementById('dialogue'),
+      who: d.getElementById('dlg-who'),
+      text: d.getElementById('dlg-text'),
+      next: d.getElementById('dlg-next'),
+      choices: d.getElementById('dlg-choices'),
+      prompt: d.getElementById('prompt')
+    };
+
+    if (el.choices) {
+      el.choices.addEventListener('click', function (ev) {
+        var t = ev.target;
+        var btn = t && t.closest ? t.closest('button[data-idx]') : null;
+        if (!btn || !vm.choice) return;
+        vm.choice.index = Number(btn.getAttribute('data-idx')) || 0;
+        vm.choice.clicked = true;
+        fillChoices();
+      });
+    }
+
+    // 点对话框 = 按确认。选择阶段不走这条路，避免点击选项时被当成"推进"
+    if (el.root) {
+      el.root.addEventListener('click', function () {
+        if (vm.active && vm.blocked && vm.blocked.kind === 'say') vm.clickAdvance = true;
+      });
+    }
+
+    return el;
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function showBox(who, text) {
+    vm.who = who || '';
+    vm.text = text === undefined || text === null ? '' : String(text);
+    vm.shown = vm.text.length;
+
+    var e = ensureDom();
+    if (!e.root) return;
+    e.root.classList.remove('hidden');
+    if (e.who) {
+      e.who.textContent = vm.who;
+      if (vm.who) e.who.classList.remove('hidden'); else e.who.classList.add('hidden');
+    }
+    renderText();
+  }
+
+  function renderText() {
+    var e = ensureDom();
+    if (!e.text) return;
+    var n = Math.floor(vm.shown);
+    if (n < 0) n = 0;
+    e.text.textContent = vm.text.slice(0, n);
+    if (e.next) e.next.classList.toggle('hidden', n < vm.text.length);
+  }
+
+  function fillChoices() {
+    var e = ensureDom();
+    if (!e.choices || !vm.choice) return;
+    var opts = vm.choice.options;
+    var html = '';
+    for (var i = 0; i < opts.length; i++) {
+      html += '<button type="button" data-idx="' + i + '"' +
+        (i === vm.choice.index ? ' class="active"' : '') + '>' +
+        escapeHtml(opts[i].label === undefined ? '选项 ' + (i + 1) : opts[i].label) + '</button>';
+    }
+    e.choices.innerHTML = html;
+    e.choices.classList.remove('hidden');
+  }
+
+  function hideChoices() {
+    var e = ensureDom();
+    if (!e.choices) return;
+    e.choices.classList.add('hidden');
+    e.choices.innerHTML = '';
+  }
+
+  function hideUI() {
+    var e = ensureDom();
+    if (e.root) e.root.classList.add('hidden');
+    hideChoices();
+    setPrompt('');
+  }
+
+  function setPrompt(text) {
+    if (text === lastPrompt) return;
+    lastPrompt = text;
+    var e = ensureDom();
+    if (!e.prompt) return;
+    e.prompt.textContent = text;
+    if (text) e.prompt.classList.remove('hidden'); else e.prompt.classList.add('hidden');
+  }
+
+  /* ============================================================
+     存档
+     ============================================================ */
+  function load(save) {
+    flags = {};
+    seen = {};
+    if (save && save.story && typeof save.story === 'object') {
+      if (save.story.flags && typeof save.story.flags === 'object') flags = save.story.flags;
+      if (save.story.seen && typeof save.story.seen === 'object') seen = save.story.seen;
+    }
+    return { flags: flags, seen: seen };
+  }
+
+  function flush(save) {
+    if (!save) return false;
+    save.story = { flags: flags, seen: seen };
+    return true;
+  }
+
+  function reset() {
+    flags = {};
+    seen = {};
+    pending.length = 0;
+    anchorWarned = {};
+    if (vm.active) finish(G.Game);
+    if (onChange) onChange();
+  }
+
+  function progress() {
+    var total = 0, done = 0;
+    for (var i = 0; i < events.length; i++) {
+      var e = events[i];
+      if (!e.trigger || e.once === false) continue;
+      total++;
+      if (seen[e.id]) done++;
+    }
+    return { done: done, total: total };
+  }
+
+  /* ============================================================
+     对外接口
+     ============================================================ */
+  G.Story = {
+    /* --- 数据 --- */
+    define: define,
+    clear: clear,
+    find: function (id) { return byId[id] || null; },
+    all: function () { return events; },
+    config: function (opts) {
+      if (opts && opts.textSpeed) vm.speed = numOf(opts.textSpeed) || 32;
+    },
+
+    /* --- 剧情状态 --- */
+    flag: function (k) { return flags[k]; },
+    /* setFlag / addFlag 也要走 onChange：手工地图上"按变量决定挡不挡路"的门，
+       靠的就是这个回调重建障碍表。外部（调试、测试、道具系统）直接改变量时，
+       如果这里不发通知，门的状态就要等到下一个事件播完才更新。 */
+    setFlag: function (k, v) { flags[k] = v; if (onChange) onChange(); return v; },
+    addFlag: function (k, n) {
+      flags[k] = numOf(flags[k]) + numOf(n);
+      if (onChange) onChange();
+      return flags[k];
+    },
+    hasSeen: function (id) { return !!seen[id]; },
+    vars: function () { return flags; },
+    progress: progress,
+    test: function (cond) { return testCond(cond, flags); },
+    anchor: function (at, world) { return anchorOf(at, world); },
+
+    /* --- 运行 --- */
+    start: start,
+    update: update,
+    isRunning: function () { return vm.active; },
+    currentId: function () { return vm.event ? vm.event.id : null; },
+    stop: function (game) { if (vm.active) finish(game); },
+    queueAuto: queueAuto,
+    markers: markers,
+    flashState: function () { return { a: vm.flashA, color: vm.flashColor }; },
+
+    /* --- UI 状态（供测试与调试读取） --- */
+    ui: function () {
+      return {
+        kind: vm.blocked ? vm.blocked.kind : null,
+        who: vm.who,
+        text: vm.text,
+        shown: vm.shown,
+        choiceIndex: vm.choice ? vm.choice.index : -1,
+        choiceCount: vm.choice ? vm.choice.options.length : 0,
+        labels: vm.choice ? vm.choice.options.map(function (o) { return o.label; }) : [],
+        prompt: lastPrompt
+      };
+    },
+
+    /* --- 存档 --- */
+    load: load,
+    flush: flush,
+    reset: reset,
+
+    /* --- 错误 --- */
+    errors: function () { return errors.slice(); },
+    clearErrors: function () { errors.length = 0; reported = {}; },
+
+    /* 事件结束时的回调（game.js 挂落盘） */
+    onChange: function (fn) { onChange = fn || null; },
+
+    /* --- 无窗口自检 --- */
+    selfTest: function () {
+      var out = [];
+      function ok(name, cond, detail) { out.push({ name: name, pass: !!cond, detail: detail || '' }); }
+
+      /* 1. 条件求值器 */
+      var f = { hp: 3, has_key: 1, name: 'crow', zero: 0, 读过碑文: 2 };
+
+      ok('flag 为真', testCond('has_key', f) === true);
+      ok('flag 为零为假', testCond('zero', f) === false);
+      ok('逻辑非', testCond('!zero', f) === true && testCond('!has_key', f) === false);
+      ok('数值比较', testCond('hp >= 3', f) === true && testCond('hp > 3', f) === false);
+      ok('逻辑与', testCond('has_key && hp >= 3', f) === true);
+      ok('逻辑或', testCond('zero || hp > 9', f) === false && testCond('zero || has_key', f) === true);
+      ok('括号改变优先级', testCond('(zero || has_key) && hp >= 3', f) === true);
+      ok('! 只作用于紧邻项', testCond('!has_key || zero', f) === false, '等价 (!has_key) || zero');
+      ok('字符串相等', testCond("name == 'crow'", f) === true && testCond('name == "raven"', f) === false);
+      ok('未定义的 flag 视为 0', testCond('nope == 0', f) === true && testCond('nope', f) === false);
+      ok('中文标识符', testCond('读过碑文 >= 2', f) === true);
+      ok('空条件视为真', testCond('', f) === true && testCond(null, f) === true && testCond(undefined, f) === true);
+
+      // 短路：右侧是一个一读就抛错的取值器，被求值就说明没短路
+      var sc = { zero: 0, has_key: 1 };
+      Object.defineProperty(sc, 'boom', { get: function () { throw new Error('右侧被求值了'); } });
+      ok('短路：&& 左侧为假时不求值右侧', testCond('zero && boom', sc) === false);
+      ok('短路：|| 左侧为真时不求值右侧', testCond('has_key || boom', sc) === true);
+
+      var before = errors.length;
+      ok('非法表达式降级为假且不抛异常', testCond('a ~~ b', f) === false);
+      ok('非法表达式被记录', errors.length > before, errors.length ? errors[errors.length - 1] : '');
+
+      /* 2. 解释器（无头） */
+      var keepEvents = events, keepById = byId, keepSeen = seen, keepFlags = flags, keepOnChange = onChange;
+      events = []; byId = {}; seen = {}; flags = {}; onChange = null;
+
+      var stub = { state: 'playing', floor: 1, time: 0, world: null, player: null };
+
+      define([
+        { id: 'lib', cmds: [{ t: 'add', flag: 'n', value: 10 }] },
+        { id: 't.basic', cmds: [
+          { t: 'set', flag: 'n', value: 1 },
+          { t: 'call', id: 'lib' },
+          { t: 'add', flag: 'n', value: 1 },
+          { t: 'if', cond: 'n == 12', then: [{ t: 'set', flag: 'ok', value: 1 }], else: [{ t: 'set', flag: 'ok', value: -1 }] }
+        ]},
+        { id: 't.loop', cmds: [{ t: 'goto', id: 't.loop' }] },
+        { id: 't.choice', cmds: [{ t: 'choice', options: [
+          { label: 'A', cmds: [{ t: 'set', flag: 'pick', value: 'A' }] },
+          { label: 'B', cmds: [{ t: 'set', flag: 'pick', value: 'B' }] }
+        ]}]}
+      ]);
+
+      start('t.basic', stub);
+      ok('[VM] call 返回后继续父帧', flags.n === 12, 'n=' + flags.n);
+      ok('[VM] if/else 走对分支', flags.ok === 1, 'ok=' + flags.ok);
+      ok('[VM] 事件结束后状态还原', !vm.active && stub.state === 'playing', 'state=' + stub.state);
+
+      start('t.choice', stub);
+      ok('[VM] choice 挂起等待选择', vm.active && vm.blocked && vm.blocked.kind === 'choice' && stub.state === 'story');
+      ok('[VM] choice 选项数正确', vm.choice.options.length === 2);
+      vm.choice.index = 1;
+      vm.blocked = null;
+      pushFrame(vm.choice.options[1].cmds, stub);
+      ok('[VM] 选择分支被执行', flags.pick === 'B' && !vm.active, 'pick=' + flags.pick);
+
+      start('t.loop', stub);
+      ok('[VM] goto 成环被单帧上限拦住', !vm.active, '未卡死');
+
+      /* 3. 存档往返 */
+      flags = { 钥匙: 1, 层: 3 };
+      seen = { 'e1': 1 };
+      var box = {};
+      flush(box);
+      var round = JSON.parse(JSON.stringify(box));
+      flags = {}; seen = {};
+      load(round);
+      ok('[存] flags 往返', flags.钥匙 === 1 && flags.层 === 3, JSON.stringify(flags));
+      ok('[存] seen 往返', seen.e1 === 1);
+      ok('[存] 空存档安全降级', (function () { load(undefined); return flags.钥匙 === undefined; })());
+
+      events = keepEvents; byId = keepById; seen = keepSeen; flags = keepFlags; onChange = keepOnChange;
+      if (vm.active) finish(null);
+
+      return { total: out.length, pass: countPass(out), cases: out };
+    }
+  };
+
+  function countPass(list) {
+    var p = 0;
+    for (var i = 0; i < list.length; i++) if (list[i].pass) p++;
+    return p;
+  }
+})(window);

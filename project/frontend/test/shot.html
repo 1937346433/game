@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>shot harness</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  iframe { border:0; width:100vw; height:100vh; display:block; }
+  #probe { position:fixed; right:6px; bottom:6px; z-index:9; }
+</style>
+</head>
+<body>
+<!-- 用 iframe 载入真实页面（不复制 DOM，避免与产品代码漂移），
+     通过 --allow-file-access-from-files 获得同源访问权限后驱动游戏 -->
+<iframe id="f" src="../index.html"></iframe>
+<script>
+(function () {
+  var f = document.getElementById('f');
+
+  // 截图模式：combat 会把敌人拉到玩家身边，用于验证实体/敌人/亮光的 3D 渲染
+  var mode = (location.search.match(/mode=(\w+)/) || [])[1] || 'default';
+
+  /* 手工地图的看图模式：改一张 ASCII 地图之后，想立刻看它长什么样，
+     不必开局、走路、清怪。直接跳到某个标记点渲染一帧。
+       test/shot.html?mode=map&map=ch1.cellar&at=石柱
+     map 不写就用 config 里的入口图；at 不写就站在出生点上。
+     foes=1 保留地图里的敌人（默认清掉，画面更干净）。 */
+  function arg(name) {
+    var m = location.search.match(new RegExp('[?&]' + name + '=([^&]*)'));
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+
+  f.addEventListener('load', function () {
+    var w = f.contentWindow;
+    var tries = 0;
+
+    function placeNearPlayer(Game) {
+      var p = Game.player;
+      var list = Game.enemies;
+      // 三种敌人按固定角度散开在前方半圆上，彼此不重叠、也不压住玩家。
+      // 旧写法用 (i-1)*84 线性排布，中间那个 x 偏移为 0，正好叠在玩家身上。
+      var kinds = ['slime', 'crawler', 'shooter'];
+      var spots = [
+        { dx: -104, dy: -76 },
+        { dx: -28, dy: -150 },
+        { dx: 110, dy: -62 }
+      ];
+      for (var i = 0; i < kinds.length; i++) {
+        var e = G_createEnemy(w, kinds[i]);
+        if (!e) continue;
+        e.x = p.x + spots[i].dx;
+        e.y = p.y + spots[i].dy;
+        e.knockX = 0; e.knockY = 0;
+        e.hp = e.maxHp * 0.62;      // 露出血条
+        e.aiTimer = 99;             // 截图期间不主动贴近，保持摆位
+        list.push(e);
+      }
+      // 拾取物放在玩家左右两侧，与角色同一条水平线，避免落到屏幕底部被 HUD 裁掉
+      Game.pickups.push({ type: 'coin', x: p.x + 78, y: p.y + 8, value: 3, bob: 0, life: 9 });
+      Game.pickups.push({ type: 'heart', x: p.x - 78, y: p.y + 8, value: 10, bob: 1, life: 9 });
+    }
+
+    function G_createEnemy(win, type) {
+      try { return win.G.createEnemy(type, 3); } catch (e) { return null; }
+    }
+
+    function boot() {
+      tries++;
+      if (!w.G || !w.G.Game || !w.G.Game.canvas) {
+        if (tries < 60) return setTimeout(boot, 100);
+        document.title = 'HARNESS FAIL';
+        return;
+      }
+      try {
+        if (mode === 'inventory') {
+          var viewport = (arg('viewport') || '').match(/^(\d+)x(\d+)$/);
+          if (viewport) {
+            f.style.width = Math.max(320, Math.min(1920, Number(viewport[1]))) + 'px';
+            f.style.height = Math.max(180, Math.min(1080, Number(viewport[2]))) + 'px';
+          }
+          var preview = w.G.Game;
+          w.G.Save.write = function () { return true; };
+          preview.save = w.G.Save.defaults();
+          w.G.Story.load(preview.save);
+          preview.startStory();
+          preview.update(1 / 60);
+          if (w.G.Story.isRunning()) w.G.Story.stop(preview);
+          w.G.Story.setFlag('ch1_钥匙', arg('empty') === '1' ? 0 : 1);
+          preview.render(1 / 60);
+          w.G.Inventory.open(preview);
+          setTimeout(function () {
+            var d = w.document;
+            var panel = d.querySelector('.inventory-frame').getBoundingClientRect();
+            var app = d.getElementById('app').getBoundingClientRect();
+            var close = d.getElementById('inventory-close').getBoundingClientRect();
+            var body = d.querySelector('.inventory-body');
+            var within = panel.left >= app.left && panel.right <= app.right &&
+              panel.top >= app.top && panel.bottom <= app.bottom;
+            var closeVisible = close.left >= app.left && close.right <= app.right &&
+              close.top >= app.top && close.bottom <= app.bottom;
+            function scrollKey(key) {
+              d.getElementById('inventory').dispatchEvent(new w.KeyboardEvent('keydown', {
+                key: key, code: key, bubbles: true, cancelable: true
+              }));
+            }
+            scrollKey('PageDown');
+            var paged = body.scrollHeight <= body.clientHeight || body.scrollTop > 0;
+            scrollKey('Home');
+            var atTop = body.scrollTop === 0;
+            scrollKey('End');
+            var atEnd = Math.abs(body.scrollTop - (body.scrollHeight - body.clientHeight)) <= 1;
+            var end = d.getElementById(arg('empty') === '1' ? 'inventory-description' : 'inventory-use').getBoundingClientRect();
+            var readableEnd = paged && atTop && atEnd && end.bottom <= body.getBoundingClientRect().bottom;
+            if (arg('scroll') !== 'end') scrollKey('Home');
+            var check = {
+              state: preview.state, width: w.innerWidth, height: w.innerHeight,
+              panelFits: within, closeVisible: closeVisible,
+              noHorizontalScroll: body.scrollWidth <= body.clientWidth + 1,
+              detailReachable: readableEnd,
+              contentHeight: body.scrollHeight, visibleHeight: body.clientHeight,
+              runtimeError: d.getElementById('errlog').textContent.trim()
+            };
+            document.body.setAttribute('data-inventory-check', JSON.stringify(check));
+            var pass = check.state === 'inventory' && within && closeVisible &&
+              check.noHorizontalScroll && readableEnd && !check.runtimeError;
+            document.title = (pass ? 'READY' : 'FAIL') + ' inventory' + (arg('empty') === '1' ? ' empty' : ' key');
+          }, 250);
+          return;
+        }
+
+        if (mode === 'map') {
+          var Game = w.G.Game;
+          var id = arg('map');
+          if (id && !w.G.Map.has(id)) {
+            document.title = 'HARNESS FAIL 没有这张地图: ' + id + '（有：' + w.G.Map.ids().join(' ') + '）';
+            return;
+          }
+          Game.startStory(id || undefined);
+          // 开场事件是自动触发的，会盖住画面，先让它跑一帧再掐掉
+          Game.update(1 / 60);
+          if (w.G.Story.isRunning()) w.G.Story.stop(Game);
+          if (arg('foes') !== '1') Game.enemies.length = 0;
+
+          var at = arg('at');
+          var p = at ? Game.world.markers[at] : Game.world.spawn;
+          if (at && !p) {
+            document.title = 'HARNESS FAIL 没有这个标记: ' + at +
+              '（有：' + Object.keys(Game.world.markers).join(' ') + '）';
+            return;
+          }
+          // 站在目标点南侧回望，让那个东西尽量落在画面中间。
+          // 走一趟碰撞解算，免得落脚点正好在墙里，镜头会卡进墙体。
+          var stand = Game.world.resolveCircle(p.x, p.y + 72, Game.player.r || 11);
+          Game.player.x = stand.x;
+          Game.player.y = stand.y;
+          Game.update(1 / 60);
+          Game.render(1 / 60);
+          document.title = 'READY map=' + Game.world.mapId + ' at=' + (at || '出生点') +
+            ' enemies=' + Game.enemies.length;
+          return;
+        }
+
+        w.G.Game.startRun();
+
+        if (mode === 'combat') {
+          // 清空原有敌人，只保留我们摆好的三个，画面更干净
+          w.G.Game.enemies.length = 0;
+          placeNearPlayer(w.G.Game);
+          // 不推进时间：一旦跑 update，敌人 AI 会自行移动、拾取物也会漂走，
+          // 摆位就失去意义。这里只渲染一帧，让构图完全可控。
+          w.G.Game.render(1 / 60);
+          document.title = 'READY combat enemies=' + w.G.Game.enemies.length;
+          return;
+        }
+
+        // 默认：模拟 2.5 秒战斗（含移动与攻击），再渲染一帧后截图
+        var st = w.G.debugRun(2.5);
+        document.title = 'READY floor=' + st.floor + ' enemies=' + st.enemies + ' hp=' + st.hp;
+      } catch (err) {
+        document.title = 'HARNESS ERROR ' + err.message;
+      }
+    }
+    boot();
+  });
+})();
+</script>
+</body>
+</html>

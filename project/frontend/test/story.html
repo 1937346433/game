@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>story test</title>
+<style>
+  body { background:#0b0f16; color:#dde7f5; font:13px/1.6 Consolas, "Microsoft YaHei", monospace; padding:18px; }
+  h1 { font-size:16px; margin:0 0 12px; color:#f0c987; }
+  h2 { font-size:13px; margin:18px 0 6px; color:#8fa3c0; font-weight:600; letter-spacing:.1em; }
+  .pass { color:#79d99a; }
+  .fail { color:#ff7a6e; }
+  table { border-collapse:collapse; }
+  td { padding:2px 12px 2px 0; vertical-align:top; }
+  #summary { margin:10px 0 16px; font-size:15px; font-weight:700; }
+  #hint {
+    max-width: 64ch;
+    margin-top: 22px;
+    padding: 14px 17px;
+    border-radius: 10px;
+    background: rgba(58, 42, 16, 0.34);
+    border: 1px solid rgba(240, 201, 135, 0.34);
+    color: #e8d6b0;
+    font-size: 12.5px;
+    line-height: 1.95;
+  }
+  #hint code { color: #f0c987; }
+  iframe { position:fixed; left:-4000px; top:0; width:960px; height:540px; }
+</style>
+</head>
+<body>
+<h1>深渊回响 · 剧情层测试</h1>
+<div id="summary">running…</div>
+<div id="out"></div>
+<!-- 这行是纯静态 HTML：脚本没执行时，它是唯一能告诉你怎么回事的东西 -->
+<div id="hint">
+  本页的用例是靠 JavaScript 跑的，只有脚本真的执行了才会有结果。<br>
+  一直停在 <b>running…</b> 说明脚本没跑起来，最常见的原因是<b>在文件预览/沙箱视图里直接打开
+  test/story.html</b> —— 那种视图不加载 <code>../js/</code> 下的脚本。<br>
+  请通过 HTTP 打开：<b>http://localhost:8137/test/story.html</b>（服务由 <code>.claude/serve.ps1</code> 提供，
+  也可以用任意静态服务器，只要 <code>test/</code> 和 <code>js/</code> 在同一层）。
+</div>
+<iframe id="f" src="../index.html"></iframe>
+
+<script src="../js/core.js"></script>
+<script src="../js/world.js"></script>
+<script src="../js/story.js"></script>
+<script src="../js/story-data.js"></script>
+<script>
+(function () {
+  var G = window.G;
+  var rows = [], pass = 0, fail = 0;
+
+  function row(ok, name, detail) {
+    if (ok) pass++; else fail++;
+    rows.push('<tr><td class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') + '</td>' +
+              '<td>' + name + '</td><td style="color:#7d8ca3">' + (detail || '') + '</td></tr>');
+  }
+  function section(t) { rows.push('<tr><td colspan="3"><h2>' + t + '</h2></td></tr>'); }
+
+  function render() {
+    var total = pass + fail;
+    var s = document.getElementById('summary');
+    s.className = fail ? 'fail' : 'pass';
+    s.textContent = (fail ? 'HAS FAILURES' : 'ALL PASS') + ' — ' + pass + '/' + total;
+    document.title = (fail ? 'FAIL ' : 'PASS ') + pass + '/' + total;
+    document.getElementById('out').innerHTML = '<table>' + rows.join('') + '</table>';
+    var hint = document.getElementById('hint');
+    if (hint && !keepHint) hint.hidden = true;   // 脚本确实跑了，静态说明就没必要占地方
+  }
+
+  /* ------------------------------------------------------------
+     两条兜底，缺一个就会退化成"一片黑，不知道发生了什么"：
+     1) render 提前排进宏任务队列 —— 同步用例中途抛异常也拦不住它，
+        页面一定会出结果表（哪怕只有一行错误）。
+     2) 未捕获异常记成一行 FAIL，而不是只躺在控制台里。
+     ------------------------------------------------------------ */
+  var fatal = null;
+  var keepHint = false;   // 依赖没装齐时留着静态说明：那两行 FAIL 太短，说明更好读
+  window.addEventListener('error', function (e) {
+    if (!fatal) {
+      fatal = (e && e.message ? e.message : '未知错误') +
+        (e && e.filename ? ' @ ' + String(e.filename).split('/').pop() + ':' + e.lineno : '');
+    }
+  });
+  setTimeout(function () {
+    if (fatal && !rows.length) row(false, '测试脚本被未捕获异常打断', fatal);
+    else if (fatal) row(false, '测试脚本被未捕获异常打断（以上是已跑到的部分）', fatal);
+    render();
+  }, 0);
+
+  // 依赖脚本没加载时，后面的代码一行都跑不了；这里给出能直接照做的说明
+  if (!G || !G.Input || !G.Save || !G.World || !G.Story) {
+    keepHint = true;   // 这种情况行数太少，说明比结果表本身更有用
+    row(false, '依赖脚本未加载', '需要 ../js/ 下的 core.js / world.js / story.js / story-data.js');
+    row(false, '原因通常是打开方式', '文件预览/沙箱视图不执行脚本，请改用 http://localhost:8137/test/story.html');
+    return;
+  }
+
+  /* ============================================================
+     测试脚手架
+     ============================================================ */
+  G.Input.init();
+
+  function key(code) { window.dispatchEvent(new KeyboardEvent('keydown', { code: code, key: code })); }
+  function keyUp(code) { window.dispatchEvent(new KeyboardEvent('keyup', { code: code, key: code })); }
+
+  function frames(g, n, dt) {
+    dt = dt || 1 / 60;
+    for (var i = 0; i < (n || 1); i++) { G.Story.update(g, dt); G.Input.endFrame(); }
+  }
+
+  /* 完整按键周期：按下 → 推进一帧 → 抬起。只在 update 期间算"按下"，
+     和真实键盘的手感一致（flow.html 里也是这么干的）。 */
+  function tap(g, code) {
+    key(code); frames(g, 1); keyUp(code); G.Input.endFrame();
+  }
+
+  function makeGame(floor, seed) {
+    var world = G.World.generate((seed || 20261116) >>> 0, floor || 1);
+    return {
+      state: 'playing', floor: floor || 1, time: 0, world: world,
+      player: { x: world.spawn.x, y: world.spawn.y }, save: {}
+    };
+  }
+
+  /* 一路"确认"到事件结束：遇到选择按确认选当前项，遇到打字未完就快进时间。
+     开头先推几帧 —— auto / touch 事件是被 update 拉起来的，不是 start 出来的。 */
+  function drain(g, max) {
+    var n = 0, warm;
+    for (warm = 0; warm < 3 && !G.Story.isRunning(); warm++) { G.Story.update(g, 1 / 60); G.Input.endFrame(); }
+    while (G.Story.isRunning() && n++ < (max || 400)) {
+      var u = G.Story.ui();
+      if (u.kind === 'choice') tap(g, 'Enter');
+      else if (u.shown < u.text.length) { G.Story.update(g, 5); G.Input.endFrame(); }
+      else tap(g, 'Enter');
+    }
+    return n;
+  }
+
+  /* ============================================================
+     1. 示例剧本：数据能被加载并完整跑通
+     ============================================================ */
+  section('示例剧本（story-data.js）');
+
+  var demo = G.Story.all();
+  var ids = demo.map(function (e) { return e.id; });
+  row(demo.length >= 7, '示例事件已注册', 'events=' + demo.length);
+  row(ids.indexOf('ch1.awake') >= 0 && ids.indexOf('ch1.stele.read') >= 0 && ids.indexOf('ch2.awake') >= 0,
+    '第一章关键事件都在', ids.join(' '));
+
+  var badTrigger = 0, badAnchor = 0;
+  for (var di = 0; di < demo.length; di++) {
+    var e = demo[di];
+    if (e.trigger && e.trigger !== 'auto' && e.trigger !== 'touch' && e.trigger !== 'interact') badTrigger++;
+    if ((e.trigger === 'touch' || e.trigger === 'interact') && !e.at) badAnchor++;
+  }
+  row(badTrigger === 0, '没有非法的 trigger 值');
+  row(badAnchor === 0, 'touch / interact 事件都给了锚点');
+
+  var gd = makeGame(1, 20261116);
+  G.Story.queueAuto(gd);
+  var steps = drain(gd, 400);
+  row(!G.Story.isRunning(), '开场 auto 事件能完整跑完', 'steps=' + steps + ' state=' + gd.state);
+  row(gd.state === 'playing', '事件结束后世界解冻', 'state=' + gd.state);
+  row(G.Story.hasSeen('ch1.awake'), 'ch1.awake 记为已触发');
+  row(G.Story.flag('ch1_brave') === 1 || G.Story.flag('ch1_listen') === 1,
+    'choice 的选择写进了剧情变量',
+    'brave=' + G.Story.flag('ch1_brave') + ' listen=' + G.Story.flag('ch1_listen'));
+  row(G.Story.ui().kind === null, '结束后没有残留的阻塞状态');
+
+  /* 反复可读的石柱：计数分支应当随次数变化 */
+  G.Story.start('ch1.stele.read', gd);
+  drain(gd);
+  row(G.Story.flag('读过石柱') === 1, 'call 进入正文事件', '读过石柱=' + G.Story.flag('读过石柱'));
+  row(G.Story.flag('可读碑文') === 1, '正文跑到最后一条指令');
+
+  var secondRead = [];
+  for (var rb = 0; rb < 2; rb++) {
+    G.Story.start('ch1.stele.read', gd);
+    secondRead.push(G.Story.ui().text);
+    drain(gd);
+  }
+  row(G.Story.flag('读过石柱') === 3, 'once:false 的事件可以反复触发', '读过石柱=' + G.Story.flag('读过石柱'));
+  // 第三句是"读够了"分支的台词。取不到就直说，别在这里抛异常
+  var third = typeof secondRead[1] === 'string' ? secondRead[1] : '';
+  row(third.indexOf('已经读够了') >= 0, '第三次阅读走了 if 的"读够了"分支',
+    third ? third : '（拿不到第三句台词）');
+
+  /* ============================================================
+     2. 条件表达式
+     ============================================================ */
+  section('条件表达式');
+  G.Story.load(undefined);          // 清干净 flags / seen
+
+  G.Story.setFlag('x', 5);
+  row(G.Story.flag('x') === 5, 'setFlag 生效');
+  G.Story.addFlag('x', -2);
+  row(G.Story.flag('x') === 3, 'addFlag 生效', 'x=' + G.Story.flag('x'));
+
+  G.Story.setFlag('名', '乌鸦');
+  G.Story.setFlag('零', 0);
+  row(G.Story.test('x >= 3 && x != 4'), '比较 + 逻辑与');
+  row(G.Story.test('零 || 名 == "乌鸦"'), '逻辑或 + 字符串相等');
+  row(!G.Story.test('零 && x > 0'), '逻辑与遇零短路为假');
+  row(G.Story.test('(零 || x) && x >= 3'), '括号改变优先级');
+  row(G.Story.test('不存在的变量 == 0'), '未定义变量按 0 参与比较');
+  row(G.Story.test('名') && !G.Story.test('零'), '非空字符串为真、0 为假');
+
+  G.Story.clearErrors();
+  var beforeErr = G.Story.errors().length;
+  var threw = false, bad = null;
+  try { bad = G.Story.test('x ~~ 3'); } catch (err) { threw = true; }
+  row(!threw && bad === false, '非法表达式不抛异常、降级为假');
+  row(G.Story.errors().length > beforeErr, '非法表达式被记录进错误列表',
+    G.Story.errors()[G.Story.errors().length - 1] || '');
+
+  section('锚点解析');
+  var aw = G.World.generate(31337, 1);
+  var room2 = aw.rooms[2];
+  /* anchor() 按设计可以返回 null（无法识别的锚点）。断言里直接写 .x 就等于
+     把"返回 null"当成崩溃来处理 —— 而 row 的 detail 是立即求值的，
+     一个 TypeError 会把整页测试带走。所以先取出来、再判空。 */
+  function ax(spec, world) { return G.Story.anchor(spec, world); }
+  var aSpawn = ax('spawn', aw), aPortal = ax('portal', aw);
+  row(!!aSpawn && aSpawn.x === aw.spawn.x, "锚点 'spawn' → 出生点");
+  row(!!aPortal && aPortal.x === aw.portal.x, "锚点 'portal' → 传送门");
+
+  var aRoom = ax({ room: 2 }, aw);
+  row(!!aRoom && !!room2 && Math.abs(aRoom.x - room2.cx * G.TILE) < 1e-6,
+    '房间锚点 → 该房间中心（像素坐标）');
+  var aOff = ax({ room: 2, dx: 10, dy: -6 }, aw);
+  row(!!aOff && !!room2 && aOff.x === room2.cx * G.TILE + 10,
+    '房间锚点支持像素偏移');
+  var aAbs = ax({ x: 123, y: 456 }, aw);
+  row(!!aAbs && aAbs.y === 456, '绝对坐标锚点原样返回');
+
+  G.Story.clearErrors();
+  var lastRoom = aw.rooms[aw.rooms.length - 1];
+  var oob = ax({ room: 9999 }, aw);
+  row(!!oob && !!lastRoom && Math.abs(oob.x - lastRoom.cx * G.TILE) < 1e-6,
+    '越界房间锚点退回最后一间（不崩）');
+  row(G.Story.errors().length > 0, '越界锚点被记录');
+  row(ax('乱七八糟', aw) === null, '无法识别的锚点返回 null 而不是乱猜');
+
+  /* ============================================================
+     3. 解释器
+     ============================================================ */
+  section('解释器：指令与流程');
+
+  G.Story.clear();
+  G.Story.define([
+    { id: 'lib.add', cmds: [{ t: 'add', flag: 'n', value: 10 }] },
+    { id: 'lib.tail', cmds: [{ t: 'add', flag: 'tail', value: 10 }] },
+    { id: 't.flow', cmds: [
+      { t: 'set', flag: 'n', value: 1 },
+      { t: 'call', id: 'lib.add' },
+      { t: 'add', flag: 'n', value: 1 },
+      { t: 'if', cond: 'n == 12', then: [{ t: 'set', flag: 'ok', value: 1 }], else: [{ t: 'set', flag: 'ok', value: -1 }] },
+      { t: 'if', cond: 'ok', then: [
+        { t: 'set', flag: 'tail', value: 1 },
+        { t: 'goto', id: 'lib.tail' }
+      ]},
+      { t: 'set', flag: 'tail', value: -1 }
+    ]}
+  ]);
+
+  var g1 = makeGame();
+  G.Story.start('t.flow', g1);
+  row(G.Story.flag('n') === 12, 'call 返回后继续执行父帧', 'n=' + G.Story.flag('n'));
+  row(G.Story.flag('ok') === 1, 'if 走 then 分支', 'ok=' + G.Story.flag('ok'));
+  row(G.Story.flag('tail') === 11, 'goto 是尾调用：丢掉整栈，不返回', 'tail=' + G.Story.flag('tail'));
+  row(!G.Story.isRunning() && g1.state === 'playing', '无阻塞指令的事件瞬时结束');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.end', cmds: [
+    { t: 'set', flag: 'a', value: 1 }, { t: 'end' }, { t: 'set', flag: 'b', value: 1 }
+  ]}]);
+  G.Story.start('t.end', g1);
+  row(G.Story.flag('a') === 1 && G.Story.flag('b') === undefined, 'end 之后的指令不再执行');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.loop', cmds: [{ t: 'goto', id: 't.loop' }] }]);
+  G.Story.clearErrors();
+  var t0 = Date.now();
+  G.Story.start('t.loop', g1);
+  var ms = Date.now() - t0;
+  row(!G.Story.isRunning(), 'goto 成环被单帧指令上限拦住，不会卡死', ms + 'ms');
+  row(G.Story.errors().length > 0, '成环被记录进错误列表');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.bad', cmds: [{ t: 'nonsense' }, { t: 'set', flag: 'afterbad', value: 1 }] }]);
+  G.Story.start('t.bad', g1);
+  row(G.Story.flag('afterbad') === 1, '未知指令被跳过而不是中断事件');
+
+  /* ============================================================
+     4. 阻塞与输入
+     ============================================================ */
+  section('阻塞：say / wait / choice');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.say', cmds: [{ t: 'say', who: '旁白', text: '十个字的一句话啊' }] }]);
+  var g3 = makeGame();
+  G.Story.start('t.say', g3);
+  var u0 = G.Story.ui();
+  row(u0.kind === 'say' && u0.shown === 0, 'say 从第 0 个字符开始', 'shown=' + u0.shown);
+  row(u0.who === '旁白', '说话人已记录');
+  row(g3.state === 'story', '对话期间世界冻结（state=story）');
+
+  frames(g3, 12);                     // 0.2 秒
+  var u1 = G.Story.ui();
+  row(u1.shown > 0 && u1.shown < u1.text.length, '打字机逐字推进',
+    'shown=' + u1.shown.toFixed(1) + '/' + u1.text.length);
+
+  tap(g3, 'Enter');
+  var u2 = G.Story.ui();
+  row(G.Story.isRunning() && u2.shown === u2.text.length, '第一次按键补齐本行、不翻页');
+  tap(g3, 'Enter');
+  row(!G.Story.isRunning() && g3.state === 'playing', '第二次按键才结束事件');
+  row(G.Story.ui().kind === null, '结束后阻塞状态被清空');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.wait', cmds: [{ t: 'wait', sec: 0.5 }, { t: 'set', flag: 'waited', value: 1 }] }]);
+  var g7 = makeGame();
+  G.Story.start('t.wait', g7);
+  row(G.Story.ui().kind === 'wait', 'wait 进入等待态');
+  G.Story.update(g7, 0.2); G.Input.endFrame();
+  row(G.Story.isRunning() && G.Story.flag('waited') === undefined, 'wait 未到时保持挂起');
+  G.Story.update(g7, 0.4); G.Input.endFrame();
+  row(G.Story.flag('waited') === 1 && !G.Story.isRunning(), 'wait 到时后继续并结束');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.choice', cmds: [
+    { t: 'choice', who: '你', text: '选哪个？', options: [
+      { label: '甲', cmds: [{ t: 'set', flag: 'pick', value: '甲' }] },
+      { label: '乙', cond: '0', cmds: [{ t: 'set', flag: 'pick', value: '乙' }] },
+      { label: '丙', cmds: [{ t: 'set', flag: 'pick', value: '丙' }] }
+    ]}
+  ]}]);
+  var g4 = makeGame();
+  G.Story.start('t.choice', g4);
+  var uc = G.Story.ui();
+  row(uc.kind === 'choice' && uc.choiceCount === 2, '条件为假的选项被过滤', 'count=' + uc.choiceCount);
+  row(uc.labels.join(',') === '甲,丙', '留下的是甲、丙', uc.labels.join(','));
+  tap(g4, 'ArrowDown');
+  row(G.Story.ui().choiceIndex === 1, '方向键下移选中项');
+  tap(g4, 'ArrowUp'); tap(g4, 'ArrowUp');
+  row(G.Story.ui().choiceIndex === 1, '方向键循环（上移两次回到末项）');
+  tap(g4, 'Enter');
+  row(G.Story.flag('pick') === '丙', '确认后执行所选分支', 'pick=' + G.Story.flag('pick'));
+  row(!G.Story.isRunning(), '分支执行完事件结束');
+
+  G.Story.clear();
+  G.Story.define([{ id: 't.nobranch', cmds: [
+    { t: 'choice', options: [{ label: '甲', cond: '0', cmds: [] }] },
+    { t: 'set', flag: 'after', value: 1 }
+  ]}]);
+  G.Story.start('t.nobranch', g1);
+  row(G.Story.flag('after') === 1, '所有选项条件都不满足时跳过选择，不卡住');
+
+  /* ============================================================
+     5. 触发器
+     ============================================================ */
+  section('触发器：auto / touch / interact');
+
+  G.Story.clear();
+  var g5 = makeGame(1, 4242);
+  var far = { x: g5.world.pixelW - 96, y: g5.world.pixelH - 96 };
+  var away = { x: far.x, y: far.y - 500 };
+  G.Story.define([
+    { id: 't.touch', floor: 1, trigger: 'touch', at: far, radius: 40,
+      cmds: [{ t: 'add', flag: 'touched', value: 1 }] },
+    { id: 't.interact', floor: 1, trigger: 'interact', at: far, radius: 200, label: '符文',
+      cmds: [{ t: 'add', flag: 'used', value: 1 }] }
+  ]);
+
+  g5.player.x = away.x; g5.player.y = away.y;
+  frames(g5, 1);
+  row(G.Story.flag('touched') === undefined && G.Story.flag('used') === undefined, '远离锚点时不触发');
+
+  g5.player.x = far.x + 20; g5.player.y = far.y;
+  frames(g5, 1);
+  row(G.Story.flag('touched') === 1, 'touch 走进半径即触发');
+  row(G.Story.flag('used') === undefined, 'interact 不按键不触发');
+
+  g5.player.x = away.x; frames(g5, 1);
+  g5.player.x = far.x + 20; frames(g5, 1);
+  row(G.Story.flag('touched') === 1, 'once 事件离开再进不会重复触发');
+
+  frames(g5, 1);
+  var pr = G.Story.ui().prompt;
+  row(pr && pr.indexOf('符文') >= 0, '靠近时出现交互提示', pr || '(空)');
+  row(G.Story.flag('used') === undefined, '按键前仍未触发');
+  tap(g5, 'KeyE');
+  row(G.Story.flag('used') === 1, '按 E 触发 interact 事件');
+
+  /* interact 消费按键：同一次按下不能被"进传送门"那套逻辑再吃一遍 */
+  G.Story.clear();
+  G.Story.define([{ id: 't.consume', floor: 1, trigger: 'interact', at: far, radius: 200,
+    cmds: [{ t: 'set', flag: 'consumed', value: 1 }] }]);
+  g5.player.x = far.x; g5.player.y = far.y;
+  key('KeyE');
+  frames(g5, 1);
+  row(G.Story.flag('consumed') === 1, '事件在按键当帧就触发');
+  row(G.Input.pressed('interact') === false, '同帧内被剧情层消费掉（不会漏给传送门）');
+  keyUp('KeyE'); G.Input.endFrame();
+
+  /* auto 的排队时序 */
+  G.Story.clear();
+  var g6 = makeGame(3, 777);
+  G.Story.define([{ id: 't.auto', floor: 3, trigger: 'auto', cmds: [{ t: 'set', flag: 'auto_ran', value: 1 }] }]);
+  G.Story.queueAuto(g6);
+  g6.state = 'story';                 // 模拟"进层时 state 还没切回来"
+  frames(g6, 1);
+  row(G.Story.flag('auto_ran') === undefined, 'auto 事件不会在非 playing 状态抢跑');
+  g6.state = 'playing';
+  frames(g6, 1);
+  row(G.Story.flag('auto_ran') === 1, 'state 切回 playing 后 auto 触发');
+
+  G.Story.clear();
+  var g8 = makeGame(1, 555);
+  G.Story.define([{ id: 't.wrongfloor', floor: 9, trigger: 'touch', at: { x: g8.player.x, y: g8.player.y }, radius: 200, cmds: [{ t: 'set', flag: 'wrong', value: 1 }] }]);
+  frames(g8, 1);
+  row(G.Story.flag('wrong') === undefined, 'floor 不匹配的事件不会触发');
+
+  /* 标记列表 */
+  G.Story.clear();
+  var g9 = makeGame(1, 9090);
+  var nearA = { x: g9.world.pixelW - 96, y: g9.world.pixelH - 96 };
+  var nearB = { x: nearA.x, y: nearA.y - 500 };
+  G.Story.define([
+    { id: 't.m1', floor: 1, trigger: 'interact', at: nearA, radius: 60, label: '甲', cmds: [{ t: 'say', text: '一句话' }] },
+    { id: 't.m2', floor: 1, trigger: 'touch', at: nearB, radius: 30, cmds: [{ t: 'set', flag: 'm2', value: 1 }] }
+  ]);
+  g9.player.x = nearA.x; g9.player.y = nearA.y + 30;
+  var mk = G.Story.markers(g9);
+  row(mk.length === 2, '交互与触碰标记都进入渲染列表', 'count=' + mk.length);
+  row(mk[0].near === true && mk[0].kind === 'interact', '在半径内的交互标记被标为 near');
+  row(mk[1].kind === 'touch', '触碰标记类型正确');
+  tap(g9, 'KeyE');
+  row(G.Story.isRunning() && G.Story.markers(g9).length === 0, '对话进行中隐藏全部标记');
+  row(g9.player.x === nearA.x, '对话期间玩家不会被剧情以外的逻辑推动');
+  drain(g9);
+  row(!G.Story.isRunning() && g9.state === 'playing', '一句话事件被确认键跑完');
+  row(G.Story.ui().prompt === '', '事件结束后清掉交互提示', '"' + G.Story.ui().prompt + '"');
+
+  /* ============================================================
+     6. 存档与进度
+     ============================================================ */
+  section('存档与进度');
+
+  G.Story.clear();
+  G.Story.load(undefined);
+  G.Story.setFlag('章节', '第三章');
+  G.Story.setFlag('钥匙', 1);
+  G.Story.define([
+    { id: 'p1', floor: 1, trigger: 'auto', cmds: [] },
+    { id: 'p2', floor: 1, trigger: 'interact', at: { x: 0, y: 0 }, cmds: [] },
+    { id: 'p3', floor: 1, trigger: 'auto', once: false, cmds: [] },
+    { id: 'plib', cmds: [] }
+  ]);
+  var prog = G.Story.progress();
+  row(prog.total === 2 && prog.done === 0, '进度只统计一次性触发事件', 'done/total=' + prog.done + '/' + prog.total);
+
+  var sv = G.Save.defaults();
+  G.Story.flush(sv);
+  var round = JSON.parse(JSON.stringify(sv));
+  row(!!round.story && round.story.flags.章节 === '第三章', '剧本状态被写进存档结构');
+
+  G.Story.load(undefined);
+  row(G.Story.flag('章节') === undefined, '清空后读到的是空状态');
+  G.Story.load(round);
+  row(G.Story.flag('章节') === '第三章' && G.Story.flag('钥匙') === 1, '存档往返后剧情变量还原');
+
+  G.Story.setFlag('p_ran', 1);
+  G.Story.flush(sv);
+  row(G.Save.write(sv), '存档可写入 localStorage（或安全降级）');
+  var reread = G.Save.read();
+  // detail 参数是立即求值的：这里不能直接写 reread.story.flags，
+  // 那会在 story 缺失时抛异常、把整页测试带走（正是"一片黑"的成因之一）
+  var rereadFlags = reread && reread.story && reread.story.flags;
+  row(!!rereadFlags && rereadFlags.p_ran === 1, '从存档读回剧情变量',
+    rereadFlags ? JSON.stringify(rereadFlags) : '（存档里没有 story 字段）');
+
+  G.Story.load({ story: 5 });          // 畸形存档
+  row(G.Story.flag('章节') === undefined, '畸形存档不会让读取崩溃');
+  G.Story.load(undefined);
+  G.Story.clear();
+
+  render();
+
+  /* ============================================================
+     7. 端到端：真实页面里跑一段剧情
+     ============================================================ */
+  var f = document.getElementById('f');
+
+  /* 测试会写 localStorage，跑完把玩家的存档放回去 */
+  var savedRaw = null;
+  try { savedRaw = window.localStorage.getItem(G.Save.KEY); } catch (err) { savedRaw = null; }
+  function restoreSave() {
+    try {
+      if (savedRaw === null) window.localStorage.removeItem(G.Save.KEY);
+      else window.localStorage.setItem(G.Save.KEY, savedRaw);
+    } catch (err) { /* 无 localStorage 时忽略 */ }
+  }
+
+  /* 用轮询而不是 load 事件：iframe 在脚本之前，load 可能已经错过了 */
+  var tries = 0;
+  (function boot() {
+    var w = f.contentWindow;
+    if (++tries > 160) {
+      keepHint = true;   // 静态用例可能全过了，这一条才是关键，说明留着更好读
+      row(false, 'iframe 初始化', 'index.html 未就绪（打开方式？请用 http://localhost:8137/test/story.html）');
+      return render();
+    }
+    // G.Game.save 非空 ⇒ Game.init 已经跑过
+    if (!w || !w.G || !w.G.Game || !w.G.Game.save || !w.G.Story || !w.G.Story.all().length) {
+      return setTimeout(boot, 80);
+    }
+    try { runEndToEnd(w); } catch (err) { row(false, '端到端测试异常', err && err.message); }
+    restoreSave();
+    render();
+  })();
+
+  function runEndToEnd(w) {
+    section('端到端（真实 index.html）');
+
+    function step() { w.G.Game.update(1 / 60); w.G.Input.endFrame(); }
+    function tapIn(code) {
+      w.dispatchEvent(new w.KeyboardEvent('keydown', { code: code, key: code, bubbles: true }));
+      step();
+      w.dispatchEvent(new w.KeyboardEvent('keyup', { code: code, key: code, bubbles: true }));
+      w.G.Input.endFrame();
+    }
+    // 注意：这里必须走 iframe 自己的 G.Story，页面里的 G.Story 是另一份实例
+    function drainIn(max) {
+      var n = 0, warm, k;
+      for (warm = 0; warm < 3 && !w.G.Story.isRunning(); warm++) step();
+      while (w.G.Story.isRunning() && n++ < (max || 400)) {
+        var u = w.G.Story.ui();
+        if (u.kind === 'choice') tapIn('Enter');
+        else if (u.text && u.shown < u.text.length) { for (k = 0; k < 8; k++) step(); }
+        else tapIn('Enter');
+      }
+      return n;
+    }
+
+    var dlg = w.document.getElementById('dialogue');
+    var dlgText = w.document.getElementById('dlg-text');
+    var dlgChoices = w.document.getElementById('dlg-choices');
+    var promptEl = w.document.getElementById('prompt');
+    row(!!dlg && !!dlgText && !!dlgChoices && !!promptEl, '对话 DOM 已就位');
+    // 下面全程要摸这几个节点：缺一个就说明 index.html 被改坏了。
+    // 早点收工返回，好过在几十行之后抛一个看不懂的 TypeError。
+    if (!dlg || !dlgText || !dlgChoices || !promptEl) {
+      row(false, '端到端中止', 'index.html 缺少 #dialogue / #dlg-text / #dlg-choices / #prompt');
+      return;
+    }
+
+    w.G.Story.reset();
+    w.G.Game.startRun();
+    row(w.G.Game.state === 'playing', '开局后进入 playing', 'state=' + w.G.Game.state);
+
+    // 主循环推进一帧，auto 事件应当开始
+    step();
+    var started = w.G.Story.isRunning();
+    row(started, '开局后开场事件自动开始', 'id=' + w.G.Story.currentId());
+    row(w.G.Game.state === 'story', '开局被剧情接管（世界冻结）', 'state=' + w.G.Game.state);
+    row(!dlg.classList.contains('hidden'), '#dialogue 显示');
+
+    // 打字机走了几帧后，DOM 上应当只出现前半句 —— 这是"逐字显示"唯一的可见证据
+    for (var ti = 0; ti < 6; ti++) step();
+    var typed = w.G.Story.ui();
+    var typedLen = typed && typed.text ? typed.text.length : 0;
+    row(dlgText.textContent.length > 0 && typedLen > 0 && dlgText.textContent.length < typedLen,
+      '打字机在 DOM 上逐字出现', '"' + dlgText.textContent + '" / 全句 ' + typedLen + ' 字');
+
+    var sawChoice = false, textMatch = 0, textMismatch = 0, textSample = '';
+    var guard = 0;
+    while (w.G.Story.isRunning() && guard++ < 600) {
+      var u = w.G.Story.ui();
+      if (u.kind === 'choice') {
+        if (!dlgChoices.classList.contains('hidden') && dlgChoices.children.length === u.choiceCount) sawChoice = true;
+        tapIn('Enter');
+      } else if (u.text && u.shown < u.text.length) {
+        for (var k = 0; k < 8; k++) step();
+      } else {
+        if (dlgText.textContent === u.text) textMatch++; else { textMismatch++; if (!textSample) textSample = dlgText.textContent; }
+        tapIn('Enter');
+      }
+    }
+
+    row(sawChoice, '选择阶段 #dlg-choices 显示且选项数正确');
+    row(guard < 600, '开场剧情在一帧上限内跑完', 'steps=' + guard);
+    row(!w.G.Story.isRunning(), '剧情结束后解释器停止');
+    row(w.G.Game.state === 'playing', '剧情结束后世界解冻', 'state=' + w.G.Game.state);
+    row(dlg.classList.contains('hidden'), '剧情结束后对话框隐藏');
+    row(textMatch > 0 && textMismatch === 0, 'DOM 文本与解释器状态逐字一致',
+      'match=' + textMatch + ' mismatch=' + textMismatch + (textSample ? ' 样例="' + textSample + '"' : ''));
+    row(w.G.Story.hasSeen('ch1.awake'), '开场事件已记账');
+    row(w.G.Story.flag('ch1_brave') === 1 || w.G.Story.flag('ch1_listen') === 1, '选择结果进入了存档状态');
+
+    // 选择之后，剧情进度应当随存档写出去
+    var saved = w.G.Save.read();
+    row(!!saved.story && !!saved.story.seen['ch1.awake'], '事件结束时自动落盘',
+      saved.story ? Object.keys(saved.story.seen).join(' ') : '(无)');
+
+    // 交互：走到石柱锚点按 E
+    var st = w.G.Story.find('ch1.stele');
+    var world = w.G.Game.world;
+    var room2w = world.rooms[2];
+    var at = st ? w.G.Story.anchor(st.at, world) : null;
+    row(!!at && !!room2w && Math.abs(at.x - room2w.cx * w.G.TILE) < 1e-6,
+      '石柱锚点解析到第 3 间房中心');
+    if (!at) {
+      row(false, '端到端中止', '解析不出 ch1.stele 的锚点，后面的交互用例无法进行');
+      return;
+    }
+
+    w.G.Game.player.x = at.x;
+    w.G.Game.player.y = at.y;
+    step();
+    // 房间锚点是生成顺序，不保证两间房隔得够远：顺带触发的 touch 事件先跑掉
+    if (w.G.Story.isRunning()) { drainIn(); step(); }
+    row(!promptEl.classList.contains('hidden'), '站在石柱旁出现交互提示', '"' + promptEl.textContent + '"');
+    row(w.G.Story.markers(w.G.Game).length > 0, '渲染层拿得到剧情标记');
+
+    tapIn('KeyE');
+    // currentId 是"被 start 的那个事件"，call 只是压了一帧，不会改它
+    row(w.G.Story.isRunning() && w.G.Story.currentId() === 'ch1.stele',
+      '按 E 触发石柱事件', 'id=' + w.G.Story.currentId());
+    drainIn();
+    row(!w.G.Story.isRunning(), '石柱事件（含 call 出去的正文）跑完');
+    row(w.G.Story.flag('可读碑文') === 1, '正文事件执行完毕');
+
+    // 世界解冻后玩家能正常移动（剧情层没有把输入吃掉）
+    var px = w.G.Game.player.x;
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { code: 'KeyD', key: 'd', bubbles: true }));
+    for (var m = 0; m < 20; m++) step();
+    w.dispatchEvent(new w.KeyboardEvent('keyup', { code: 'KeyD', key: 'd', bubbles: true }));
+    w.G.Input.endFrame();
+    row(Math.abs(w.G.Game.player.x - px) > 1, '剧情结束后玩家恢复可控', 'dx=' + Math.round(w.G.Game.player.x - px));
+
+    // 对话进行中回主菜单：解释器必须被收摊，否则它结束时会再把 state 写回 playing
+    w.G.Game.player.x = at.x;
+    w.G.Game.player.y = at.y;
+    step();
+    tapIn('KeyE');
+    row(w.G.Story.isRunning(), '石柱事件可以再次开启', 'id=' + w.G.Story.currentId());
+    w.G.Game.toMenu();
+    row(!w.G.Story.isRunning(), '回主菜单会中止正在进行的剧情');
+    row(w.G.Game.state === 'menu', '中止后停留在主菜单（不会被剧情改回 playing）', 'state=' + w.G.Game.state);
+    row(dlg.classList.contains('hidden'), '中止后对话框被收起');
+
+    // 剧情层抛错：主循环不能被带走（rAF 只在 frame 末尾重新排程）
+    w.G.Game.startRun();
+    var errlog = w.document.getElementById('errlog');
+    var realStoryUpdate = w.G.Story.update;
+    var escaped = null;
+    w.G.Story.update = function () { throw new Error('模拟剧本崩坏'); };
+    try { step(); } catch (err) { escaped = err; }
+    w.G.Story.update = realStoryUpdate;
+
+    row(escaped === null, '剧情层抛错不会把异常抛给主循环');
+    row(!errlog.hidden && errlog.textContent.indexOf('模拟剧本崩坏') >= 0,
+      '错误被告知到 #errlog', (errlog.textContent || '').slice(0, 48));
+    row(w.G.Game.state === 'playing', '抛错后世界仍然可控', 'state=' + w.G.Game.state);
+    var tBefore = w.G.Game.time;
+    step();
+    row(w.G.Game.time > tBefore, '主循环继续运行（没有被冻结）',
+      tBefore.toFixed(2) + ' → ' + w.G.Game.time.toFixed(2));
+    errlog.hidden = true;
+
+    w.G.Story.reset();
+    var cleared = w.G.Save.read();
+    row(!cleared.story || Object.keys(cleared.story.seen).length === 0, '重置剧情进度会清空 seen');
+  }
+})(window);
+</script>
+</body>
+</html>

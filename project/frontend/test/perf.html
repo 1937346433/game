@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>perf test</title>
+<style>
+  body { background:#0b0f16; color:#dde7f5; font:13px/1.6 Consolas, "Microsoft YaHei", monospace; padding:16px; }
+  h1 { font-size:15px; margin:0 0 10px; color:#f0c987; }
+  .pass { color:#79d99a; } .fail { color:#ff7a6e; }
+  td { padding:2px 14px 2px 0; vertical-align:top; }
+  #summary { margin:8px 0 14px; font-size:15px; font-weight:700; }
+  iframe { position:fixed; left:-4000px; top:0; width:960px; height:540px; }
+  #hint {
+    max-width: 64ch;
+    margin-top: 22px;
+    padding: 14px 17px;
+    border-radius: 10px;
+    background: rgba(58, 42, 16, 0.34);
+    border: 1px solid rgba(240, 201, 135, 0.34);
+    color: #e8d6b0;
+    font-size: 12.5px;
+    line-height: 1.95;
+  }
+  #hint code { color: #f0c987; }
+</style>
+</head>
+<body>
+<h1>深渊回响 · 3D 渲染性能</h1>
+<div id="summary">running…</div>
+<table id="out"></table>
+<!-- 纯静态 HTML：脚本没执行时，它是唯一能告诉你怎么回事的东西 -->
+<div id="hint">
+  本页的用例是靠 JavaScript 跑的，只有脚本真的执行了才会有结果。<br>
+  一直停在 <b>running…</b> 说明脚本没跑起来，最常见的原因是<b>在文件预览/沙箱视图里直接打开
+  test/perf.html</b> —— 那种视图不加载 <code>../js/</code> 与 <code>../index.html</code>。<br>
+  请通过 HTTP 打开：<b>http://localhost:8137/test/perf.html</b>（用 <code>.claude/serve.ps1</code> 起服务）。
+</div>
+<iframe id="f" src="../index.html"></iframe>
+
+<script>
+(function () {
+  var pass = 0, fail = 0, rows = [];
+  function row(ok, name, detail) {
+    if (ok) pass++; else fail++;
+    rows.push('<tr><td class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? 'PASS' : 'FAIL') +
+              '</td><td>' + name + '</td><td style="color:#7d8ca3">' + (detail || '') + '</td></tr>');
+    document.getElementById('out').innerHTML = rows.join('');
+  }
+
+  var f = document.getElementById('f');
+
+  /* 流程由 iframe 的 load 事件启动。iframe 没起来就永远停在 running…，
+     所以看门狗必须有。finish 放在 IIFE 作用域，两处都能用。 */
+  var done = false;
+  var fatal = null;
+  window.addEventListener('error', function (e) {
+    if (!fatal) fatal = (e && e.message ? e.message : '未知错误');
+  });
+  setTimeout(function () {
+    if (done) return;
+    if (fatal) row(false, '测试脚本被未捕获异常打断', fatal);
+    else row(false, 'iframe 里的 index.html 没有就绪', '多半是打开方式问题：请用 http://localhost:8137/test/perf.html');
+    finish();
+  }, 20000);
+
+  function finish() {
+    if (done) return;
+    done = true;
+    var total = pass + fail;
+    var s = document.getElementById('summary');
+    s.className = fail ? 'fail' : 'pass';
+    s.textContent = (fail ? 'HAS FAILURES' : 'ALL PASS') + ' — ' + pass + '/' + total;
+    document.title = (fail ? 'FAIL ' : 'PASS ') + pass + '/' + total;
+    // 只有一两行就收工 = iframe 根本没起来，这种情况静态说明比结果表好读
+    var hint = document.getElementById('hint');
+    if (hint && pass + fail > 3) hint.hidden = true;
+  }
+
+  f.addEventListener('load', function () {
+    var w = f.contentWindow;
+    var tries = 0;
+
+    (function boot() {
+      tries++;
+      if (!w.G || !w.G.Game || !w.G.Render3D) {
+        if (tries < 80) return setTimeout(boot, 80);
+        row(false, '渲染器初始化', 'G.Render3D 未就绪');
+        return finish();
+      }
+      try { run(w); } catch (err) { row(false, '性能测跑异常', err.message); }
+      finish();
+    })();
+
+    function run(w) {
+      var G = w.G, Game = G.Game;
+
+      /* --- 1. 内部缓冲尺寸固定为 320x180（像素块 3x3，不可漂移） --- */
+      row(G.Render3D.SW === 320 && G.Render3D.SH === 180,
+        '内部像素缓冲为 320x180', G.Render3D.SW + 'x' + G.Render3D.SH);
+
+      /* --- 2. 真实开局并渲染 --- */
+      Game.startRun();
+      Game.render(1 / 60);
+      row(Game.state === 'playing', '开局后进入 playing', 'state=' + Game.state);
+
+      /* --- 3. 单帧光栅化规模：地板+墙的三角形数必须可控 --- */
+      var st = G.Render3D.stats();
+      row(st.quads > 0, '本帧产生了面数据', 'quads=' + st.quads + ' tris=' + st.tris);
+      // 地砖 2x2 细分后单屏约数百格，加上墙体侧面/顶面，面数上限按 6000 卡住，
+      // 超过说明视野裁剪失效，会导致掉帧。
+      row(st.quads > 0 && st.quads < 6000, '单帧面数在预算内（<6000）', 'quads=' + st.quads);
+
+      /* --- 4. 连续渲染 60 帧的实际耗时 --- */
+      var t0 = w.performance.now();
+      var frames = 60;
+      for (var i = 0; i < frames; i++) {
+        Game.update(1 / 60);
+        G.Input.endFrame();
+        Game.render(1 / 60);
+      }
+      var ms = w.performance.now() - t0;
+      var perFrame = ms / frames;
+
+      row(isFinite(perFrame) && perFrame > 0, '单帧耗时可测', 'total=' + ms.toFixed(1) + 'ms');
+      // 16.67ms 是 60fps 预算；软件光栅化在无头环境下留 3 倍余量仍算健康。
+      row(perFrame < 50, '单帧渲染耗时低于 50ms', 'perFrame=' + perFrame.toFixed(2) + 'ms');
+      row(perFrame < 16.67 * 3, '单帧耗时留有 60fps 余量', 'perFrame=' + perFrame.toFixed(2) + 'ms');
+
+      /* --- 5. 渲染后游戏状态仍然健全（渲染不得污染逻辑） --- */
+      var hp = Game.player ? Game.player.hp : -1;
+      row(hp >= 0 && hp <= Game.player.maxHp, '渲染循环后血量合法', 'hp=' + hp);
+      row(isFinite(Game.player.x) && isFinite(Game.player.y),
+        '渲染循环后坐标有限', Game.player.x.toFixed(0) + ',' + Game.player.y.toFixed(0));
+      row(!Game.world.isSolidAt(Game.player.x, Game.player.y),
+        '渲染循环后玩家未进入墙体', '');
+
+      /* --- 6. 相机跟随：跨层后相机必须重置到新出生点附近 --- */
+      var before = Game.player.x;
+      Game.floor = 1;
+      Game.restartLayer();
+      Game.render(1 / 60);
+      var p0 = G.Render3D.project(Game.player.x, Game.player.y, 0);
+      row(p0.depth > 0, '重开本层后相机仍朝向玩家', 'depth=' + p0.depth.toFixed(0));
+      row(Math.abs(Game.player.x - before) < 5000, '重开本层后位置为有限值',
+        Game.player.x.toFixed(0));
+    }
+  });
+})();
+</script>
+</body>
+</html>
