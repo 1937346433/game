@@ -241,7 +241,10 @@
     }
   }
 
-  G.Views = {
+  /* 和其他视图模块保持同一种导出形状：G.Views.<模块>.init/ready/draw*。
+     第一块迁移时用的是 G.Views 平铺 API，这里收口，避免两套约定并存。 */
+  G.Views = G.Views || {};
+  G.Views.props = {
     init: function (prim) { P = prim; },
     ready: ready,
     propSize: propSize,

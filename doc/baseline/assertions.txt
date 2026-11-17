@@ -81,7 +81,7 @@ PASS  [3D] [火把] 全部锚定在实心墙格  12/12
 PASS  [3D] [火把] 全部朝向空地的墙面上  12/12
 PASS  [3D] [3D] 广告牌投影覆盖可见像素  pixels=870
 PASS  [3D] [3D] 广告牌正对相机呈正方形  w=30 h=29 ratio=1.03
-PASS  [3D] [3D] 视图层已接入，道具外观走 G.Views  需先加载 js/views/props.js
+PASS  [3D] [3D] 四个视图模块全部接入  props+entities+scene+effects
 PASS  [3D] [氛围] 满血时暗角在位但不过度  strength=0.460
 PASS  [3D] [氛围] 残血时暗角收紧  满血=0.460 残血=0.552
 PASS  [3D] [氛围] 亮区半径小于暗区外沿（否则没有渐变空间）  inner=0.22 outer=0.6
@@ -205,10 +205,10 @@ PASS  右侧推入墙体后被推出  x=491.0
 PASS  连续 900 帧碰撞推进不穿墙  final=162,953
 PASS  6 个随机地图：出生点到传送门均连通  seed 1000+
 PASS  12 秒战斗模拟完成  frames=720
-PASS  玩家在模拟中真实移动  moved=496px
+PASS  玩家在模拟中真实移动  moved=491px
 PASS  攻击动作被触发  attacks=5
-PASS  伤害结算无异常  dealt=94
-PASS  血量始终在合法区间  hp=82
+PASS  伤害结算无异常  dealt=97
+PASS  血量始终在合法区间  hp=90
 PASS  模拟期间玩家从未进入墙体  violations=0
 PASS  模拟期间玩家与怪物从未重叠  violations=0
 PASS  位置与血量无 NaN  

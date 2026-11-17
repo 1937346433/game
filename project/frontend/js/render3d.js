@@ -256,7 +256,7 @@
 
   /* 逐行的列区间，两个 pass 共用。按行存是因为梯形的行宽差得很远：
      近处十几列、远处近三十列，用矩形的宽去扫每一行，近处那一半列是白扫的。 */
-  var bandX0 = new Int32Array(64), bandX1 = new Int32Array(64);
+  /* 行扫描带已随 drawWorld 迁到 views/scene.js；这里不再持有副本。 */
 
   /* ---------------- 多边形管线 ---------------- */
   var cpX = new Float32Array(12), cpY = new Float32Array(12), cpZ = new Float32Array(12);
@@ -648,238 +648,13 @@
     };
   }
 
-  function wallSide(nx, ny, r, g, b, ax, ay, bx, by, zt) {
-    var ix = bx - ax, iy = by - ay;
-    var il = Math.sqrt(ix * ix + iy * iy) || 1;
-    var jx = ix / il * 2.5, jy = iy / il * 2.5;
-
-    // 砖缝底色 + 墙脚接触阴影：铺满整格，一直通到墙顶。
-    // 墙脚留到 0.22 的高度：一道贴地的暗带既是"墙和地接上了"的证据，
-    // 也是这一面墙唯一的重量来源。横贯整面墙的暗带只有这一道，
-    // 它读作阴影；一旦再往上多切一刀，就成了百叶窗。
-    face(nx, ny, 0, r * 0.40, g * 0.40, b * 0.50,
-      ax, ay, 0, bx, by, 0, bx, by, zt, ax, ay, zt);
-    // 石块：左右各内缩 2.5 单位，竖缝在屏幕上才站得住
-    face(nx, ny, 0, r, g, b,
-      ax + jx, ay + jy, zt * 0.22, bx - jx, by - jy, zt * 0.22,
-      bx - jx, by - jy, zt, ax + jx, ay + jy, zt);
-  }
-
+  /* 地牢场景外观已搬到 js/views/scene.js。
+     可见梯形扫描、墙高、火把表都通过端口传递，这里只负责转发。 */
   function drawWorld(world) {
-    var T = G.TILE;
-    var seed = world.floor * 77;
-    torchCount = 0;
-
-    /* 本帧的遍历范围 = 可见梯形，不是"地图有多大"。
-       旧写法固定扫 camTX ± 500、camTY - 500 .. + 320 的矩形盒子。45° 俯角、
-       斜距 330 时，屏幕底边其实压在地面前方 131 单位处（注视点还比角色靠前
-       60），注视点往后那 320 单位整片落在画面下方之外；左右两侧也是同理。
-       这些格子每帧照样生成几何、走完投影 + 裁剪 + 光栅化，白烧三到七成的
-       场景开销 —— 而且地图越大、相机离边界越远，白烧得越多。
-       收紧之后画面逐像素不变：只是不再构造看不见的东西。 */
-    var ground = planeYSpan(0);
-    var top = planeYSpan(WALL_H);
-    var ty0, ty1;
-    if (ground && top) {
-      // ±1 格余量：梯形边界与格子边界正好重合时留一点浮点误差的余地
-      ty0 = Math.max(0, Math.floor(ground.lo / T) - 1);
-      ty1 = Math.min(world.H - 1, Math.floor(top.hi / T) + 1);
-    } else {
-      ty0 = Math.max(0, Math.floor((camTY - 500) / T));
-      ty1 = Math.min(world.H - 1, Math.floor((camTY + 320) / T));
-    }
-    if (bandX0.length < world.H) { bandX0 = new Int32Array(world.H); bandX1 = new Int32Array(world.H); }
-    var tx, ty, rowLo, rowHi;
-    for (ty = ty0; ty <= ty1; ty++) {
-      if (rowXSpan(ty * T)) {
-        rowLo = Math.max(0, Math.floor(rowSpan.lo / T) - 1);
-        rowHi = Math.min(world.W - 1, Math.floor(rowSpan.hi / T) + 1);
-      } else {
-        rowLo = 0; rowHi = world.W - 1;
-      }
-      bandX0[ty] = rowLo;
-      bandX1[ty] = rowHi;
-    }
-
-    // ---- 地板 ----
-    // 每个 tile 细分成 2x2 小砖：像素 3D 的"块面密度"靠这个提上来，
-    // 32 单位一格的砖在斜视角下太大，会读成网格纸而不是石板地。
-    // 小砖只画两层（凹缝底 + 砖面），石板的倒角由凹缝的明暗差直接读出来。
-    var HT = T / 2;
-    for (ty = ty0; ty <= ty1; ty++) {
-      for (tx = bandX0[ty]; tx <= bandX1[ty]; tx++) {
-        if (world.isWall(tx, ty)) continue;
-        var block = G.hash2(tx >> 2, ty >> 2, seed + 5);
-        var tile = G.hash2(tx, ty, seed + 7);
-        /* 色相每格一个，不逐小砖换：小砖是同一块石板上的切面，
-           一块石板不会一半偏暖一半偏冷。逐小砖换色相 = 打翻的棋盘。 */
-        var tone = G.hash2(tx, ty, seed + 41);
-        var kr, kg, kb;
-        if (tone > 0.78) { kr = 1.10; kg = 0.99; kb = 0.88; }
-        else if (tone < 0.13) { kr = 0.95; kg = 0.98; kb = 1.05; }
-        else { kr = 1.03; kg = 0.99; kb = 0.93; }
-        var x = tx * T, y = ty * T;
-
-        /* 墙脚接触阴影：贴着墙的地砖整体压暗，靠北（离光远）压得最狠。
-           这一层不花任何面数 —— 它只是把颜色改掉 —— 但它是地板和墙"接上"的
-           关键。没有它，墙读起来像浮在地板上，整个场景于是显得又平又薄。
-           系数不能大：超过两成就会读成"墙边镶了一圈深色瓷砖"。 */
-        var ao = 1;
-        if (world.isWall(tx, ty - 1)) ao -= 0.16;
-        if (world.isWall(tx, ty + 1)) ao -= 0.10;
-        if (world.isWall(tx - 1, ty)) ao -= 0.13;
-        if (world.isWall(tx + 1, ty)) ao -= 0.13;
-        if (ao < 0.52) ao = 0.52;
-
-        for (var sy = 0; sy < 2; sy++) {
-          for (var sx = 0; sx < 2; sx++) {
-            var bx = x + sx * HT, by = y + sy * HT;
-            var sub = tx * 2 + sx, sub2 = ty * 2 + sy;
-            var h = G.hash2(sub, sub2, seed);
-            var grain = G.hash2(sub * 3 + 1, sub2 * 5 + 2, seed + 61);
-            /* 基色按三个尺度叠：block（每 4 格一片，±20）定房间的整体深浅，
-               tile（每格，±10）给石板之间分色，h / grain（每小砖，±9）
-               只是石面本身的粗糙度。
-               权重的配比方向不能反：高频那一层一旦占了大头（曾经是 42），
-               地面就变成一块打翻的棋盘 —— 每一小格都在跟隔壁较劲，
-               反而看不出"成片"。近看是颗粒，远看才是一整片地。
-               整体色阶要够宽（66..150）：一个房间的地面要同时容得下
-               "发白的新石板"和"发黑的旧石板"，挤在 74..100 里就只剩一层灰,
-               那是"石板地"和"水泥地"的全部区别。 */
-            var v = (66 + block * 40 + tile * 20 + h * 12 + grain * 6 + (sy === 0 ? 6 : 0)) * ao;
-
-            /* 砖面只在自己这格的外边界上内缩 —— 小砖与小砖之间是不缩的。
-               内缩是"缝"，而缝只该出现在 32 单位的大石板之间。
-               原来四边一律缩 1，于是 16 单位的小砖之间也有一道同样黑的缝，
-               整片地就成了一格格的网格纸：石板有多大，取决于缝在哪，
-               而不是取决于格子怎么切。
-               不缩的两块面片共用同一批顶点，投到屏幕上严丝合缝，
-               中间只留下一道由色差构成的、几乎看不见的接缝 —— 那正是
-               "同一块石板的两半"。 */
-            var gx0 = bx + (sx === 0 ? 1.2 : 0);
-            var gy0 = by + (sy === 0 ? 1.2 : 0);
-            var gx1 = bx + HT - (sx === 1 ? 1.2 : 0);
-            var gy1 = by + HT - (sy === 1 ? 1.2 : 0);
-
-            /* 砖面先画，缝底后画 —— 顺序反过来是有意的。
-               缝底的底色铺满整块小砖，砖面只比它小一圈（沿大石板的外边界
-               内缩 1.2），于是缝底八成的面积写完就被砖面盖掉：每帧白写
-               三万多个像素，而这一层的像素迭代又占了 drawWorld 的大头。
-
-               对调之后砖面先把像素占住，缝底后画时 z 测试直接不通过 ——
-               露在外面的那一圈缝照旧写进去，其余一个像素都不再写。
-               两块面片一个在 z=0、一个在 z=0.5，前后关系是确定的
-               （两者在相机空间的深度差 0.5 个单位，远超 float32 的分辨率），
-               所以这不是"赌 z 测试"，是必然：画面逐像素与原来一致。 */
-            /* 砖面先画，缝底后画 —— 顺序反过来是有意的。
-               缝底铺满整块小砖，砖面只比它小一圈（沿石板外边界内缩 1.2），
-               于是缝底将近九成的面积写完就被砖面盖掉。对调之后砖面先把
-               像素占住，缝底后画时 z 测试直接不通过：露在外面的那一圈缝
-               照旧写，被盖住的部分一个像素都不再写（实测每帧少写 27%）。
-               两块面片一个在 z=0、一个在 z=0.5，前后关系是确定的 ——
-               相机空间深度差 0.5 个单位，远超 float32 的分辨率，
-               所以这不是"赌 z 测试"：最终画面逐像素与原来一致。 */
-            flatQuad(gx0, gy0, gx1, gy1, 0.5,
-              v * 0.94 * kr, v * 0.97 * kg, v * 1.00 * kb);
-            /* 缝底的底色：铺满整块小砖。
-               缝里是积年的土，所以它跟着砖面一起暖，不能单独发蓝。 */
-            flatQuad(bx, by, bx + HT, by + HT, 0, v * 0.50 * kr, v * 0.51 * kg, v * 0.56 * kb);
-
-            /* 偶尔一小块深色斑痕：裂纹、水渍、踩碎的石子。十块里出一块左右，
-               只是一个压暗的贴地片，没有贴图。没有它，地面就是一张规则的
-               网格纸；有了它，才有"被人走过"的证据。 */
-            if (G.hash2(sub * 7 + 3, sub2 * 11 + 5, seed + 83) > 0.90) {
-              flatQuad(bx + 3, by + 3, bx + HT - 4, by + HT - 5, 0.7,
-                v * 0.30 * kr, v * 0.30 * kg, v * 0.34 * kb, 0.62, 1);
-            }
-          }
-        }
-      }
-    }
-
-    // ---- 地面装饰（苔藓 / 裂纹）----
-    for (var d = 0; d < world.decor.length; d++) {
-      var dc = world.decor[d];
-      if (Math.abs(dc.x - camTX) > 480 || dc.y < camTY - 480 || dc.y > camTY + 320) continue;
-      var rr = dc.r * 1.6;
-      if (dc.kind === 'moss') {
-        flatQuad(dc.x - rr, dc.y - rr, dc.x + rr, dc.y + rr, 0.6,
-          46, 96, 74, 0.55, 1);
-      } else {
-        flatQuad(dc.x - rr, dc.y - rr, dc.x + rr, dc.y + rr, 0.6,
-          26, 30, 42, 0.5, 1);
-      }
-    }
-
-    // ---- 墙体 ----
-    /* 一面墙的侧面 = "砖缝底色 + 一块石块"。
-       底色铺满整格、通到墙顶，石块四周各内缩 2.5 单位 —— 相邻墙格之间于是
-       自然露出一条上下连通的暗缝。砖缝是白送的，不必单独加面。
-       石块内部不再切段。曾经在这里横着一刀（下段 0.74 / 上段 1.0），
-       刀下得很准：同一道横向色带笔直穿过整面墙，而墙格之间的竖缝只有
-       1.5 单位、在屏幕上不足 1 个像素 —— 横缝活下来、竖缝死掉，
-       整面墙于是读成百叶窗 / 瓦楞铁皮。这是"简陋"里最扎眼的一条。
-       石块之间的差异改由逐格色差提供：同一堵墙上要有十几种深浅，
-       才是"一块块垒起来的"，而不是"一条条压出来的"。 */
-    for (ty = ty0; ty <= ty1; ty++) {
-      for (tx = bandX0[ty]; tx <= bandX1[ty]; tx++) {
-        if (!world.isWall(tx, ty)) continue;
-
-        var wh = G.hash2(tx, ty, seed + 13);
-        var wh2 = G.hash2(tx, ty, seed + 19);
-        /* 侧面基色分两个尺度抖：wh 逐格，wPat 每 2x2 格一片。
-           纯逐格随机读起来是"撒了一把盐"，加上低频那一层才像渗水、像年久 ——
-           整面墙于是有深有浅地成片变化，而不是均匀的噪点。
-           基准压到 58：取消横切之后，整面墙都是"受光的那一段"，
-           不把基色降下来，一堵墙会比原来亮四成，地牢就成了刷白的仓库。 */
-        var wPat = G.hash2(tx >> 1, ty >> 1, seed + 29);
-        var wb = 58 + wh * 28 + wPat * 20;
-        var x0 = tx * T, y0 = ty * T;
-        var x1 = x0 + T, y1 = y0 + T;
-        var zt = WALL_H;
-
-        // 只画与空地相邻的侧面，避免内部面互相打架
-        if (!world.isWall(tx, ty + 1)) {
-          wallSide(0, 1, wb, wb * 1.02, wb * 1.14, x0, y1, x1, y1, zt);
-          // 挂在朝向相机的墙面上：约 1/9 的墙格出火把。
-          // 只挂 +y 面，因为只有这面在斜视角下正对镜头，视觉上才挂得住。
-          if (torchCount < 24) {
-            var tp = torchSpot(world, tx, ty, seed);
-            if (tp) {
-              torchX[torchCount] = tp.x;
-              torchY[torchCount] = tp.y;
-              torchSeed[torchCount] = tp.ph;
-              torchCount++;
-            }
-          }
-        }
-        if (!world.isWall(tx, ty - 1)) {
-          wallSide(0, -1, wb * 0.92, wb * 0.94, wb * 1.08, x1, y0, x0, y0, zt);
-        }
-        if (!world.isWall(tx + 1, ty)) {
-          wallSide(1, 0, wb, wb * 1.02, wb * 1.12, x1, y0, x1, y1, zt);
-        }
-        if (!world.isWall(tx - 1, ty)) {
-          wallSide(-1, 0, wb, wb * 1.02, wb * 1.12, x0, y1, x0, y0, zt);
-        }
-
-        // 顶面：先铺暗色底，再压内缩亮面 —— 石块边缘出现"倒角高光"。
-        // 所有墙格都画顶面：墙高一致不会互相遮挡，漏画会让墙体读成空心。
-        // 顶面按格抖一点点明度：俯视时墙顶是画面里面积最大的一块"平色"，
-        // 全同色会读成一块塑料板。幅度要克制 —— 俯视角把墙顶压得很扁，
-        // 每格看起来就像一个台阶，交错一狠，整条墙就成了一段楼梯。
-        var tb = (128 + wh2 * 30) * (((tx + ty) & 1) ? 1 : 0.945);
-        face(0, 0, 1, tb * 0.54, tb * 0.59, tb * 0.72,
-          x0, y0, zt, x1, y0, zt, x1, y1, zt, x0, y1, zt);
-        face(0, 0, 1, tb * 0.98, tb, tb * 1.12,
-          x0 + 2.5, y0 + 2.5, zt, x1 - 2.5, y0 + 2.5, zt,
-          x1 - 2.5, y1 - 2.5, zt, x0 + 2.5, y1 - 2.5, zt);
-      }
-    }
+    if (G.Views && G.Views.scene && G.Views.scene.ready()) G.Views.scene.drawWorld(world);
   }
 
-  /* ---------------- 阴影 ---------------- */
-  /* 贴地阴影。用乘性混合，不是盖一层深色。
+  /* ---------------- 阴影 ---------------- */  /* 贴地阴影。用乘性混合，不是盖一层深色。
      有光照之后，影子在物理上是"这里的光被挡住了"，所以它应该把底下的颜色
      按比例压暗：亮地上明显、本来就没有光的角落里自动消失。原来的盖色做不到
      这一点 —— 亮地上是一块灰饼，暗地上是一块黑饼，草席上那块黑饼尤其假。
@@ -984,233 +759,25 @@
       Math.sqrt(dx * dx + dy * dy), width, h, yaw + Math.atan2(dy, dx), cr, cg, cb, 1.06);
   }
 
+  /* 实体外观已搬到 js/views/entities.js。这里只做转发，
+     光栅化状态和几何原语仍然只存在于本模块。 */
   function drawPlayer(p, time) {
-    var yaw = Math.atan2(p.dirY, p.dirX);
-    // 量化到 8 方向，保持像素角色的"朝向硬边"
-    yaw = Math.round(yaw / (Math.PI / 4)) * (Math.PI / 4);
-
-    var base = p.hurtFlash > 0 ? [250, 168, 156] : [176, 192, 218];
-    var dark = p.hurtFlash > 0 ? [178, 92, 88] : [96, 116, 150];
-    var skin = p.hurtFlash > 0 ? [252, 190, 178] : [206, 186, 168];
-    var blink = p.invuln > 0 && Math.floor(time * 22) % 2 === 0;
-    if (blink) { base = [128, 152, 186]; dark = [74, 90, 120]; skin = [156, 142, 132]; }
-
-    /* 只画接触影：提灯就提在玩家自己身上（光源与圆柱同轴），
-       按这个几何算出来的长影长度是 0 —— 真算一遍也只是被 d<3 挡掉。
-       玩家的轮廓交给提灯本身去打亮，影子交给周围的东西去投。 */
-    shadowDisc(p.x, p.y, p.r * 1.15, 0.38);
-
-    var moving = p.vx * p.vx + p.vy * p.vy > 1;
-    var stride = moving ? Math.sin(p.walkPhase) : 0;
-    var bob = Math.abs(stride) * 1.2;
-
-    // 两只脚交替前后摆动，抬脚时腿仍连接到髋部，站立时归零。
-    for (var side = -1; side <= 1; side += 2) {
-      var step = stride * side, lift = Math.max(0, step) * 2;
-      localBox(p.x, p.y, yaw, step * 3 + 1, side * 5, lift, 9, 6, 4,
-        dark[0] * 0.62, dark[1] * 0.62, dark[2] * 0.68, 1.05);
-      localBox(p.x, p.y, yaw, step * 1.5, side * 5, 3 + lift, 6, 5, 7 + bob - lift,
-        dark[0] * 0.90, dark[1] * 0.90, dark[2] * 0.95, 1.05);
-    }
-
-    // 披风先放在身后，身体和腰带压住它的前缘
-    localBox(p.x, p.y, yaw, -8, 0, 9 + bob, 5, 17, 15, 176, 78, 62, 1.02);
-    box(p.x, p.y, 9 + bob, 13, 18, 15, yaw, base[0], base[1], base[2], 1.08);
-    box(p.x, p.y, 19 + bob, 14, 19, 2.4, yaw, dark[0] * 0.82, dark[1] * 0.82, dark[2] * 0.86, 1.06);
-
-    // 两侧肩甲和胸前护片让人物在斜视角下有明确的上半身轮廓
-    localBox(p.x, p.y, yaw, 0, 9.4, 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
-    localBox(p.x, p.y, yaw, 0, -9.4, 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
-    localBox(p.x, p.y, yaw, 6.1, 0, 14 + bob, 2.4, 10, 7.5, base[0] * 1.08, base[1] * 1.06, base[2] * 1.04, 1.18);
-
-    // 头部：肤色块、帽檐和帽顶分层，避免头身粘成一块
-    box(p.x, p.y, 23 + bob, 12, 12, 10, yaw, skin[0], skin[1], skin[2], 1.06);
-    box(p.x, p.y, 32 + bob, 13, 13, 3, yaw, dark[0], dark[1], dark[2], 1.12);
-    box(p.x - Math.cos(yaw) * 1.5, p.y - Math.sin(yaw) * 1.5, 35 + bob, 9, 10, 3, yaw,
-      dark[0] * 0.78, dark[1] * 0.78, dark[2] * 0.82, 1.08);
-
-    // 眼睛与面部暗片：小尺寸仍保留朝向信息
-    localBox(p.x, p.y, yaw, 6.4, 3.2, 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
-    localBox(p.x, p.y, yaw, 6.4, -3.2, 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
-    localBox(p.x, p.y, yaw, 1, -10, 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
-
-    // 剑：攻击时挥动；护手、握柄和刀身分开，挥砍时轮廓更像武器
-    var swingA;
-    if (p.attacking > 0) {
-      var t = 1 - p.attacking / 0.19;
-      swingA = -1.25 + t * 2.4;
-    } else {
-      swingA = -0.55;
-    }
-    var swordYaw = yaw + swingA;
-    var hand = localToWorld(p.x, p.y, yaw, 3, 10);
-    localBox(p.x, p.y, yaw, 1, 10, 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
-    // 所有武器部件都绕握持点旋转；朝向和挥砍相位变化时剑不会脱手。
-    localBox(hand.x, hand.y, swordYaw, 0, 0, 14 + bob, 6, 3, 3, 104, 72, 48, 1.04);
-    localBox(hand.x, hand.y, swordYaw, 4, 0, 14 + bob, 2, 9, 3, 196, 168, 120, 1.10);
-    localBox(hand.x, hand.y, swordYaw, 14, 0, 14 + bob, 18, 3, 3, 218, 232, 246, 1.08);
-    var tip = localToWorld(hand.x, hand.y, swordYaw, 25, 0);
-    octahedron(tip.x, tip.y, 15.5 + bob, Math.abs(Math.cos(swordYaw)) * 2 + 1,
-      Math.abs(Math.sin(swordYaw)) * 2 + 1, 1.5, 232, 240, 248);
-    box(hand.x, hand.y, 13 + bob, 5, 5, 5, yaw, 196, 168, 120, 1.05);
+    if (G.Views && G.Views.entities && G.Views.entities.ready()) G.Views.entities.drawPlayer(p, time);
   }
-
-  /* ---------------- 实体：敌人 ---------------- */
   function drawEnemy(e, time) {
-    var wob = e.state === 'chase' ? Math.abs(Math.sin(e.wobble * 2.2)) : Math.sin(e.wobble) * 0.4;
-    var hurt = e.hurtFlash > 0;
-    var headZ = 20;   // 头顶高度，血条据此贴身跟随（各分支自行覆盖）
-
-    /* 高度分型决定影长：软泥贴地、爬虫更矮、悬浮的射手最高。
-       玩家因此能从"影子比身体先到"的长短上读出击来的是哪一种。 */
-    var shadowH = e.type === 'slime' ? 22 : (e.type === 'crawler' ? 16 : 32);
-    castShadow(e.x, e.y, e.r * 1.0, shadowH, 0.42);
-    shadowDisc(e.x, e.y, e.r * 1.05, 0.34);
-
-    if (e.type === 'slime') {
-      var sq = 1 + wob * 0.16;
-      var h = 20 / sq;
-      var c1 = hurt ? [255, 220, 210] : [116, 204, 132];
-      var c2 = hurt ? [220, 170, 160] : [86, 168, 104];
-      var widen = e.r * 1.9 * sq;
-      var slimeYaw = e.faceYaw || 0, radius = widen * 0.5;
-      // 下宽上窄的八棱轮廓，挤压动画同时影响宽和高。
-      octagonal(e.x, e.y, 0, radius, radius, h * 0.38, 0.90, 1, slimeYaw,
-        c2[0], c2[1], c2[2], false);
-      octagonal(e.x, e.y, h * 0.38, radius, radius, h * 0.62, 1, 0.42, slimeYaw,
-        c1[0], c1[1], c1[2], true);
-      // 眼睛贴在斜面外，随 AI 朝向一起转，避免藏进身体。
-      localBox(e.x, e.y, slimeYaw, radius * 0.68, -3.5, h * 0.61,
-        3, 2.8, 3.5, 24, 40, 30, 1);
-      localBox(e.x, e.y, slimeYaw, radius * 0.68, 3.5, h * 0.61,
-        3, 2.8, 3.5, 24, 40, 30, 1);
-      localBox(e.x, e.y, slimeYaw, radius * 0.86, 0, h * 0.41,
-        2, 3.5, 1.6, 42, 74, 46, 1);
-      headZ = h;
-    } else if (e.type === 'crawler') {
-      var cA = hurt ? [255, 220, 200] : [206, 152, 72];
-      var cB = hurt ? [220, 180, 160] : [150, 100, 44];
-      var lift = Math.sin(e.wobble * 6) * 2;
-      var bodyYaw = e.faceYaw || 0;
-      box(e.x, e.y, 4, 20, 13, 6, bodyYaw, cB[0], cB[1], cB[2], 1.1);
-      octagonal(e.x, e.y, 8, 11, 7.8, 6 + lift, 1, 0.65, bodyYaw,
-        cA[0], cA[1], cA[2], true);
-      localBox(e.x, e.y, bodyYaw, -6, 0, 10 + lift, 2.4, 11, 2,
-        cB[0] * 0.7, cB[1] * 0.7, cB[2] * 0.7, 1.04);
-      // 每侧三条节肢，根部、膝部和足端都在同一个局部坐标系。
-      for (var i = -1; i <= 1; i += 2) {
-        for (var j = -1; j <= 1; j++) {
-          var ph = Math.sin(e.wobble * 6 + j * 1.7 + i) * 2;
-          localBar(e.x, e.y, bodyYaw, j * 5, i * 5, j * 6 + ph, i * 11,
-            4, 2.4, 2.8, cB[0], cB[1], cB[2]);
-          localBox(e.x, e.y, bodyYaw, j * 6 + ph, i * 11, 0.5 + Math.max(0, ph),
-            2.4, 2.4, 5.5 - Math.max(0, ph), cB[0] * 0.72, cB[1] * 0.72, cB[2] * 0.72, 1);
-        }
-      }
-      // 头、前颚与身体共同旋转。
-      localBox(e.x, e.y, bodyYaw, 9, 0, 6 + lift, 8, 9, 7,
-        cA[0] * 0.9, cA[1] * 0.9, cA[2] * 0.95, 1.12);
-      for (var jaw = -1; jaw <= 1; jaw += 2) {
-        localBar(e.x, e.y, bodyYaw, 11, jaw * 3.2, 16, jaw * 2,
-          7 + lift, 2.2, 2.4, cB[0] * 0.62, cB[1] * 0.62, cB[2] * 0.62);
-        localBox(e.x, e.y, bodyYaw, 12.8, jaw * 2.6, 10 + lift,
-          1.8, 2, 2, 32, 24, 16, 1);
-      }
-      headZ = 14 + lift;
-    } else {
-      // shooter：悬浮八面体
-      var float = 16 + Math.sin(e.wobble * 1.7) * 3;
-      var cc = hurt ? [255, 240, 220] : [150, 132, 226];
-      octahedron(e.x, e.y, float, e.r * 1.15, e.r * 1.15, e.r * 1.55, cc[0], cc[1], cc[2]);
-      // 四片短翼给悬浮敌人增加横向识别轮廓，仍然保持低模几何
-      box(e.x + e.r * 0.92, e.y, float, 7, 3, 3, 0, cc[0] * 0.68, cc[1] * 0.68, cc[2] * 0.72, 1.06);
-      box(e.x - e.r * 0.92, e.y, float, 7, 3, 3, 0, cc[0] * 0.68, cc[1] * 0.68, cc[2] * 0.72, 1.06);
-      box(e.x, e.y + e.r * 0.92, float, 3, 7, 3, 0, cc[0] * 0.76, cc[1] * 0.76, cc[2] * 0.80, 1.06);
-      box(e.x, e.y - e.r * 0.92, float, 3, 7, 3, 0, cc[0] * 0.76, cc[1] * 0.76, cc[2] * 0.80, 1.06);
-      emissive(true);
-      box(e.x, e.y, float - 2.5, 5, 5, 5, e.wobble * 2, 240, 236, 255, 1.1);
-      emissive(false);
-      headZ = float + e.r * 1.55;
-    }
-
-    // 血条：贴在敌人头顶正上方。
-    // 旧的写法把它往 -y 推了 (r+12) 再抬到 WALL_H*0.75，斜视角下会投影到很远的屏幕上方，
-    // 读起来像"浮在墙上的红线"。这里 y 偏移压到半个条宽内，高度跟着 headZ 走。
-    if (e.hp < e.maxHp) {
-      var w = e.r * 2.4;
-      var ratio = G.clamp(e.hp / e.maxHp, 0, 1);
-      // 新增背甲后，爬行者的可见体块更高，血条再抬两格避免贴进头部轮廓。
-      var bz = headZ + 10;
-      flatQuad(e.x - w / 2, e.y - 2.8, e.x + w / 2, e.y + 2.8, bz, 20, 16, 22);
-      flatQuad(e.x - w / 2, e.y - 2.8, e.x - w / 2 + w * ratio, e.y + 2.8, bz + 0.4, 226, 94, 78);
-    }
+    if (G.Views && G.Views.entities && G.Views.entities.ready()) G.Views.entities.drawEnemy(e, time);
+  }
+  function drawBullet(b) {
+    if (G.Views && G.Views.entities && G.Views.entities.ready()) G.Views.entities.drawBullet(b);
+  }
+  function drawPickup(it, time) {
+    if (G.Views && G.Views.entities && G.Views.entities.ready()) G.Views.entities.drawPickup(it, time);
   }
 
   /* ---------------- 子弹 / 拾取 / 传送门 ---------------- */
-  function drawBullet(b) {
-    var col = [186, 166, 255];
-    /* 会发光的弹丸一律自发光：光源就落在它自己身上（见 lights.js 里那盏
-       跟着子弹走的灯），不豁免的话，法线朝外的面全都背着光源，
-       整颗弹丸会被自己算成黑的。 */
-    emissive(true);
-    octahedron(b.x, b.y, 13, 4, 4, 5, col[0], col[1], col[2]);
-    emissive(false);
-    shadowDisc(b.x, b.y, 5, 0.2);
-  }
-
-  function drawPickup(it, time) {
-    var bob = Math.sin(it.bob) * 2.2;
-    // 拾取物自己发光（它们也各带一盏小灯，见 lights.js）：金币和心在
-    // 没有火把的角落里也得看得见，那正是玩家要过去捡的东西。
-    emissive(true);
-    if (it.type === 'coin') {
-      shadowDisc(it.x, it.y, 7, 0.22);
-      // 金币：扁平方块（像素风惯例），任意 yaw 下都保有可辨识面积。
-      // 旧写法 sx=2.6 把硬币侧立，转到侧面就退化成一根竖线。
-      box(it.x, it.y, 5 + bob, 10, 10, 4, it.bob * 1.6, 246, 200, 96, 1.2);
-    } else {
-      shadowDisc(it.x, it.y, 7, 0.2);
-      // 心：下半部方块 + 上方左右两个凸肩，斜视角下轮廓读成一颗心
-      box(it.x, it.y + 1, 3 + bob, 11, 8, 8, 0, 224, 76, 90, 1.14);
-      box(it.x - 3, it.y - 3, 9 + bob, 5, 5, 5, 0, 236, 92, 104, 1.16);
-      box(it.x + 3, it.y - 3, 9 + bob, 5, 5, 5, 0, 236, 92, 104, 1.16);
-    }
-    emissive(false);
-  }
 
   function drawPortal(world, time, active) {
-    var p = world.portal;
-    var pulse = Math.sin(time * 2.4) * 0.5 + 0.5;
-
-    // 地面光晕
-    var r = 34 + pulse * 5;
-    var glowR = active ? 90 : 52;
-    var glowG = active ? 220 : 150;
-    var glowB = active ? 200 : 190;
-    flatQuad(p.x - r, p.y - r, p.x + r, p.y + r, 0.3, glowR * 0.4, glowG * 0.5, glowB * 0.5, 0.5, 2);
-
-    // 光柱：上小下大的四棱台
-    var top = 46 + pulse * 6;
-    var bw = active ? 26 : 20;
-    var tw = active ? 14 : 12;
-    var cr = active ? 70 : 46, cg = active ? 210 : 92, cb = active ? 196 : 120;
-    var a = active ? 0.36 : 0.16;
-
-    face(0, 1, 0, cr, cg, cb,
-      p.x - bw, p.y + bw, 0, p.x + bw, p.y + bw, 0, p.x + tw, p.y + tw, top, p.x - tw, p.y + tw, top, a, 2);
-    face(0, -1, 0, cr, cg, cb,
-      p.x + bw, p.y - bw, 0, p.x - bw, p.y - bw, 0, p.x - tw, p.y - tw, top, p.x + tw, p.y - tw, top, a, 2);
-    face(1, 0, 0, cr, cg, cb,
-      p.x + bw, p.y - bw, 0, p.x + bw, p.y + bw, 0, p.x + tw, p.y + tw, top, p.x + tw, p.y - tw, top, a, 2);
-    face(-1, 0, 0, cr, cg, cb,
-      p.x - bw, p.y + bw, 0, p.x - bw, p.y - bw, 0, p.x - tw, p.y - tw, top, p.x - tw, p.y + tw, top, a, 2);
-
-    // 顶部小方块，标识"可进入"
-    if (active) {
-      emissive(true);
-      box(p.x, p.y, top + 2 + Math.sin(time * 3) * 3, 9, 9, 9, time * 1.4, 140, 246, 226, 1.2);
-      emissive(false);
-    }
+    if (G.Views && G.Views.scene && G.Views.scene.ready()) G.Views.scene.drawPortal(world, time, active);
   }
 
   /* ---------------- 火把 ---------------- */
@@ -1221,106 +788,28 @@
   /* 火苗抖动。公式在 lights.js 里：那里还管着同一支火把的光照强度，
      两处必须是同一条曲线、同一个相位，否则火苗在跳、地上的光斑不跳，
      一眼就看出来光是贴上去的。 */
-  function torchFlick(i, time) {
-    return G.Lights ? G.Lights.flicker(torchSeed[i], time) : 0;
-  }
-
   function drawTorchGlow(time) {
-    var zBase = WALL_H * 0.52;
-    for (var i = 0; i < torchCount; i++) {
-      var x = torchX[i], y = torchY[i];
-      var flick = torchFlick(i, time);
-
-      // 支架：斜插在墙上的深色木柄
-      box(x, y + 3, zBase - 9, 3, 7, 12, 0, 62, 44, 34, 1.1);
-
-      // 光晕：多层同心广告牌做阶梯衰减。
-      // 单层大面片在加法混合下只会得到一块硬边橙色矩形，读起来像贴纸；
-      // 拆成由外到内递亮的几层，边缘自然变暗，才是像素风该有的软光。
-      var pulse = 1 + flick * 0.12;
-      billboardQuad(x, y + 4, zBase + 6, 30 * pulse, 74, 38, 14, 0.085, 2);
-      billboardQuad(x, y + 4, zBase + 6, 21 * pulse, 96, 50, 18, 0.11, 2);
-      billboardQuad(x, y + 4, zBase + 6, 13 * pulse, 128, 74, 28, 0.15, 2);
-      billboardQuad(x, y + 4, zBase + 6, 7 * pulse, 172, 116, 54, 0.20, 2);
-
-      /* 地面光斑这一块删掉了：它原来是"照到地上了"的替身，现在墙脚那块地
-         是真被这团火照亮的（见 lights.js），再贴一块加法方片就是双重曝光。 */
-    }
+    if (G.Views && G.Views.scene && G.Views.scene.ready()) G.Views.scene.drawTorchGlow(time);
   }
-
   function drawTorchFlame(time) {
-    var zBase = WALL_H * 0.52;
-    emissive(true);   // 火苗自己会亮，不能被光照再乘一遍
-    for (var i = 0; i < torchCount; i++) {
-      var x = torchX[i], y = torchY[i];
-      var flick = torchFlick(i, time);
-      // 火焰：三层方块，越往上越亮越小，抖动幅度递增
-      box(x, y + 1.5, zBase + 2 + flick * 2.2, 6.5, 6.5, 7, 0.0, 168, 82, 40, 1.1);
-      box(x, y + 1.5, zBase + 7 + flick * 2.8, 4.6, 4.6, 6, 0.0, 244, 168, 62, 1.2);
-      box(x, y + 1.5, zBase + 11.5 + flick * 3.4, 2.6, 2.6, 4, 0.0, 252, 232, 168, 1.2);
-    }
-    emissive(false);
+    if (G.Views && G.Views.scene && G.Views.scene.ready()) G.Views.scene.drawTorchFlame(time);
   }
 
-  /* ---------------- 剧情交互标记 ----------------
-     漂浮的发光符文：告诉玩家"这里能按 E"，而不必去翻剧本。
+  /* ---------------- 剧情交互标记 ---------------- */
+  /*漂浮的发光符文：告诉玩家"这里能按 E"，而不必去翻剧本。
      三个同心加法广告牌做软光晕 + 一个绕 Z 转 45° 的实体方块做本体 ——
      只有光晕的话，站在亮地砖上会看不见。
      z-buffer 会照常遮挡它们，所以墙后的标记不会提前剧透。 */
   function drawStoryMarkers(game) {
-    if (!G.Story || !G.Story.markers) return;
-    var list = G.Story.markers(game);
-    if (!list.length) return;
-
-    var time = game.time;
-    for (var i = 0; i < list.length; i++) {
-      var m = list[i];
-      var bob = Math.sin(time * 1.8 + i * 1.3) * 3;
-      var z = 30 + bob;
-      var k = m.near ? 1.36 : 1;             // 进入交互半径后变大变亮
-      var pulse = 0.82 + Math.sin(time * 2.7 + i) * 0.18;
-
-      billboardQuad(m.x, m.y, z, 27 * k * pulse, 58, 46, 128, 0.07, 2);
-      billboardQuad(m.x, m.y, z, 17 * k * pulse, 96, 78, 190, 0.10, 2);
-      billboardQuad(m.x, m.y, z, 9 * k, 170, 152, 252, 0.16, 2);
-
-      // 保持饱和的紫罗兰：亮度交给加法光晕去堆，本体太浅会读成一张白纸片
-      var cr = m.near ? 198 : 150, cg = m.near ? 168 : 124, cb = 255;
-      emissive(true);   // 符文自己发光，同时它自己就是光源（见 lights.js）
-      box(m.x, m.y, z - 4.5, 7 * k, 7 * k, 9 * k, Math.PI * 0.25, cr, cg, cb, 1.26);
-      emissive(false);
-      // 触碰型（走过去就触发）用血色调，跟"要按键"的符文区分开
-      if (m.kind === 'touch') {
-        billboardQuad(m.x, m.y, z + 1, 13 * k * pulse, 190, 60, 54, 0.09, 2);
-      }
-    }
+    if (G.Views && G.Views.effects && G.Views.effects.ready()) G.Views.effects.drawStoryMarkers(game);
   }
 
   /* ---------------- 粒子 ---------------- */
   function drawParticles(items) {
-    for (var i = 0; i < items.length; i++) {
-      var p = items[i];
-      var z = p.z === undefined ? 12 : p.z;
-      var dx = p.x - eyeX, dy = p.y - eyeY, dz = z - eyeZ;
-      var vz = dx * fX + dy * fY + dz * fZ;
-      if (vz < NEAR) continue;
-      var vx = dx * rX + dy * rY + dz * rZ;
-      var vy = dx * uX + dy * uY + dz * uZ;
-      var sxx = (HW + vx / vz * FSCALE) | 0;
-      var syy = (HH - vy / vz * FSCALE) | 0;
-      if (sxx < 0 || sxx >= SW || syy < 0 || syy >= SH) continue;
-      var idx = syy * SW + sxx;
-      var a = G.clamp(p.life / p.max, 0, 1);
-      if (a <= 0.02) continue;
-      var c = pack(p.r * a, p.g * a, p.b * a);
-      // 加法叠色，做出像素光点
-      var d = pxBuf[idx];
-      pxBuf[idx] = pack((d & 255) + (c & 255), ((d >>> 8) & 255) + ((c >>> 8) & 255), ((d >>> 16) & 255) + ((c >>> 16) & 255));
-    }
+    if (G.Views && G.Views.effects && G.Views.effects.ready()) G.Views.effects.drawParticles(items);
   }
 
-  /* ---------------- 道具（手工地图的家具） ----------------
-     手工地图之所以看起来"有人住过"，靠的就是这些东西。
+  /* ---------------- 道具（手工地图的家具） ----------------     手工地图之所以看起来"有人住过"，靠的就是这些东西。
      每个 kind 只是几个 box 的堆叠 —— 没有模型文件，也没有美术资源，
      形状写在代码里，颜色从地图数据来。
 
@@ -1397,39 +886,20 @@
   /* 道具外观已搬到 js/views/props.js。这里只留一个转发：
      渲染器仍然是唯一持有光栅化状态的模块，视图层通过 prim 端口作画。 */
   function drawProp(p, time) {
-    if (G.Views && G.Views.ready()) G.Views.drawProp(p, time);
+    if (G.Views && G.Views.props && G.Views.props.ready()) G.Views.props.drawProp(p, time);
   }
 
   /* 血渍与法阵的绘制也搬进视图层；渲染顺序不变（仍在实体之前单独一遍）。 */
   function drawPropDecals(world, time) {
-    if (G.Views && G.Views.ready()) G.Views.drawPropDecals(world, time);
+    if (G.Views && G.Views.props && G.Views.props.ready()) G.Views.props.drawPropDecals(world, time);
   }
 
   /* ---------------- 菜单背景场景 ---------------- */
   function drawMenuScene(time) {
-    var i, a;
-    // 地砖网格
-    for (var gy = -6; gy <= 6; gy++) {
-      for (var gx = -7; gx <= 7; gx++) {
-        var v = 30 + G.hash2(gx, gy, 7) * 16;
-        var x = gx * 64, y = gy * 64;
-        flatQuad(x + 3, y + 3, x + 61, y + 61, 0, v * 0.8, v * 0.9, v * 1.2);
-      }
-    }
-    // 漂浮方块
-    for (i = 0; i < 5; i++) {
-      a = time * 0.5 + i * 1.7;
-      var px2 = Math.cos(a) * (150 + i * 34);
-      var py2 = Math.sin(a * 1.3) * (110 + i * 22) - 40;
-      var pz = 40 + Math.sin(a * 2) * 22;
-      var s = 22 + i * 6;
-      var yaw = a * 1.4;
-      box(px2, py2, pz, s, s, s, yaw, 88 + i * 12, 116 + i * 10, 168 + i * 8, 1.16);
-    }
+    if (G.Views && G.Views.effects && G.Views.effects.ready()) G.Views.effects.drawMenuScene(time);
   }
 
-  /* ---------------- 主入口 ---------------- */
-  function render(game, dt) {
+  /* ---------------- 主入口 ---------------- */  function render(game, dt) {
     if (!ensure()) return;
 
     var canvas = game.canvas;
@@ -1662,14 +1132,59 @@
     localBox: localBox,
     localBar: localBar,
     octagonal: octagonal,
+    octahedron: octahedron,
+    localToWorld: localToWorld,
     billboardQuad: billboardQuad,
     flatQuad: flatQuad,
+    face: face,
     emissive: emissive,
     shadowDisc: shadowDisc,
     castShadow: castShadow,
+    WALL_H: WALL_H,
+    /* 可见梯形的行/列扫描是纯几何，但结果对象存在模块里给自测读；
+       这里用只读快照交出去，视图层拿到的是值，不是可写的引用。 */
+    planeYSpan: planeYSpan,
+    rowXSpan: rowXSpan,
+    rowSpan: function () { return { lo: rowSpan.lo, hi: rowSpan.hi }; },
+    torchSpot: torchSpot,
+    torch: {
+      reset: function () { torchCount = 0; },
+      count: function () { return torchCount; },
+      add: function (x, y, ph) {
+        if (torchCount >= 24) return;
+        torchX[torchCount] = x; torchY[torchCount] = y; torchSeed[torchCount] = ph;
+        torchCount++;
+      },
+      at: function (i) { return { x: torchX[i], y: torchY[i], ph: torchSeed[i] }; }
+    },
+    /* 粒子是唯一需要按屏幕像素直接加色的效果。与其把 pxBuf 和相机矩阵
+       整个交出去，不如把"投影 + 加法混合"封成一次调用 —— 视图层只给颜色。 */
+    pixelAdd: function (x, y, z, r, g, b) {
+      var dx = x - eyeX, dy = y - eyeY, dz = z - eyeZ;
+      var vz = dx * fX + dy * fY + dz * fZ;
+      if (vz < NEAR) return;
+      var vx = dx * rX + dy * rY + dz * rZ;
+      var vy = dx * uX + dy * uY + dz * uZ;
+      var sx = (HW + vx / vz * FSCALE) | 0;
+      var sy = (HH - vy / vz * FSCALE) | 0;
+      if (sx < 0 || sx >= SW || sy < 0 || sy >= SH) return;
+      var idx = sy * SW + sx;
+      var d = pxBuf[idx];
+      var c = pack(r, g, b);
+      pxBuf[idx] = pack((d & 255) + (c & 255),
+        ((d >>> 8) & 255) + ((c >>> 8) & 255),
+        ((d >>> 16) & 255) + ((c >>> 16) & 255));
+    },
+    lightsFlicker: function (ph, t) { return G.Lights ? G.Lights.flicker(ph, t) : 0; },
+    storyMarkers: function (game) {
+      return (G.Story && G.Story.markers) ? G.Story.markers(game) : [];
+    },
     camera: function () { return { x: camTX, y: camTY }; }
   };
-  if (G.Views && G.Views.init) G.Views.init(viewPort);
+  if (G.Views && G.Views.props) G.Views.props.init(viewPort);
+  if (G.Views && G.Views.entities) G.Views.entities.init(viewPort);
+  if (G.Views && G.Views.scene) G.Views.scene.init(viewPort);
+  if (G.Views && G.Views.effects) G.Views.effects.init(viewPort);
   /* ---------------- 对外 ---------------- */
   G.Render3D = {
     get ready() { return ready; },
@@ -2203,8 +1718,17 @@
       /* --- 视图层接线：道具外观已经搬出渲染器，缺脚本就会静默不画 ---
          这一类失败最阴险：没有异常、没有报错，只是家具凭空消失。
          所以"端口接上了没有"本身必须是一条断言。 */
-      ok('[3D] 视图层已接入，道具外观走 G.Views',
-        !!(G.Views && G.Views.ready && G.Views.ready()), '需先加载 js/views/props.js');
+      /* 四个视图模块缺任何一个都会静默丢内容：少 props 是家具消失，
+         少 entities 是角色消失，少 scene 是整张地图消失，少 effects
+         是标记与粒子消失。所以这里一次把它们全钉住。 */
+      var viewMods = ['props', 'entities', 'scene', 'effects'];
+      var missing = [];
+      for (var vm = 0; vm < viewMods.length; vm++) {
+        var mod = G.Views && G.Views[viewMods[vm]];
+        if (!mod || !mod.ready()) missing.push(viewMods[vm]);
+      }
+      ok('[3D] 四个视图模块全部接入', missing.length === 0,
+        missing.length ? 'missing=' + missing.join(',') : 'props+entities+scene+effects');
 
       /* --- 氛围：暗角强度必须健康（满血不过压、残血明显收紧） ---
          这组参数是"恐怖感"的唯一旋钮，写死在绘制里就只能靠截图判断，

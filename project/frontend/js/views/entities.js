@@ -1,0 +1,218 @@
+/* ============================================================
+   views/entities.js —— 玩家 / 敌人 / 子弹 / 拾取物的外观
+   ------------------------------------------------------------
+   和 props.js 同一条规矩：只描述形状、颜色、抖动相位与绘制顺序，
+   所有几何原语走渲染器注入的 prim 端口，不碰像素缓冲和 z-buffer。
+
+   这里没有 AI、没有血量逻辑 —— 只有"这个实体长什么样"。
+   敌人的头部高度变量 headZ 只服务于血条投影，仍属外观。
+   ============================================================ */
+(function (window) {
+  'use strict';
+
+  var G = window.G;
+  if (!G) return;
+
+  var P = null;
+
+  function drawPlayer(p, time) {
+    var yaw = Math.atan2(p.dirY, p.dirX);
+    // 量化到 8 方向，保持像素角色的"朝向硬边"
+    yaw = Math.round(yaw / (Math.PI / 4)) * (Math.PI / 4);
+
+    var base = p.hurtFlash > 0 ? [250, 168, 156] : [176, 192, 218];
+    var dark = p.hurtFlash > 0 ? [178, 92, 88] : [96, 116, 150];
+    var skin = p.hurtFlash > 0 ? [252, 190, 178] : [206, 186, 168];
+    var blink = p.invuln > 0 && Math.floor(time * 22) % 2 === 0;
+    if (blink) { base = [128, 152, 186]; dark = [74, 90, 120]; skin = [156, 142, 132]; }
+
+    /* 只画接触影：提灯就提在玩家自己身上（光源与圆柱同轴），
+       按这个几何算出来的长影长度是 0 —— 真算一遍也只是被 d<3 挡掉。
+       玩家的轮廓交给提灯本身去打亮，影子交给周围的东西去投。 */
+    P.shadowDisc(p.x, p.y, p.r * 1.15, 0.38);
+
+    var moving = p.vx * p.vx + p.vy * p.vy > 1;
+    var stride = moving ? Math.sin(p.walkPhase) : 0;
+    var bob = Math.abs(stride) * 1.2;
+
+    // 两只脚交替前后摆动，抬脚时腿仍连接到髋部，站立时归零。
+    for (var side = -1; side <= 1; side += 2) {
+      var step = stride * side, lift = Math.max(0, step) * 2;
+      P.localBox(p.x, p.y, yaw, step * 3 + 1, side * 5, lift, 9, 6, 4,
+        dark[0] * 0.62, dark[1] * 0.62, dark[2] * 0.68, 1.05);
+      P.localBox(p.x, p.y, yaw, step * 1.5, side * 5, 3 + lift, 6, 5, 7 + bob - lift,
+        dark[0] * 0.90, dark[1] * 0.90, dark[2] * 0.95, 1.05);
+    }
+
+    // 披风先放在身后，身体和腰带压住它的前缘
+    P.localBox(p.x, p.y, yaw, -8, 0, 9 + bob, 5, 17, 15, 176, 78, 62, 1.02);
+    P.box(p.x, p.y, 9 + bob, 13, 18, 15, yaw, base[0], base[1], base[2], 1.08);
+    P.box(p.x, p.y, 19 + bob, 14, 19, 2.4, yaw, dark[0] * 0.82, dark[1] * 0.82, dark[2] * 0.86, 1.06);
+
+    // 两侧肩甲和胸前护片让人物在斜视角下有明确的上半身轮廓
+    P.localBox(p.x, p.y, yaw, 0, 9.4, 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
+    P.localBox(p.x, p.y, yaw, 0, -9.4, 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
+    P.localBox(p.x, p.y, yaw, 6.1, 0, 14 + bob, 2.4, 10, 7.5, base[0] * 1.08, base[1] * 1.06, base[2] * 1.04, 1.18);
+
+    // 头部：肤色块、帽檐和帽顶分层，避免头身粘成一块
+    P.box(p.x, p.y, 23 + bob, 12, 12, 10, yaw, skin[0], skin[1], skin[2], 1.06);
+    P.box(p.x, p.y, 32 + bob, 13, 13, 3, yaw, dark[0], dark[1], dark[2], 1.12);
+    P.box(p.x - Math.cos(yaw) * 1.5, p.y - Math.sin(yaw) * 1.5, 35 + bob, 9, 10, 3, yaw,
+      dark[0] * 0.78, dark[1] * 0.78, dark[2] * 0.82, 1.08);
+
+    // 眼睛与面部暗片：小尺寸仍保留朝向信息
+    P.localBox(p.x, p.y, yaw, 6.4, 3.2, 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
+    P.localBox(p.x, p.y, yaw, 6.4, -3.2, 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
+    P.localBox(p.x, p.y, yaw, 1, -10, 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
+
+    // 剑：攻击时挥动；护手、握柄和刀身分开，挥砍时轮廓更像武器
+    var swingA;
+    if (p.attacking > 0) {
+      var t = 1 - p.attacking / 0.19;
+      swingA = -1.25 + t * 2.4;
+    } else {
+      swingA = -0.55;
+    }
+    var swordYaw = yaw + swingA;
+    var hand = P.localToWorld(p.x, p.y, yaw, 3, 10);
+    P.localBox(p.x, p.y, yaw, 1, 10, 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
+    // 所有武器部件都绕握持点旋转；朝向和挥砍相位变化时剑不会脱手。
+    P.localBox(hand.x, hand.y, swordYaw, 0, 0, 14 + bob, 6, 3, 3, 104, 72, 48, 1.04);
+    P.localBox(hand.x, hand.y, swordYaw, 4, 0, 14 + bob, 2, 9, 3, 196, 168, 120, 1.10);
+    P.localBox(hand.x, hand.y, swordYaw, 14, 0, 14 + bob, 18, 3, 3, 218, 232, 246, 1.08);
+    var tip = P.localToWorld(hand.x, hand.y, swordYaw, 25, 0);
+    P.octahedron(tip.x, tip.y, 15.5 + bob, Math.abs(Math.cos(swordYaw)) * 2 + 1,
+      Math.abs(Math.sin(swordYaw)) * 2 + 1, 1.5, 232, 240, 248);
+    P.box(hand.x, hand.y, 13 + bob, 5, 5, 5, yaw, 196, 168, 120, 1.05);
+  }
+
+  function drawEnemy(e, time) {
+    var wob = e.state === 'chase' ? Math.abs(Math.sin(e.wobble * 2.2)) : Math.sin(e.wobble) * 0.4;
+    var hurt = e.hurtFlash > 0;
+    var headZ = 20;   // 头顶高度，血条据此贴身跟随（各分支自行覆盖）
+
+    /* 高度分型决定影长：软泥贴地、爬虫更矮、悬浮的射手最高。
+       玩家因此能从"影子比身体先到"的长短上读出击来的是哪一种。 */
+    var shadowH = e.type === 'slime' ? 22 : (e.type === 'crawler' ? 16 : 32);
+    P.castShadow(e.x, e.y, e.r * 1.0, shadowH, 0.42);
+    P.shadowDisc(e.x, e.y, e.r * 1.05, 0.34);
+
+    if (e.type === 'slime') {
+      var sq = 1 + wob * 0.16;
+      var h = 20 / sq;
+      var c1 = hurt ? [255, 220, 210] : [116, 204, 132];
+      var c2 = hurt ? [220, 170, 160] : [86, 168, 104];
+      var widen = e.r * 1.9 * sq;
+      var slimeYaw = e.faceYaw || 0, radius = widen * 0.5;
+      // 下宽上窄的八棱轮廓，挤压动画同时影响宽和高。
+      P.octagonal(e.x, e.y, 0, radius, radius, h * 0.38, 0.90, 1, slimeYaw,
+        c2[0], c2[1], c2[2], false);
+      P.octagonal(e.x, e.y, h * 0.38, radius, radius, h * 0.62, 1, 0.42, slimeYaw,
+        c1[0], c1[1], c1[2], true);
+      // 眼睛贴在斜面外，随 AI 朝向一起转，避免藏进身体。
+      P.localBox(e.x, e.y, slimeYaw, radius * 0.68, -3.5, h * 0.61,
+        3, 2.8, 3.5, 24, 40, 30, 1);
+      P.localBox(e.x, e.y, slimeYaw, radius * 0.68, 3.5, h * 0.61,
+        3, 2.8, 3.5, 24, 40, 30, 1);
+      P.localBox(e.x, e.y, slimeYaw, radius * 0.86, 0, h * 0.41,
+        2, 3.5, 1.6, 42, 74, 46, 1);
+      headZ = h;
+    } else if (e.type === 'crawler') {
+      var cA = hurt ? [255, 220, 200] : [206, 152, 72];
+      var cB = hurt ? [220, 180, 160] : [150, 100, 44];
+      var lift = Math.sin(e.wobble * 6) * 2;
+      var bodyYaw = e.faceYaw || 0;
+      P.box(e.x, e.y, 4, 20, 13, 6, bodyYaw, cB[0], cB[1], cB[2], 1.1);
+      P.octagonal(e.x, e.y, 8, 11, 7.8, 6 + lift, 1, 0.65, bodyYaw,
+        cA[0], cA[1], cA[2], true);
+      P.localBox(e.x, e.y, bodyYaw, -6, 0, 10 + lift, 2.4, 11, 2,
+        cB[0] * 0.7, cB[1] * 0.7, cB[2] * 0.7, 1.04);
+      // 每侧三条节肢，根部、膝部和足端都在同一个局部坐标系。
+      for (var i = -1; i <= 1; i += 2) {
+        for (var j = -1; j <= 1; j++) {
+          var ph = Math.sin(e.wobble * 6 + j * 1.7 + i) * 2;
+          P.localBar(e.x, e.y, bodyYaw, j * 5, i * 5, j * 6 + ph, i * 11,
+            4, 2.4, 2.8, cB[0], cB[1], cB[2]);
+          P.localBox(e.x, e.y, bodyYaw, j * 6 + ph, i * 11, 0.5 + Math.max(0, ph),
+            2.4, 2.4, 5.5 - Math.max(0, ph), cB[0] * 0.72, cB[1] * 0.72, cB[2] * 0.72, 1);
+        }
+      }
+      // 头、前颚与身体共同旋转。
+      P.localBox(e.x, e.y, bodyYaw, 9, 0, 6 + lift, 8, 9, 7,
+        cA[0] * 0.9, cA[1] * 0.9, cA[2] * 0.95, 1.12);
+      for (var jaw = -1; jaw <= 1; jaw += 2) {
+        P.localBar(e.x, e.y, bodyYaw, 11, jaw * 3.2, 16, jaw * 2,
+          7 + lift, 2.2, 2.4, cB[0] * 0.62, cB[1] * 0.62, cB[2] * 0.62);
+        P.localBox(e.x, e.y, bodyYaw, 12.8, jaw * 2.6, 10 + lift,
+          1.8, 2, 2, 32, 24, 16, 1);
+      }
+      headZ = 14 + lift;
+    } else {
+      // shooter：悬浮八面体
+      var float = 16 + Math.sin(e.wobble * 1.7) * 3;
+      var cc = hurt ? [255, 240, 220] : [150, 132, 226];
+      P.octahedron(e.x, e.y, float, e.r * 1.15, e.r * 1.15, e.r * 1.55, cc[0], cc[1], cc[2]);
+      // 四片短翼给悬浮敌人增加横向识别轮廓，仍然保持低模几何
+      P.box(e.x + e.r * 0.92, e.y, float, 7, 3, 3, 0, cc[0] * 0.68, cc[1] * 0.68, cc[2] * 0.72, 1.06);
+      P.box(e.x - e.r * 0.92, e.y, float, 7, 3, 3, 0, cc[0] * 0.68, cc[1] * 0.68, cc[2] * 0.72, 1.06);
+      P.box(e.x, e.y + e.r * 0.92, float, 3, 7, 3, 0, cc[0] * 0.76, cc[1] * 0.76, cc[2] * 0.80, 1.06);
+      P.box(e.x, e.y - e.r * 0.92, float, 3, 7, 3, 0, cc[0] * 0.76, cc[1] * 0.76, cc[2] * 0.80, 1.06);
+      P.emissive(true);
+      P.box(e.x, e.y, float - 2.5, 5, 5, 5, e.wobble * 2, 240, 236, 255, 1.1);
+      P.emissive(false);
+      headZ = float + e.r * 1.55;
+    }
+
+    // 血条：贴在敌人头顶正上方。
+    // 旧的写法把它往 -y 推了 (r+12) 再抬到 WALL_H*0.75，斜视角下会投影到很远的屏幕上方，
+    // 读起来像"浮在墙上的红线"。这里 y 偏移压到半个条宽内，高度跟着 headZ 走。
+    if (e.hp < e.maxHp) {
+      var w = e.r * 2.4;
+      var ratio = G.clamp(e.hp / e.maxHp, 0, 1);
+      // 新增背甲后，爬行者的可见体块更高，血条再抬两格避免贴进头部轮廓。
+      var bz = headZ + 10;
+      P.flatQuad(e.x - w / 2, e.y - 2.8, e.x + w / 2, e.y + 2.8, bz, 20, 16, 22);
+      P.flatQuad(e.x - w / 2, e.y - 2.8, e.x - w / 2 + w * ratio, e.y + 2.8, bz + 0.4, 226, 94, 78);
+    }
+  }
+
+  function drawBullet(b) {
+    var col = [186, 166, 255];
+    /* 会发光的弹丸一律自发光：光源就落在它自己身上（见 lights.js 里那盏
+       跟着子弹走的灯），不豁免的话，法线朝外的面全都背着光源，
+       整颗弹丸会被自己算成黑的。 */
+    P.emissive(true);
+    P.octahedron(b.x, b.y, 13, 4, 4, 5, col[0], col[1], col[2]);
+    P.emissive(false);
+    P.shadowDisc(b.x, b.y, 5, 0.2);
+  }
+
+  function drawPickup(it, time) {
+    var bob = Math.sin(it.bob) * 2.2;
+    // 拾取物自己发光（它们也各带一盏小灯，见 lights.js）：金币和心在
+    // 没有火把的角落里也得看得见，那正是玩家要过去捡的东西。
+    P.emissive(true);
+    if (it.type === 'coin') {
+      P.shadowDisc(it.x, it.y, 7, 0.22);
+      // 金币：扁平方块（像素风惯例），任意 yaw 下都保有可辨识面积。
+      // 旧写法 sx=2.6 把硬币侧立，转到侧面就退化成一根竖线。
+      P.box(it.x, it.y, 5 + bob, 10, 10, 4, it.bob * 1.6, 246, 200, 96, 1.2);
+    } else {
+      P.shadowDisc(it.x, it.y, 7, 0.2);
+      // 心：下半部方块 + 上方左右两个凸肩，斜视角下轮廓读成一颗心
+      P.box(it.x, it.y + 1, 3 + bob, 11, 8, 8, 0, 224, 76, 90, 1.14);
+      P.box(it.x - 3, it.y - 3, 9 + bob, 5, 5, 5, 0, 236, 92, 104, 1.16);
+      P.box(it.x + 3, it.y - 3, 9 + bob, 5, 5, 5, 0, 236, 92, 104, 1.16);
+    }
+    P.emissive(false);
+  }
+
+  G.Views.entities = {
+    init: function (prim) { P = prim; },
+    ready: function () { return !!P; },
+    drawPlayer: drawPlayer,
+    drawEnemy: drawEnemy,
+    drawBullet: drawBullet,
+    drawPickup: drawPickup
+  };
+})(window);
