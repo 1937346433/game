@@ -172,7 +172,7 @@
 
 #### 1.2 内容出渲染器
 
-> **进展（2026-11-18）**：第一块已搬完 —— 道具外观（`propSize` / `drawProp` / `drawPropDecals`）迁至 `js/views/props.js`，渲染器 2,402 → 2,230 行。迁移后三个场景的像素哈希与搬迁前逐位一致（`a800bc78` / `4cc57c99` / `c09c5469`），证明外观是原样搬走而非重画。剩余约 550 行见 §9.3。
+> **进展（2026-11-18）**：第一块已搬完 —— 道具外观（`propSize` / `drawProp` / `drawPropDecals`）迁至 `js/views/props.js`，渲染器 2,402 → 2,230 行。迁移后三个场景的像素哈希与搬迁前逐位一致（`a800bc78` / `4cc57c99` / `c09c5469`），证明外观是原样搬走而非重画。剩余约 580 行（563 中未迁的 360 行 + 单独计账的 `drawWorld` 220 行），清单见 §9.2。
 
 - [ ] 把实测 **563 行**外观代码移出：`drawPlayer`(70)、`drawEnemy`(89)、`drawBullet`(10)、`drawPickup`(19)、`drawPortal`(34)、`drawTorchFlame`(13)、`drawProp`(173)、`drawPropDecals`(17)、`drawMenuScene`(21)、`drawStoryMarkers`(28)，以及连带的 `torchSpot`(9)、`torchFlick`(3)、`drawTorchGlow`(22)、`shadowDisc`(21)、`propSize`(13)、`drawParticles`(21)。
 - [ ] 移入 `js/views/`，只通过渲染器公开管线（`face / tri / flatQuad / billboardQuad / box / octagonal / octahedron`）作画。
@@ -305,7 +305,9 @@ perf     4.63ms（门槛 8ms）
 
 ### 9.2 进行中
 
-- 阶段 1.2：剩余约 **550 行**外观函数待迁。难度不均，从易到难：`drawBullet`(10) → `drawPickup`(19) → `drawMenuScene`(21) → `drawParticles`(21) → `drawTorchGlow`(22) → `drawStoryMarkers`(28) → `drawPortal`(34) → `drawPlayer`(70) → `drawEnemy`(89) → `drawWorld`(220)。
+- 阶段 1.2：剩余约 **580 行**。口径分两块——原 563 行外观里还有 **360 行**未迁（`drawPlayer`(70)、`drawEnemy`(89)、`drawPortal`(34)、`drawStoryMarkers`(28)、`drawTorchGlow`(22)、`drawTorchFlame`(13)、`drawParticles`(21)、`drawMenuScene`(21)、`drawPickup`(19)、`drawBullet`(10)、`torchSpot`(9)、`torchFlick`(3)、`shadowDisc`(21)）；另有 `drawWorld` **220 行**，它当初未被计入 563（既是遍历也是绘制），单独计账。
+
+迁移顺序从易到难：`drawBullet` → `drawPickup` → `drawMenuScene` → `drawParticles` → `drawTorchGlow` → `drawStoryMarkers` → `drawPortal` → `drawPlayer` → `drawEnemy` → `drawWorld`。
 
 `drawWorld` 单独放最后：它同时承担"遍历世界"和"画世界"，且直接操作 z 排序与面片批次，是这一层里耦合最深的一块。逐块迁移、每块都比对像素，不一次性重写。
 
