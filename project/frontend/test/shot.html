@@ -183,6 +183,17 @@
             Game.drawStoryFx = function () {};
             Game.drawFloorBadge = function () {};
 
+            /* 把画布钉成固定尺寸再出图。
+               无头窗口的视口高度会差 1~2px，#app 是 16:9 的 letterbox，
+               于是画布跟着变成 1109x624 或 1111x625 —— 像素哈希随之改变，
+               而画面其实一模一样。基线要钉的是渲染，不是窗口。 */
+            var appEl = document.getElementById('app');
+            if (appEl) {
+              appEl.style.width = '960px';
+              appEl.style.height = '540px';
+            }
+            Game.resize();
+
             if (w.G.Render3D && w.G.Render3D.snap) {
               w.G.Render3D.snap(Game.player.x, Game.player.y);
             }

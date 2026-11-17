@@ -3,11 +3,11 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档类型 | 技术决策 + 实施计划 |
-| 状态 | 执行中：阶段 0 已完成（见 §5 阶段 0） |
-| 日期 | 2026-11-17 |
-| 修订 | R1（2026-11-17）：按实测重校行数、断言数与行号；修正阶段 0 的依赖顺序 |
+| 状态 | 执行中：阶段 0 已完成，阶段 1.2 已开工（见 §9 执行进展） |
+| 日期 | 2026-11-17（R2 更新于 2026-11-18） |
+| 修订 | R1：按实测重校行数、断言数与行号；修正阶段 0 的依赖顺序。R2：同步阶段 0 完成与 1.2 首块迁移 |
 | 适用版本 | `G.VERSION = '0.1.0'` |
-| 分析范围 | `project/frontend/`（JS 8,740 行 + CSS 1,080 行） |
+| 分析范围 | `project/frontend/`（JS 8,819 行 + CSS 1,080 行） |
 | 数据来源 | 对工作区 `game` 的只读检视 + 本次全量实测复核 |
 | 证据基准 | 仓库当前为 **0 commit / 46 个已暂存文件**，故本文行号均标注为「R1 快照」，见附录 A |
 
@@ -60,7 +60,8 @@
 
 | 模块 | 行数 | 当前定位 | 目标归属 |
 | --- | ---: | --- | --- |
-| `js/render3d.js` | 2,402 | 软件光栅器 **+ 全部游戏外观** | 引擎（需拆分） |
+| `js/render3d.js` | 2,230 | 软件光栅器 + 剩余游戏外观 | 引擎（拆分中） |
+| `js/views/props.js` | 251 | 道具外观（已迁出） | 视图层 |
 | `js/story.js` | 1,036 | 剧本运行时 + 表达式 VM | 引擎 |
 | `js/lights.js` | 822 | 光照，无头可跑 | 引擎 |
 | `js/game.js` | 821 | 主循环 / HUD / 菜单 / 结算 | 游戏 |
@@ -75,7 +76,7 @@
 | `css/style.css` | 730 | 表现层 | 游戏 |
 | `css/inventory.css` | 350 | 表现层 | 游戏 |
 
-合计 JS **8,740** 行、CSS **1,080** 行。
+合计 JS **8,819** 行、CSS **1,080** 行。1.2 首块迁移后渲染器减少 172 行，但新增的 `views/props.js` 含端口接线与注释，总量净增 79 行——搬运不会让代码总量变小，收益在职责边界。
 
 工程约束：**无 `package.json`、无 `type="module"`、无任何构建工具痕迹**（实测命中 0）。
 
@@ -107,7 +108,7 @@
 3. **逻辑层不查 DOM**：`core / render3d / lights / world / map / physics / entities` 的 `getElementById` 命中数**全部为 0**。需注意这只是「不按 id 取节点」——`render3d` 仍然依赖 canvas 2D 上下文（`ensure()` 里 `document.createElement('canvas')` + `getContext('2d')` + `createImageData`），因此「可无头」指的是「不需要页面 DOM 结构」，不是「不需要浏览器」。
 4. **已有表达式 VM**：`story.js` 手写 parser + `evalNode` / `testCond`，并明确注释「不用 eval / new Function —— 剧本数据将来可能来自外部文件」。这是多数玩具引擎最缺的一环，且已考虑外部数据的安全边界。
 5. **内容/代码分离做了一半**：地图是字符串瓦片（`#` 墙、`.` 地、空格虚空、`A-Z` 区域即房间，包围盒自动计算）加 `rooms / markers / props / spawns / next / gate` 声明表，道具还能用 `solidIf` 条件表达式描述「什么时候挡路」。
-6. **测试基建达到引擎项目水准**：源码内自检断言共 **213 条**——`[3D]` 73、`[地图]` 33、`[光影]` 32、`[剧情]` 26、`[单位]` 18、`[氛围]` 4，其余/core 内置 27；由 6 个测试页面聚合运行；配合 `render3d.js:2208` 的 `snapshot()` 与 `game.js:806` 的确定性步进，**截图回归管线已经存在**。
+6. **测试基建达到引擎项目水准**：源码内自检断言共 **214 条**——`[3D]` 74、`[地图]` 33、`[光影]` 32、`[剧情]` 26、`[单位]` 18、`[氛围]` 4，其余/core 内置 27；5 个页面合计 **505 条**；配合 `render3d.js` 的 `snapshot()` 与 `game.js:806` 的确定性步进，**截图回归管线已经存在**。
 7. **光照层可无头验证**：`lights.js` 提供 `selfTest`，且渲染器 selfTest 会先 `G.Lights.reset()` 以避免残留光源表污染几何断言。
 
 ---
@@ -137,7 +138,7 @@
 
 - [x] 提交 50 个文件，建立第一个 commit 作为基线（原为 `main` 分支 **0 commit**，全部内容只存在于暂存区）。
 - [x] **自建无头 runner**：`.claude/verify.ps1`。环境无 Node，用 Edge 的 `--headless=new --dump-dom`：起 `serve.ps1` → 逐页 dump → 解析 `document.title` 与 `>PASS</>FAIL<` → 汇总 → 关服务。
-- [x] 把 `test/selftest.html` 的 **213 条**断言固化为清单：`doc/baseline/assertions.txt`（每次运行自动重写）。
+- [x] 把 `test/selftest.html` 的 **214 条**断言固化为清单：`doc/baseline/assertions.txt`（每次运行自动重写）。
 - [x] 用**静态帧**建立像素基线：`doc/baseline/*.png` + `baseline.json`，共 3 个场景。
   - 确定性改造排在阶段 1.4，此刻仍有 23 处 `Math.random` 与可变 `dt`，因此基线只取「装载地图 → 冻结 → 渲染一帧」，不跑 `debugRun`。
   - 冻结在 `test/shot.html` 内完成：停剧情、隐藏对话层、摘掉 `drawStoryFx` 与 `drawFloorBadge` 两个按真实时间计时的转场 UI、相机吸附、`game.time` 固定。判定用页面内计算的**画布像素哈希**，而非浏览器截图——截图要经过合成器，抓到哪一帧取决于虚拟时间预算，测的是拍照时机而不是渲染。
@@ -146,7 +147,7 @@
 **验收**
 
 - [x] `git log` 至少 1 条 commit（`71c94a9`）。
-- [x] runner 一条命令重跑：5 个页面共 **504** 条断言（selftest 213 / map 109 / story 113 / flow 57 / perf 12），输出 `RESULT: OK`。
+- [x] runner 一条命令重跑：5 个页面共 **505** 条断言（selftest 214 / map 109 / story 113 / flow 57 / perf 12），输出 `RESULT: OK`。
 - [x] 静态像素基线可重跑且一致（自检：同一场景连续两次哈希相同）。
 - [x] 门禁有效性已验证：篡改基线哈希 → 报 3 处 DIFF 且退出码 1；还原后恢复 OK。
 - [x] `perf.html` 门槛由 50ms 收紧到 **8ms**，当前实测 4.63ms。
@@ -171,9 +172,11 @@
 
 #### 1.2 内容出渲染器
 
+> **进展（2026-11-18）**：第一块已搬完 —— 道具外观（`propSize` / `drawProp` / `drawPropDecals`）迁至 `js/views/props.js`，渲染器 2,402 → 2,230 行。迁移后三个场景的像素哈希与搬迁前逐位一致（`a800bc78` / `4cc57c99` / `c09c5469`），证明外观是原样搬走而非重画。剩余约 550 行见 §9.3。
+
 - [ ] 把实测 **563 行**外观代码移出：`drawPlayer`(70)、`drawEnemy`(89)、`drawBullet`(10)、`drawPickup`(19)、`drawPortal`(34)、`drawTorchFlame`(13)、`drawProp`(173)、`drawPropDecals`(17)、`drawMenuScene`(21)、`drawStoryMarkers`(28)，以及连带的 `torchSpot`(9)、`torchFlick`(3)、`drawTorchGlow`(22)、`shadowDisc`(21)、`propSize`(13)、`drawParticles`(21)。
 - [ ] 移入 `js/views/`，只通过渲染器公开管线（`face / tri / flatQuad / billboardQuad / box / octagonal / octahedron`）作画。
-- [ ] 搬完渲染器应剩约 **1,839 行**，其中自检约 490 行 ⇒ **通用管线本体约 1,349 行**（563 + 1,839 = 2,402，与总行数一致）。
+- [ ] 剩余外观约 **360 行**（563 − 已迁出的 203）；搬完渲染器应剩约 **1,870 行**，其中自检约 490 行 ⇒ 通用管线本体约 1,380 行。
 - [ ] 删除 `render3d.js:1270–1297` 对 `G.Story` 的引用（改由 views 层注册标记物）。
 - [ ] **连同绘制顺序一起搬**：火把分两步（光晕先作底、火焰随实体 y 排序后画）、`drawPropDecals` 紧跟地板以避开 y 排序、`drawables` 按 y 排序、接触影与长影均为乘性混合且顺序敏感。顺序不是「瑕疵风险」，是遮挡关系的正确性。
 
@@ -194,7 +197,7 @@
 
 **验收**
 
-- [ ] 213 条断言全绿；静态像素基线逐像素一致。
+- [ ] 214 条断言全绿；静态像素基线逐像素一致。
 - [ ] `grep -r "drawPlayer\|drawEnemy" js/render3d.js` 命中 0。
 - [ ] `G.rng` 化后，同种子连续两次确定性步进得到逐帧一致的状态散列。
 
@@ -222,7 +225,7 @@
 
 - [ ] 在**不修改 `render3d.js`** 的前提下，新增一种敌人并完成渲染。
 - [ ] 同一进程内并存两个 world / context，互不串扰。
-- [ ] 213 条断言全绿；新增「场景声明 round-trip」测试。
+- [ ] 214 条断言全绿；新增「场景声明 round-trip」测试。
 
 **风险**
 
@@ -247,7 +250,7 @@
 
 每个阶段合并前依次执行：
 
-1. 无头断言：`test/selftest.html` 聚合 `G.Test.run()`、`G.Render3D.selfTest()`、`G.Story.selfTest()`、`G.Lights.selfTest()`、`G.Map.selfTest()`、`G.Physics.selfTest()`，当前为 **213 条**。
+1. 无头断言：`test/selftest.html` 聚合 `G.Test.run()`、`G.Render3D.selfTest()`、`G.Story.selfTest()`、`G.Lights.selfTest()`、`G.Map.selfTest()`、`G.Physics.selfTest()`，当前为 **214 条**（5 页合计 505）。
 2. 流程与剧情：`test/flow.html`、`test/story.html`、`test/map.html`。
 3. 性能门槛：`test/perf.html`，现行为 `perFrame < 50ms` 且 `< 16.67ms × 3`。**建议在阶段 0 一并收紧到 `< 8ms`**：实测基线为 **4.63ms**，50ms 只能挡住灾难性回归，挡不住「慢一倍」。
 4. 像素回归：`game.js:806` 确定性步进（`steps = Math.round(seconds * 60)`）+ `snapshot()` 出图，与 `doc/shot-*.png` 基线逐像素比对。**在阶段 1.4 完成前，只用静态帧基线**。
@@ -278,6 +281,54 @@
 | 单人项目投入产出失衡 | 高 | 高 | 每阶段独立可用、可停：停在阶段 1 也只是「更干净的游戏」，不损失任何东西 |
 
 ---
+
+## 9. 执行进展
+
+### 9.1 已完成
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 阶段 0 · 回滚锚点 | 首次提交，50 个文件 | `71c94a9` |
+| 阶段 0 · 无头 runner | 一条命令跑完断言与像素 | `.claude/verify.ps1` |
+| 阶段 0 · 断言清单 | 214 条逐条记录，每次运行自动重写 | `doc/baseline/assertions.txt` |
+| 阶段 0 · 静态像素基线 | 3 个场景，画布固定 960×540 | `doc/baseline/baseline.json` |
+| 阶段 0 · 性能门槛 | 50ms → **8ms**，实测 4.63ms | `test/perf.html` |
+| 阶段 1.2 · 道具外观迁出 | `propSize` / `drawProp` / `drawPropDecals` → `js/views/props.js`；渲染器 2,402 → 2,230 行 | 像素哈希逐位一致 |
+
+当前验收输出：
+
+```
+selftest 214  map 109  story 113  flow 57  perf 12     合计 505，全绿
+静态帧   cellar-pillar / hall-desk / hall-spawn        全部一致
+perf     4.63ms（门槛 8ms）
+```
+
+### 9.2 进行中
+
+- 阶段 1.2：剩余约 **550 行**外观函数待迁。难度不均，从易到难：`drawBullet`(10) → `drawPickup`(19) → `drawMenuScene`(21) → `drawParticles`(21) → `drawTorchGlow`(22) → `drawStoryMarkers`(28) → `drawPortal`(34) → `drawPlayer`(70) → `drawEnemy`(89) → `drawWorld`(220)。
+
+`drawWorld` 单独放最后：它同时承担"遍历世界"和"画世界"，且直接操作 z 排序与面片批次，是这一层里耦合最深的一块。逐块迁移、每块都比对像素，不一次性重写。
+
+### 9.3 待办
+
+- [ ] 1.2 剩余外观函数迁出（按上面的顺序，每块迁移后跑一次 `verify.ps1`）
+- [ ] 1.3 `core.js` 去污（5 项：测试断言外移、`snap` 注入、`KEYMAP` 注册化、音效名注册化、尺寸常量入 context）
+- [ ] 1.1 ESM 化（**先改 6 个测试页，再改产品页**，否则测量工具先失效）
+- [ ] 1.4 确定性（`G.rng` 收编 23 处 `Math.random`、主循环固定步 + 插值）
+- [ ] 阶段 2a 接口草案
+
+### 9.4 已知问题与决策
+
+| # | 问题 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| 1 | 无头视口高度抖动 1~2px，`#app` 随之变化，画布在 1109×624 / 1111×625 之间摆动 | **已修** | 冻结前把 `#app` 钉成 960×540 再 `resize()`；基线只反映渲染，不反映窗口 |
+| 2 | 剧情遮罩、楼层横幅、剧情闪光按真实时间计时，会污染静态帧 | **已修** | 冻结时隐藏对话层、摘掉 `drawStoryFx` 与 `drawFloorBadge` |
+| 3 | 视图层脚本没加载时，道具会静默不画（无异常、无报错） | **已修** | 新增断言「视图层已接入」，缺脚本即测试失败 |
+| 4 | `core.autocrlf=true`，检出时会把 LF 换成 CRLF，与附录 C 的约定冲突 | **未决** | 属仓库级配置，需人决定是否统一；本次未改动 git 配置 |
+| 5 | 像素基线只覆盖 3 个静态场景，战斗帧仍不可复现 | **待 1.4** | 23 处 `Math.random` 收编前，带模拟的帧无法作为基线 |
+| 6 | 剩余外观函数与渲染器内部状态（z 排序、面片批次、`polygon`）耦合更紧 | **进行中** | 通过 `prim` 端口逐项开放，不把内部状态整体暴露 |
+
+**迁移方法（供后续沿用）**：先把图元与数据整理成一个显式端口（`viewPort`），由渲染器注入视图层；视图层拿不到像素缓冲、z-buffer 与着色函数，改不坏底层。每迁一块就比对像素哈希——**哈希不变才叫搬走，变了就是重画**。
 
 ## 附录 A：证据索引
 
@@ -311,8 +362,8 @@
 ## 附录 B：分析方法与复现
 
 - 检视方式：本地只读读取源文件，全部行数以 `ReadAllLines().Length` 为准；断言数取自 `test/selftest.html` 的真实运行结果（Edge 无头 + `--dump-dom` 解析）。
-- `render3d.js` 内容/管线分段行数：按函数体边界逐函数统计（从 `function name(` 到同缩进的闭合 `}`），内容类 563 行、自检类约 490 行，二者与总行数 2,402 自洽。
-- 已实测：213 条断言全绿；`flow` 57、`map` 109、`story` 113、`perf` 12；单帧 4.63ms。
+- `render3d.js` 内容/管线分段行数：按函数体边界逐函数统计（从 `function name(` 到同缩进的闭合 `}`）。迁移前内容类 563 行、自检约 490 行，与当时的 2,402 自洽；迁出道具外观 203 行后，剩余内容约 360 行。
+- 已实测：selftest 214 条断言全绿（5 页合计 505）；`flow` 57、`map` 109、`story` 113、`perf` 12；单帧 4.63ms。
 - 已知局限：本表行号会随代码变动而漂移（R1 时已验证 `render3d.js` 内 6 处、`core.js` 内 1 处较原文发生位移），故必须绑定 commit。
 
 ## 附录 C：本文档的放置约定
