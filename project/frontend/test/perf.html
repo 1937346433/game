@@ -122,8 +122,10 @@
       var perFrame = ms / frames;
 
       row(isFinite(perFrame) && perFrame > 0, '单帧耗时可测', 'total=' + ms.toFixed(1) + 'ms');
-      // 16.67ms 是 60fps 预算；软件光栅化在无头环境下留 3 倍余量仍算健康。
-      row(perFrame < 50, '单帧渲染耗时低于 50ms', 'perFrame=' + perFrame.toFixed(2) + 'ms');
+      /* 门槛从 50ms 收到 8ms。50ms 是 20fps，只能挡住灾难性回归 ——
+         实测基线 4.63ms，翻一倍是 9.3ms，用 50 当门等于放行"慢一倍"。
+         8ms 仍然留了 1.7 倍余量（60fps 预算 16.67ms），同时在无头环境下稳定通过。 */
+      row(perFrame < 8, '单帧渲染耗时低于 8ms', 'perFrame=' + perFrame.toFixed(2) + 'ms');
       row(perFrame < 16.67 * 3, '单帧耗时留有 60fps 余量', 'perFrame=' + perFrame.toFixed(2) + 'ms');
 
       /* --- 5. 渲染后游戏状态仍然健全（渲染不得污染逻辑） --- */

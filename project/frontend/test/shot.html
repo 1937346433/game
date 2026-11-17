@@ -155,6 +155,69 @@
           Game.player.y = stand.y;
           Game.update(1 / 60);
           Game.render(1 / 60);
+
+          /* 冻结成"静态帧"，否则这张图不能当像素基线：
+             主循环在无头浏览器里以虚拟时间推进，火光闪烁、粒子、相机平滑
+             都挂在 game.time 上，两次截图必然落在不同的动画相位。
+             三步把画面钉死：
+               1) 相机直接吸附到目标点，消掉平滑插值的残余；
+               2) 时间设为固定值，光照相位固定；
+               3) 重画一次后把 update/render 换成空函数 —— 之后 rAF 再怎么
+                  调用也改不动画布，截图拿到的就是这一帧。 */
+          if (arg('freeze') !== '0') {
+            /* 剧情必须先彻底关掉再冻结。开场自动对白是排队触发的，
+               上面那次 stop 只能掐掉已经跑起来的那一段；万一它在这一帧
+               之后才装好 DOM，截图就会拍到一层模糊+提亮的遮罩 ——
+               两次截图于是被判成"不可复现"，而实际上渲染是稳定的。 */
+            if (w.G.Story.isRunning()) w.G.Story.stop(Game);
+            if (w.G.Story.update) w.G.Story.update = function () {};
+            var dlgRoot = w.document.getElementById('dialogue');
+            if (dlgRoot) dlgRoot.style.display = 'none';
+            if (Game.state === 'story') Game.state = 'playing';
+
+            /* 两类"转场 UI"也要摘掉，它们都不是场景内容：
+                 · drawStoryFx   —— 受击/惊吓的整屏染色，衰减值取决于跑到第几帧；
+                 · drawFloorBadge —— 楼层横幅，带按真实时间播放的淡入淡出。
+               两者都按"进入时刻"计时，两次截图的相位必然不同。
+               基线要钉的是地形、光照与实体，不是横幅的淡入进度。 */
+            Game.drawStoryFx = function () {};
+            Game.drawFloorBadge = function () {};
+
+            if (w.G.Render3D && w.G.Render3D.snap) {
+              w.G.Render3D.snap(Game.player.x, Game.player.y);
+            }
+            Game.time = 1;
+            Game.render(1 / 60);
+            Game.update = function () {};
+            Game.render = function () {};
+
+            /* 冻结之后立刻给画布算一个像素哈希，写进 DOM。
+               为什么不直接比截图：截图要经过合成器，抓到的时刻由虚拟时间
+               预算决定，两次运行可能落在不同的合成帧上 —— 那是"拍照时机"
+               在抖，不是渲染在抖。哈希取的是冻结那一刻的画布内容，
+               既能精确到像素，又不受合成器调度影响。
+               截图仍然保留，作用是给人看，不参与判定。 */
+            try {
+              var cv = Game.canvas;
+              var probe = w.document.createElement('canvas');
+              probe.width = cv.width;
+              probe.height = cv.height;
+              var pctx = probe.getContext('2d');
+              pctx.drawImage(cv, 0, 0);
+              var png = probe.toDataURL('image/png');
+              var hh = 5381;
+              for (var hi = 0; hi < png.length; hi++) {
+                hh = ((hh * 33) ^ png.charCodeAt(hi)) >>> 0;
+              }
+              /* 写在**外层**文档上：--dump-dom 只导出主框架，
+                 写进 iframe 的 document 里读不到。 */
+              document.documentElement.setAttribute('data-frame-hash',
+                hh.toString(16) + ':' + png.length + ':' + cv.width + 'x' + cv.height);
+            } catch (e) {
+              document.documentElement.setAttribute('data-frame-hash', 'error:' + e.message);
+            }
+          }
+
           document.title = 'READY map=' + Game.world.mapId + ' at=' + (at || '出生点') +
             ' enemies=' + Game.enemies.length;
           return;

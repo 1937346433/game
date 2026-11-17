@@ -1,0 +1,213 @@
+﻿PASS  clamp 边界  
+PASS  lerp 中点  
+PASS  dist 3-4-5  
+PASS  angleDiff 环绕  
+PASS  随机数可复现  
+PASS  随机数落在 [0,1)  
+PASS  地图生成出可行走区域  floor tiles=687
+PASS  地图边界为墙  
+PASS  房间数量合理  rooms=11
+PASS  碰撞求解把实体推出墙体  res=624,400
+PASS  敌人属性随层数成长  34 -&gt; 101
+PASS  敌人半径为正  
+PASS  玩家初始血量  hp=100
+PASS  存档结构可序列化  
+PASS  [3D] 像素缓冲初始化  320x180
+PASS  [3D] 注视点投影到屏幕中心  x=160.00 y=90.00
+PASS  [3D] +Y 方向（屏幕下方）投影更靠下  near.y=187.5
+PASS  [3D] -Y 方向（屏幕上方）投影更靠上  far.y=30.6
+PASS  [3D] 抬高 Z 后投影更靠上  above.y=74.7
+PASS  [3D] 更远的点深度值更大  745 &gt; 455
+PASS  [3D] 相机前方深度为正  depth=600
+PASS  [3D] +X 投影在屏幕右侧  x=218.0
+PASS  [3D] 远处三角形写入像素缓冲  rgb=ff
+PASS  [3D] 近处三角形覆盖远处三角形  far=ff near=ff00
+PASS  [3D] z-buffer 阻止远处面回写  now=ff00
+PASS  [3D] 裁剪到缓冲外不写入  px=0
+PASS  [3D] 背向相机的面被剔除  cull=1
+PASS  [3D] 颜色缓冲 alpha 通道完整  bad=0 / 57600
+PASS  [3D] 着色函数结果确定  
+PASS  [3D] 颜色按 8 级量化（像素风硬边）  rgb=112,128,152
+PASS  [3D] [光影] 地牢里收集到火把光源  emitters=11
+PASS  [3D] [光影] 火把全部锚在朝空的墙面上  11/11 在墙格，11/11 朝空地
+PASS  [3D] [光影] 同一状态两次绘制逐字节一致  hash=1130732357
+PASS  [3D] [光影] 光源挪远，地面整体变暗  近=408.0 远=160.0
+PASS  [3D] [光影] 关掉光源后画面与开灯不同  
+PASS  [3D] [光影] 没光时靠环境光仍然看得见（不是全黑）  env=112.0
+PASS  [3D] [光影] 自发光的面不受光照影响  开灯=384.0 关灯=384.0（RGB 固有色 130，量化后 128）
+PASS  [3D] [光影] 开灯后颜色仍按 8 级量化  rgb=192,192,208
+PASS  [3D] [光影] 点光源确实照亮了面  有灯=192 无灯=32
+PASS  [3D] [光影] 墙后的面收不到那盏灯的光（阴影）  墙后=32 通透=48
+PASS  [3D] [光影] 实体在地面上投下可见阴影  有实体=112.0 无实体=160.0
+PASS  [3D] [光影] 实体投出有面积的长影  pixels=1254
+PASS  [3D] [光影] 影子朝远离光源的方向倒下  灯在南 comY=126.5 灯在北 comY=60.4
+PASS  [3D] [光影] 越高的实体影子越长  高=1254 矮=212
+PASS  [3D] [光影] 影子远端是渐隐的，没有一刀切的硬边  不同暗度=3 档
+PASS  [3D] 立方体产生可见像素覆盖  pixels=536 cam=330/0.78
+PASS  [3D] 八面体产生可见像素  pixels=174
+PASS  [3D] 八面体着色未被 clamp 成纯白  maxChannel=248（基色 226）
+PASS  [3D] [实体] slime 半血时出现血条像素  barPixels=55
+PASS  [3D] [实体] slime 血条位于本体上方  barY=73.2 bodyY=85.9
+PASS  [3D] [实体] slime 血条贴在头顶（间距 &lt; 40）  barY=73.2 bodyTop=77
+PASS  [3D] [实体] slime 血条横向不偏离本体  barX=158.4 bodyX=159.8
+PASS  [3D] [实体] crawler 半血时出现血条像素  barPixels=54
+PASS  [3D] [实体] crawler 血条位于本体上方  barY=77.0 bodyY=86.4
+PASS  [3D] [实体] crawler 血条贴在头顶（间距 &lt; 40）  barY=77.0 bodyTop=80
+PASS  [3D] [实体] crawler 血条横向不偏离本体  barX=159.5 bodyX=160.9
+PASS  [3D] [实体] shooter 半血时出现血条像素  barPixels=60
+PASS  [3D] [实体] shooter 血条位于本体上方  barY=66.0 bodyY=80.9
+PASS  [3D] [实体] shooter 血条贴在头顶（间距 &lt; 40）  barY=66.0 bodyTop=73
+PASS  [3D] [实体] shooter 血条横向不偏离本体  barX=159.5 bodyX=159.5
+PASS  [3D] [建模] player 八方向可见且面数受控  minPixels=337 faces=121
+PASS  [3D] [建模] player 姿态确定且不修改游戏状态  8 个朝向
+PASS  [3D] [建模] slime 八方向可见且面数受控  minPixels=214 faces=40
+PASS  [3D] [建模] slime 姿态确定且不修改游戏状态  8 个朝向
+PASS  [3D] [建模] crawler 八方向可见且面数受控  minPixels=190 faces=112
+PASS  [3D] [建模] crawler 姿态确定且不修改游戏状态  8 个朝向
+PASS  [3D] [建模] shooter 八方向可见且面数受控  minPixels=188 faces=41
+PASS  [3D] [建模] shooter 姿态确定且不修改游戏状态  8 个朝向
+PASS  [3D] [建模] desk 四方向可见且面数受控  minPixels=300 faces=58
+PASS  [3D] [建模] shelf 四方向可见且面数受控  minPixels=390 faces=103
+PASS  [3D] [建模] pillar 四方向可见且面数受控  minPixels=548 faces=34
+PASS  [3D] [建模] barrel 四方向可见且面数受控  minPixels=270 faces=61
+PASS  [3D] [建模] crate 四方向可见且面数受控  minPixels=433 faces=33
+PASS  [3D] [建模] altar 四方向可见且面数受控  minPixels=516 faces=43
+PASS  [3D] [建模] stele 四方向可见且面数受控  minPixels=584 faces=30
+PASS  [3D] [实体] 金币在最差旋转相位仍有可辨识面积  minPixels=52 @bob=3.14
+PASS  [3D] [实体] 心形拾取物有足够覆盖面积  minPixels=88
+PASS  [3D] [火把] 场景中收集到火把  total=12 maxPerView=4
+PASS  [3D] [火把] 数量不超过上限 24  maxPerView=4
+PASS  [3D] [火把] 全部锚定在实心墙格  12/12
+PASS  [3D] [火把] 全部朝向空地的墙面上  12/12
+PASS  [3D] [3D] 广告牌投影覆盖可见像素  pixels=870
+PASS  [3D] [3D] 广告牌正对相机呈正方形  w=30 h=29 ratio=1.03
+PASS  [3D] [氛围] 满血时暗角在位但不过度  strength=0.460
+PASS  [3D] [氛围] 残血时暗角收紧  满血=0.460 残血=0.552
+PASS  [3D] [氛围] 亮区半径小于暗区外沿（否则没有渐变空间）  inner=0.22 outer=0.6
+PASS  [3D] [氛围] 暗角强度有缓慢呼吸（不是死值）  Δ=0.0496
+PASS  [剧情] flag 为真  
+PASS  [剧情] flag 为零为假  
+PASS  [剧情] 逻辑非  
+PASS  [剧情] 数值比较  
+PASS  [剧情] 逻辑与  
+PASS  [剧情] 逻辑或  
+PASS  [剧情] 括号改变优先级  
+PASS  [剧情] ! 只作用于紧邻项  等价 (!has_key) || zero
+PASS  [剧情] 字符串相等  
+PASS  [剧情] 未定义的 flag 视为 0  
+PASS  [剧情] 中文标识符  
+PASS  [剧情] 空条件视为真  
+PASS  [剧情] 短路：&amp;&amp; 左侧为假时不求值右侧  
+PASS  [剧情] 短路：|| 左侧为真时不求值右侧  
+PASS  [剧情] 非法表达式降级为假且不抛异常  
+PASS  [剧情] 非法表达式被记录  条件表达式解析失败："a ~~ b" —— 无法识别的字符 "~"
+PASS  [剧情] [VM] call 返回后继续父帧  n=12
+PASS  [剧情] [VM] if/else 走对分支  ok=1
+PASS  [剧情] [VM] 事件结束后状态还原  state=playing
+PASS  [剧情] [VM] choice 挂起等待选择  
+PASS  [剧情] [VM] choice 选项数正确  
+PASS  [剧情] [VM] 选择分支被执行  pick=B
+PASS  [剧情] [VM] goto 成环被单帧上限拦住  未卡死
+PASS  [剧情] [存] flags 往返  {"钥匙":1,"层":3}
+PASS  [剧情] [存] seen 往返  
+PASS  [剧情] [存] 空存档安全降级  
+PASS  [光影] 无遮挡时视线通畅  1,3 -&gt; 3,3
+PASS  [光影] 同一格内不自我遮挡  光源与采样点同格
+PASS  [光影] 起点格是墙也不算遮挡（火把嵌在墙里）  起点在墙上，射向空地
+PASS  [光影] 终点格是墙也不算遮挡（墙顶自己）  射向墙格本身
+PASS  [光影] 隔着墙被挡住  1,3 -&gt; 6,3 中间隔着第 4 列
+PASS  [光影] 绕过墙头就通了  斜向绕行
+PASS  [光影] 一盏灯装进了管线  active=1
+PASS  [光影] 离光源越远越暗  near=2.985 far=0.845
+PASS  [光影] 背对光源的面不感光  ndl&lt;0 → 0.000
+PASS  [光影] 侧面比背面亮（法线参与计算）  side=1.308
+PASS  [光影] 墙前有光  front=1.583
+PASS  [光影] 墙后无光（阴影）  behind=0.000
+PASS  [光影] 同一位置拆掉墙就有光  open=0.594
+PASS  [光影] 实体挡住灯光，地面出现实时阴影  free=0.667 shadow=0.000
+PASS  [光影] 实体阴影长度有上限，不会铺满整间屋  capped=0.667
+PASS  [光影] 光线从实体头顶越过时不投影  overhead=0.667
+PASS  [光影] 提灯不把主人自己罩进阴影  own=0.342
+PASS  [光影] 程序化地牢上有静态光源  lights=5
+PASS  [光影] 静态光源全部嵌在实心墙格里  5/5
+PASS  [光影] 静态光源全部朝向空地那一面  5/5
+PASS  [光影] 没有一盏灯是全黑的  blank=0/5
+PASS  [光影] 遮挡真的筛掉了一部分格  litCells=328
+PASS  [光影] 同一张图重建光源表结果一致  lights=5
+PASS  [光影] 黑暗梯度参数合理（内圈小于外圈，下限大于 0）  inner=132 outer=720 min=0.1
+PASS  [光影] 设置玩家锚点后黑暗梯度生效  
+PASS  [光影] 玩家脚下不被压暗  near=1.000
+PASS  [光影] 内圈边界处仍然全亮  edge=1.000
+PASS  [光影] 距离越远越暗  mid=0.550 far=0.100
+PASS  [光影] 最远处保留微弱底光，不是纯黑  far=0.100
+PASS  [光影] 黑暗梯度单调递减，没有回亮的环  worstStep=1.0000
+PASS  [光影] reset 之后不再参与着色  
+PASS  [光影] reset 之后黑暗梯度关闭  
+PASS  [地图] 能定义并解析地图  9x7
+PASS  [地图] 没有报错  
+PASS  [地图] 宽高由 tiles 推出  9x7
+PASS  [地图] 区域字母生成命名房间  A/B
+PASS  [地图] 区域名字可查  大厅
+PASS  [地图] 房间包围盒覆盖该字母出现的所有格  1,1,3,4
+PASS  [地图] 房间中心 = 包围盒中心（格）  2.5,3
+PASS  [地图] 多个区域按字母排序  ABC
+PASS  [地图] "#" 既是墙也是实心  grid=1
+PASS  [地图] "." 可通行  grid=0
+PASS  [地图] " " 挡路但不是墙  wall=false blocked=true
+PASS  [地图] 格坐标标记落在格中心  48,144
+PASS  [地图] 出生点回落到第一个房间中心  80,96
+PASS  [地图] 道具被解析出来  props=3
+PASS  [地图] 道具可以按标记名定位  
+PASS  [地图] 贴地道具不挡路  
+PASS  [地图] 默认挡路的道具进了障碍表  blocks=2
+PASS  [地图] 条件不成立时障碍消失（门开了）  blocks=1
+PASS  [地图] 门自己知道已经开了  
+PASS  [地图] 条件恢复后门又关上  
+PASS  [地图] 拿到的是 World 的实例（碰撞等接口一致）  
+PASS  [地图] 箱子确实挡在那个点上  
+PASS  [地图] 推出算法把圆心从箱子里挪了出来  54,48
+PASS  [地图] 挪出去之后也没有跑进墙里  1,1
+PASS  [地图] 视线被道具挡住  
+PASS  [地图] 旁边没有遮挡时视线是通的  
+PASS  [地图] 参差不齐的行会被报出来  t.bad：出口 (2,2) 在实心格里
+PASS  [地图] 未定义的字符会被报出来  t.bad2：出口 (2,2) 在实心格里
+PASS  [地图] 悬空的标记引用会被报出来  t.bad3：道具 crate 引用了不存在的标记 "不存在的标记"
+PASS  [地图] build 不存在的 id 返回 null 而且不抛异常  
+PASS  [地图] 剧情可以按房间名定位  80
+PASS  [地图] 剧情可以按标记名定位  48
+PASS  [地图] 邻居不是 marker 的写法会被认出来  
+PASS  [单位] 重叠被分开到接触距离  d=23.01
+PASS  [单位] 分离沿两心连线（y 不变）  
+PASS  [单位] 双方各承担一半  a移=6.50 b移=6.50
+PASS  [单位] 恰好接触不产生位移  dx=23
+PASS  [单位] 同心时被分开  d=23.01
+PASS  [单位] 同心分离方向可复现  
+PASS  [单位] 朝向对方的速度分量被清零  vx=0.000
+PASS  [单位] 切向速度保留（可沿边缘滑行）  vy=80.000
+PASS  [单位] 朝向对方的击退分量被清零  knockX=0.000
+PASS  [单位] 六单位夹击后无残留重叠  maxPen=0.29
+PASS  [单位] 高速位移不穿透对方  d=23.01 x=137.0
+PASS  [单位] 高速位移确实前进了（没被整个吃掉）  x=137.0
+PASS  [单位] 贴墙挤压不会把单位推进墙里  a.x=61.0 b.x=84.0
+PASS  [单位] 死亡单位不参与碰撞  
+PASS  [单位] 暂停时不做分离  
+PASS  [单位] 600 帧模拟无残留重叠  violations=0
+PASS  [单位] 600 帧模拟无单位穿墙  violations=0
+PASS  [单位] 模拟中坐标无 NaN  
+PASS  进关卡后黑暗梯度自动启用  
+PASS  黑暗中心锁定玩家位置  lamp=128.0,528.0
+PASS  玩家脚下是唯一不被压暗的区域  
+PASS  远处压到下限而不是纯黑  deep=0.100
+PASS  黑暗中心随玩家实时移动  Δx=240.0
+PASS  左侧推入墙体后被推出  x=437.0
+PASS  右侧推入墙体后被推出  x=491.0
+PASS  连续 900 帧碰撞推进不穿墙  final=162,953
+PASS  6 个随机地图：出生点到传送门均连通  seed 1000+
+PASS  12 秒战斗模拟完成  frames=720
+PASS  玩家在模拟中真实移动  moved=512px
+PASS  攻击动作被触发  attacks=5
+PASS  伤害结算无异常  dealt=94
+PASS  血量始终在合法区间  hp=82
+PASS  模拟期间玩家从未进入墙体  violations=0
+PASS  模拟期间玩家与怪物从未重叠  violations=0
+PASS  位置与血量无 NaN  
