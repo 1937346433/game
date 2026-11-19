@@ -32,7 +32,7 @@
           <div class="chip chip-run"><span class="k">用时</span><b id="time-text">00:00</b></div>
         </div>
       </div>
-      <div class="hud-hint" id="hud-hint">WASD 移动 · J 攻击 · Shift 冲刺 · E 交互 · B 背包 · Esc 暂停</div>
+      <div class="hud-hint" id="hud-hint">WASD 移动 · J 攻击 · Shift 冲刺/按住奔跑 · L 短跳 · E 交互 · B 背包 · Esc 暂停</div>
       <div class="toast" id="toast"></div>
     </div>
 
@@ -62,7 +62,8 @@
       <ul class="keys">
         <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</li>
         <li><kbd>J</kbd> 挥砍</li>
-        <li><kbd>Shift</kbd> 冲刺（无敌帧）</li>
+        <li><kbd>Shift</kbd> 冲刺（无敌帧），按住奔跑</li>
+        <li><kbd>L</kbd> 原地 / 移动短跳</li>
         <li><kbd>E</kbd> 交互 / 进门</li>
         <li><kbd>B</kbd> 背包</li>
         <li><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd> 对话与选项</li>
@@ -216,6 +217,7 @@
   })();
 </script>
 <script src="js/core.js"></script>
+<script src="js/foot-dust.js"></script>
 <script src="js/lights.js"></script>
 <script src="js/views/props.js"></script>
 <script src="js/views/entities.js"></script>

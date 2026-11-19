@@ -627,6 +627,7 @@
          也会移动，这一帧结束时仍可能重叠。这里统一分开一次。
          放在子弹之前 —— 子弹的命中判定要用分离后的最终位置。 */
       if (G.Physics) G.Physics.step(this, dt);
+      if (G.FootDust) G.FootDust.update(this, dt);
 
       G.Ent.updateBullets(this, dt);
 
@@ -649,6 +650,7 @@
       this.updateHud();
     } else {
       G.FX.update(dt * 0.6);
+      if (G.FootDust) G.FootDust.update(this, dt * 0.6);
       G.Camera.update(dt);
       if (this.state === 'menu') {
         // 菜单上的回车进剧情：这是主线入口，无尽地牢要点按钮

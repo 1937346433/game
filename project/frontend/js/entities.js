@@ -49,6 +49,12 @@
     var p = g.player;
     var input = g.input;
     var world = g.world;
+    if (!(dt > 0) || !isFinite(dt)) return;
+    var oldX = p.x, oldY = p.y;
+    var dashing = p.dashTime > 0;
+    var running = !!(input.down && input.down('dash'));
+    p.justLanded = false;
+    p.landImpact = 0;
 
     p.attackCd = Math.max(0, p.attackCd - dt);
     p.dashCd = Math.max(0, p.dashCd - dt);
@@ -56,8 +62,8 @@
     p.hurtFlash = Math.max(0, p.hurtFlash - dt);
     p.attacking = Math.max(0, p.attacking - dt);
 
-    if (p.dashTime > 0) {
-      p.dashTime -= dt;
+    if (dashing) {
+      p.dashTime = Math.max(0, p.dashTime - dt);
       moveWithCollision(p, p.dashX * 560 * dt, p.dashY * 560 * dt, world, g);
       G.FX.burst(p.x, p.y, 1, 'rgba(120, 200, 255, 0.85)', 40, 2.2);
     } else {
@@ -65,19 +71,17 @@
       var dir = G.norm(ax.x, ax.y);
       var isMoving = !!(ax.x || ax.y);
 
-      var speed = p.speed;
+      // Shift 的按下边沿仍是原冲刺；持续按住则在冲刺结束后奔跑。
+      var speed = p.speed * (running ? 1.45 : 1);
       if (p.attacking > 0) speed *= 0.58; // 挥砍时脚步变沉，形成打击重量感
 
       if (isMoving) {
         p.dirX = dir.x;
         p.dirY = dir.y;
         p.facing = Math.atan2(dir.y, dir.x);
-        p.walkPhase += dt * 11;
       }
 
       moveWithCollision(p, dir.x * speed * dt, dir.y * speed * dt, world, g);
-      p.vx = dir.x * speed;
-      p.vy = dir.y * speed;
 
       if (input.pressed('dash') && p.dashCd <= 0) {
         var dd = isMoving ? dir : { x: p.dirX, y: p.dirY };
@@ -91,6 +95,32 @@
         G.FX.burst(p.x, p.y, 7, 'rgba(140, 215, 255, 0.8)', 130, 2.4);
       }
     }
+
+    // 实际受控位移而非按键意图：顶墙不扬尘，被敌人挤开也不算脚步。
+    p.vx = (p.x - oldX) / dt;
+    p.vy = (p.y - oldY) / dt;
+    var distance = G.dist(oldX, oldY, p.x, p.y);
+    var moving = distance > 0.01;
+    p.movementState = moving ? (dashing ? 'dash' : (running ? 'run' : 'walk')) : 'idle';
+    if (p.grounded !== false && input.pressed('jump')) {
+      p.grounded = false;
+      p.vz = 180;
+    }
+    // 短跳只增加视觉高度，水平碰撞照旧，不可跳过墙、桌子或单位。
+    if (p.grounded === false) {
+      p.z += p.vz * dt - 360 * dt * dt;
+      p.vz -= 720 * dt;
+      p.movementState = p.vz > 0 ? 'jump' : 'fall';
+      if (p.z <= 0 && p.vz < 0) {
+        p.z = 0;
+        p.landImpact = -p.vz;
+        p.vz = 0;
+        p.grounded = true;
+        p.justLanded = true;
+        p.movementState = 'land';
+      }
+    }
+    if (p.grounded !== false && moving) p.walkPhase += distance * 11 / Math.max(1, p.speed);
 
     if (input.pressed('attack') && p.attackCd <= 0 && p.dashTime <= 0) {
       p.attackCd = PLAYER_ATK.cd;

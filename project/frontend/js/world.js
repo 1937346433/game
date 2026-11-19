@@ -454,6 +454,8 @@
       kind: 'player',
       x: x, y: y,
       vx: 0, vy: 0,
+      z: 0, vz: 0, grounded: true,
+      justLanded: false, landImpact: 0, movementState: 'idle',
       r: 11,
       hp: 100, maxHp: 100,
       speed: 190,

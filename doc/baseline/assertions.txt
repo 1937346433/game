@@ -142,12 +142,15 @@ PASS  [光影] 静态光源全部朝向空地那一面  5/5
 PASS  [光影] 没有一盏灯是全黑的  blank=0/5
 PASS  [光影] 遮挡真的筛掉了一部分格  litCells=328
 PASS  [光影] 同一张图重建光源表结果一致  lights=5
-PASS  [光影] 黑暗梯度参数合理（内圈小于外圈，下限大于 0）  inner=132 outer=720 min=0.1
+PASS  [光影] 黑暗梯度参数合理（内圈小于外圈，下限大于 0）  inner=144 outer=208 min=0.05
 PASS  [光影] 设置玩家锚点后黑暗梯度生效  
 PASS  [光影] 玩家脚下不被压暗  near=1.000
 PASS  [光影] 内圈边界处仍然全亮  edge=1.000
-PASS  [光影] 距离越远越暗  mid=0.550 far=0.100
-PASS  [光影] 最远处保留微弱底光，不是纯黑  far=0.100
+PASS  [光影] 距离越远越暗  mid=0.525 far=0.050
+PASS  [光影] 最远处保留微弱底光，不是纯黑  far=0.050
+PASS  [光影] 边界外可见度降到 5%（近零但不纯黑）  edgeOut=0.050
+PASS  [光影] 过渡中点仍保留约一半可见度  half=0.525
+PASS  [光影] 漆黑边界足够窄（不超过 8 格）  band=64
 PASS  [光影] 黑暗梯度单调递减，没有回亮的环  worstStep=1.0000
 PASS  [光影] reset 之后不再参与着色  
 PASS  [光影] reset 之后黑暗梯度关闭  
@@ -205,17 +208,17 @@ PASS  [单位] 模拟中坐标无 NaN
 PASS  进关卡后黑暗梯度自动启用  
 PASS  黑暗中心锁定玩家位置  lamp=128.0,528.0
 PASS  玩家脚下是唯一不被压暗的区域  
-PASS  远处压到下限而不是纯黑  deep=0.100
+PASS  远处压到下限而不是纯黑  deep=0.050
 PASS  黑暗中心随玩家实时移动  Δx=240.0
 PASS  左侧推入墙体后被推出  x=437.0
 PASS  右侧推入墙体后被推出  x=491.0
 PASS  连续 900 帧碰撞推进不穿墙  final=162,953
 PASS  6 个随机地图：出生点到传送门均连通  seed 1000+
 PASS  12 秒战斗模拟完成  frames=720
-PASS  玩家在模拟中真实移动  moved=502px
-PASS  攻击动作被触发  attacks=5
-PASS  伤害结算无异常  dealt=95
-PASS  血量始终在合法区间  hp=100
+PASS  玩家在模拟中真实移动  moved=510px
+PASS  攻击动作被触发  attacks=4
+PASS  伤害结算无异常  dealt=93
+PASS  血量始终在合法区间  hp=82
 PASS  模拟期间玩家从未进入墙体  violations=0
 PASS  模拟期间玩家与怪物从未重叠  violations=0
 PASS  位置与血量无 NaN  

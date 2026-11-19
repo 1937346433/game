@@ -266,8 +266,8 @@
   var _color = 0;         // 当前面颜色
   var _alpha = 1;         // 当前面透明度（1 = 不透明）；乘性模式下是亮度系数
   var _mode = 0;          // 0 = 覆盖, 1 = alpha 混合, 2 = 加法混合, 3 = 乘性
-  /* 4 = alpha 混合但不写 z。掩体透明通道专用：掩体已经从主 pass 跳过，
-     最后一层只把半透明面贴回画面；写 z 会挡住之后的火焰、符文和子弹。 */
+  /* 4 = alpha 混合但不写 z。供掩体透明通道和脚步灰尘使用：
+     透明边缘不能遮住后续的透明面，仍对场景中不透明的深度做测试。 */
   var _coverDrawing = false;
   var _coverAlpha = 1;
 
@@ -726,7 +726,7 @@
     var hits = Object.create(null);
     if (!coverEnabled || !game || !game.world || !game.player) return hits;
     var world = game.world, player = game.player;
-    var px = player.x, py = player.y, pz = 18;   // 身体中段：头部会被矮掩体误判
+    var px = player.x, py = player.y, pz = 18 + (player.z || 0);   // 身体中段，随短跳升高
     var dx = px - eyeX, dy = py - eyeY, dz = pz - eyeZ;
 
     var tx0 = Math.floor(Math.min(eyeX, px) / T) - 1;
@@ -1156,6 +1156,9 @@
     // 粒子（世界空间光点，最后叠加）
     var parts = G.FX.items();
     if (parts && parts.length) drawParticles(parts);
+    if (G.FootDust && G.Views && G.Views.effects && G.Views.effects.ready()) {
+      G.Views.effects.drawDust(G.FootDust.items());
+    }
 
     present(game);
 

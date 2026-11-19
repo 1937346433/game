@@ -65,12 +65,13 @@
     KeyD: 'right', ArrowRight: 'right',
     KeyJ: 'attack', KeyK: 'attack', Space: 'attack',
     ShiftLeft: 'dash', ShiftRight: 'dash',
+    KeyL: 'jump',
     KeyE: 'interact', KeyB: 'inventory',
     Enter: 'confirm',
     Escape: 'pause', KeyP: 'pause',
     KeyR: 'restart'
   };
-  var PREVENT = { up: 1, down: 1, left: 1, right: 1, attack: 1, dash: 1 };
+  var PREVENT = { up: 1, down: 1, left: 1, right: 1, attack: 1, dash: 1, jump: 1 };
 
   var held = Object.create(null);
   var fresh = Object.create(null);
@@ -253,7 +254,10 @@
   }
 
   G.FX = {
-    reset: function () { parts.length = 0; floats.length = 0; },
+    reset: function () {
+      parts.length = 0; floats.length = 0;
+      if (G.FootDust) G.FootDust.reset();
+    },
 
     /* 供 3D 渲染器读取（粒子在世界空间，带独立高度） */
     items: function () { return parts; },

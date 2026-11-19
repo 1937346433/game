@@ -59,10 +59,17 @@
        所以"开始变暗"和"完全变黑"两个位置都没有可见的折线，
        不会出现一圈生硬的明暗环。
      GLOOM_MIN 不取 0：全黑会让远处的墙和敌人彻底消失，玩家不知道
-     前面有没有路。留 10% 是"看不清但知道有东西"，正好是恐怖片的分寸。 */
-  var GLOOM_IN = 132;
-  var GLOOM_OUT = 720;
-  var GLOOM_MIN = 0.10;
+     前面有没有路。留 5% 只是"这里有东西"的轮廓提示，不再提供可辨识度。
+     数值口径（世界单位 = 像素，TILE = 32）：
+       · 0…144px（4.5 格）：完全清晰，不施加黑暗系数；
+       · 144…208px（4.5…6.5 格）：smoothstep 快速渐隐，边界两端斜率为 0，
+         不会在地面上出现一圈硬切；
+       · ≥208px：固定 0.05，即只剩 5% 亮度，接近全黑但不是纯黑。
+     这是一条"近处清晰、短距离内骤降、之后近零"的曲线：
+     它保留 smoothstep 的连续导数，却在观感上接近边界骤降。 */
+  var GLOOM_IN = 144;
+  var GLOOM_OUT = 208;
+  var GLOOM_MIN = 0.05;
 
   /* 静态火把的亮度系数：光源仍在，但不再像改造前那样一屋子通亮。
      它们是"远处的参照物"，不是照明手段 —— 照明是玩家自己提着的。 */
@@ -439,11 +446,12 @@
          亮度带一点慢呼吸（0.19Hz），不是火把那种抖动：提灯是提着的，
          随脚步轻轻晃，节奏更慢，反而更让人不安。 */
       var breath = 1 + 0.055 * Math.sin(time * 1.9) + 0.02 * Math.sin(time * 4.7);
-      pushDyn(p.x, p.y, 30, 1.00, 0.72, 0.36, 240, 0.92 * breath, p);
+      var lampZ = 30 + (p.z || 0);
+      pushDyn(p.x, p.y, lampZ, 1.00, 0.72, 0.36, 240, 0.92 * breath, p);
 
       gloomX = p.x; gloomY = p.y;
       gloomOn = true;
-      playerLampX = p.x; playerLampY = p.y; playerLampZ = 30;
+      playerLampX = p.x; playerLampY = p.y; playerLampZ = lampZ;
       playerLampR = 240 * (0.96 + 0.04 * breath);
     } else {
       gloomOn = false;
@@ -800,6 +808,17 @@
       ok('[光影] 距离越远越暗', gNear > gMid && gMid > gFar,
         'mid=' + gMid.toFixed(3) + ' far=' + gFar.toFixed(3));
       ok('[光影] 最远处保留微弱底光，不是纯黑', gFar === gc.min, 'far=' + gFar.toFixed(3));
+
+      /* 新增口径：边界外只有 5%，但过渡段不能在中途突然黑掉或回亮。
+         208px 外固定 0.05；176px 正好落在 144→208 的中点，应为 0.525。 */
+      var gEdgeOut = G.Lights.gloomAt(mid(4) + gc.outer, mid(4));
+      var gHalfBand = G.Lights.gloomAt(mid(4) + (gc.inner + gc.outer) / 2, mid(4));
+      ok('[光影] 边界外可见度降到 5%（近零但不纯黑）',
+        Math.abs(gEdgeOut - 0.05) < 0.001, 'edgeOut=' + gEdgeOut.toFixed(3));
+      ok('[光影] 过渡中点仍保留约一半可见度',
+        Math.abs(gHalfBand - 0.525) < 0.03, 'half=' + gHalfBand.toFixed(3));
+      ok('[光影] 漆黑边界足够窄（不超过 8 格）',
+        gc.outer - gc.inner <= 8 * G.TILE, 'band=' + (gc.outer - gc.inner));
 
       /* 单调采样：任意相邻两点都不能出现"变亮了"的跳变，
          否则会在画面上留下可见的一圈明暗环。 */

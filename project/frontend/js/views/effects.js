@@ -58,6 +58,21 @@
     }
   }
 
+  function drawDust(items) {
+    for (var i = 0; i < items.length; i++) {
+      var p = items[i];
+      var t = G.clamp(p.life / p.max, 0, 1);
+      var age = p.max - p.life;
+      var alpha = p.opacity * t * t * Math.min(1, age / 0.035);
+      if (alpha < 0.008) continue;
+      var radius = p.size + (1 - t) * p.growth;
+      // 普通受光 alpha，而非发光加法；测试深度但不写 z，后画的尘不会
+      // 被前一粒透明边缘切掉。两层小方片保留像素风的软边，不加新纹理。
+      P.billboardQuad(p.x, p.y, p.z, radius, p.r, p.g, p.b, alpha * 0.36, 4);
+      P.billboardQuad(p.x, p.y, p.z, radius * 0.58, p.r, p.g, p.b, alpha * 0.64, 4);
+    }
+  }
+
   function drawMenuScene(time) {
     var i, a;
     // 地砖网格
@@ -85,6 +100,7 @@
     ready: function () { return !!P; },
     drawStoryMarkers: drawStoryMarkers,
     drawParticles: drawParticles,
+    drawDust: drawDust,
     drawMenuScene: drawMenuScene
   };
 })(window);

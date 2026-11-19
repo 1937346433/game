@@ -29,41 +29,42 @@
     /* 只画接触影：提灯就提在玩家自己身上（光源与圆柱同轴），
        按这个几何算出来的长影长度是 0 —— 真算一遍也只是被 d<3 挡掉。
        玩家的轮廓交给提灯本身去打亮，影子交给周围的东西去投。 */
-    P.shadowDisc(p.x, p.y, p.r * 1.15, 0.38);
+    var z = p.z || 0;
+    P.shadowDisc(p.x, p.y, p.r * 1.15 * (1 + z * 0.006), 0.38 / (1 + z * 0.04));
 
-    var moving = p.vx * p.vx + p.vy * p.vy > 1;
+    var moving = p.grounded !== false && p.vx * p.vx + p.vy * p.vy > 1;
     var stride = moving ? Math.sin(p.walkPhase) : 0;
     var bob = Math.abs(stride) * 1.2;
 
     // 两只脚交替前后摆动，抬脚时腿仍连接到髋部，站立时归零。
     for (var side = -1; side <= 1; side += 2) {
       var step = stride * side, lift = Math.max(0, step) * 2;
-      P.localBox(p.x, p.y, yaw, step * 3 + 1, side * 5, lift, 9, 6, 4,
+      P.localBox(p.x, p.y, yaw, step * 3 + 1, side * 5, z + lift, 9, 6, 4,
         dark[0] * 0.62, dark[1] * 0.62, dark[2] * 0.68, 1.05);
-      P.localBox(p.x, p.y, yaw, step * 1.5, side * 5, 3 + lift, 6, 5, 7 + bob - lift,
+      P.localBox(p.x, p.y, yaw, step * 1.5, side * 5, z + 3 + lift, 6, 5, 7 + bob - lift,
         dark[0] * 0.90, dark[1] * 0.90, dark[2] * 0.95, 1.05);
     }
 
     // 披风先放在身后，身体和腰带压住它的前缘
-    P.localBox(p.x, p.y, yaw, -8, 0, 9 + bob, 5, 17, 15, 176, 78, 62, 1.02);
-    P.box(p.x, p.y, 9 + bob, 13, 18, 15, yaw, base[0], base[1], base[2], 1.08);
-    P.box(p.x, p.y, 19 + bob, 14, 19, 2.4, yaw, dark[0] * 0.82, dark[1] * 0.82, dark[2] * 0.86, 1.06);
+    P.localBox(p.x, p.y, yaw, -8, 0, z + 9 + bob, 5, 17, 15, 176, 78, 62, 1.02);
+    P.box(p.x, p.y, z + 9 + bob, 13, 18, 15, yaw, base[0], base[1], base[2], 1.08);
+    P.box(p.x, p.y, z + 19 + bob, 14, 19, 2.4, yaw, dark[0] * 0.82, dark[1] * 0.82, dark[2] * 0.86, 1.06);
 
     // 两侧肩甲和胸前护片让人物在斜视角下有明确的上半身轮廓
-    P.localBox(p.x, p.y, yaw, 0, 9.4, 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
-    P.localBox(p.x, p.y, yaw, 0, -9.4, 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
-    P.localBox(p.x, p.y, yaw, 6.1, 0, 14 + bob, 2.4, 10, 7.5, base[0] * 1.08, base[1] * 1.06, base[2] * 1.04, 1.18);
+    P.localBox(p.x, p.y, yaw, 0, 9.4, z + 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
+    P.localBox(p.x, p.y, yaw, 0, -9.4, z + 20 + bob, 8, 6, 4.5, base[0] * 0.82, base[1] * 0.84, base[2] * 0.90, 1.12);
+    P.localBox(p.x, p.y, yaw, 6.1, 0, z + 14 + bob, 2.4, 10, 7.5, base[0] * 1.08, base[1] * 1.06, base[2] * 1.04, 1.18);
 
     // 头部：肤色块、帽檐和帽顶分层，避免头身粘成一块
-    P.box(p.x, p.y, 23 + bob, 12, 12, 10, yaw, skin[0], skin[1], skin[2], 1.06);
-    P.box(p.x, p.y, 32 + bob, 13, 13, 3, yaw, dark[0], dark[1], dark[2], 1.12);
-    P.box(p.x - Math.cos(yaw) * 1.5, p.y - Math.sin(yaw) * 1.5, 35 + bob, 9, 10, 3, yaw,
+    P.box(p.x, p.y, z + 23 + bob, 12, 12, 10, yaw, skin[0], skin[1], skin[2], 1.06);
+    P.box(p.x, p.y, z + 32 + bob, 13, 13, 3, yaw, dark[0], dark[1], dark[2], 1.12);
+    P.box(p.x - Math.cos(yaw) * 1.5, p.y - Math.sin(yaw) * 1.5, z + 35 + bob, 9, 10, 3, yaw,
       dark[0] * 0.78, dark[1] * 0.78, dark[2] * 0.82, 1.08);
 
     // 眼睛与面部暗片：小尺寸仍保留朝向信息
-    P.localBox(p.x, p.y, yaw, 6.4, 3.2, 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
-    P.localBox(p.x, p.y, yaw, 6.4, -3.2, 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
-    P.localBox(p.x, p.y, yaw, 1, -10, 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
+    P.localBox(p.x, p.y, yaw, 6.4, 3.2, z + 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
+    P.localBox(p.x, p.y, yaw, 6.4, -3.2, z + 26 + bob, 1.6, 2.4, 2.4, 26, 32, 46, 1);
+    P.localBox(p.x, p.y, yaw, 1, -10, z + 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
 
     // 剑：攻击时挥动；护手、握柄和刀身分开，挥砍时轮廓更像武器
     var swingA;
@@ -75,15 +76,15 @@
     }
     var swordYaw = yaw + swingA;
     var hand = P.localToWorld(p.x, p.y, yaw, 3, 10);
-    P.localBox(p.x, p.y, yaw, 1, 10, 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
+    P.localBox(p.x, p.y, yaw, 1, 10, z + 14 + bob, 5, 4, 7, dark[0], dark[1], dark[2], 1.05);
     // 所有武器部件都绕握持点旋转；朝向和挥砍相位变化时剑不会脱手。
-    P.localBox(hand.x, hand.y, swordYaw, 0, 0, 14 + bob, 6, 3, 3, 104, 72, 48, 1.04);
-    P.localBox(hand.x, hand.y, swordYaw, 4, 0, 14 + bob, 2, 9, 3, 196, 168, 120, 1.10);
-    P.localBox(hand.x, hand.y, swordYaw, 14, 0, 14 + bob, 18, 3, 3, 218, 232, 246, 1.08);
+    P.localBox(hand.x, hand.y, swordYaw, 0, 0, z + 14 + bob, 6, 3, 3, 104, 72, 48, 1.04);
+    P.localBox(hand.x, hand.y, swordYaw, 4, 0, z + 14 + bob, 2, 9, 3, 196, 168, 120, 1.10);
+    P.localBox(hand.x, hand.y, swordYaw, 14, 0, z + 14 + bob, 18, 3, 3, 218, 232, 246, 1.08);
     var tip = P.localToWorld(hand.x, hand.y, swordYaw, 25, 0);
-    P.octahedron(tip.x, tip.y, 15.5 + bob, Math.abs(Math.cos(swordYaw)) * 2 + 1,
+    P.octahedron(tip.x, tip.y, z + 15.5 + bob, Math.abs(Math.cos(swordYaw)) * 2 + 1,
       Math.abs(Math.sin(swordYaw)) * 2 + 1, 1.5, 232, 240, 248);
-    P.box(hand.x, hand.y, 13 + bob, 5, 5, 5, yaw, 196, 168, 120, 1.05);
+    P.box(hand.x, hand.y, z + 13 + bob, 5, 5, 5, yaw, 196, 168, 120, 1.05);
   }
 
   function drawEnemy(e, time) {
