@@ -55,6 +55,7 @@ body {
   background: #070a10;
   box-shadow: var(--shadow-l);
   isolation: isolate;
+  container: game / size;
 }
 
 @media (min-width: 1400px) {
@@ -241,6 +242,170 @@ body {
 .toast.show {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+/* ---------------- 获得道具弹窗 ----------------
+   经典 RPG 的"叮，拿到钥匙"：旧铁皮框、点阵图标、右下角提示。
+   它是 HUD 的兄弟层，不进剧情队列也不改游戏状态；CSS 用
+   steps() 做阶梯式位移，让过渡也是像素味，而不是平滑补间。 */
+.loot-popup {
+  --loot-gold: #f0c987;
+  --loot-deep: #8a6c3a;
+  --loot-ink: #e8dcc3;
+  --loot-dim: #a99b82;
+  position: absolute;
+  z-index: 28;
+  top: 21%;
+  left: 50%;
+  width: clamp(238px, 33vw, 350px);
+  width: clamp(238px, 31cqw, 350px);
+  padding: 11px 13px 9px;
+  color: var(--loot-ink);
+  font: 12px/1.5 Consolas, "Microsoft YaHei", monospace;
+  background: linear-gradient(160deg, #2b2821, #171713 62%, #201d17);
+  border: 2px solid #6f6248;
+  outline: 1px solid #0a0908;
+  box-shadow:
+    0 0 0 2px #b19a68,
+    0 0 0 4px #0d0b08,
+    0 14px 34px rgba(0, 0, 0, .62),
+    inset 0 1px rgba(255, 226, 168, .16);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -14px) scale(.94);
+  transition: opacity 120ms steps(3, end), transform 220ms steps(5, end), visibility 0s linear 260ms;
+}
+
+.loot-popup.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0) scale(1);
+  transition: opacity 140ms steps(4, end), transform 240ms steps(5, end), visibility 0s;
+}
+
+.loot-popup::before,
+.loot-popup::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: var(--loot-gold);
+  box-shadow: 0 0 0 2px #17130d;
+}
+
+.loot-popup::before { left: -4px; top: -4px; }
+.loot-popup::after { right: -4px; bottom: -4px; }
+
+.loot-popup-shine {
+  position: absolute;
+  inset: -18px -10px;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 42%, rgba(240, 201, 135, .22) 50%, transparent 58%);
+  transform: translateX(-120%);
+  opacity: 0;
+}
+
+.loot-popup.show .loot-popup-shine {
+  animation: loot-shine 900ms steps(8, end) 1;
+}
+
+.loot-popup-kicker {
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #5d5038;
+  color: var(--loot-gold);
+  font: 12px/1.2 "STZhongsong", "SimSun", serif;
+  letter-spacing: .24em;
+  text-shadow: 2px 2px #0b0907;
+}
+
+.loot-popup-body {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.loot-popup-art {
+  --su: 2px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 54px;
+  width: 54px;
+  height: 64px;
+  background:
+    linear-gradient(#4a4231 1px, transparent 1px) 0 0 / 8px 8px,
+    linear-gradient(90deg, #4a4231 1px, transparent 1px) 0 0 / 8px 8px,
+    #14130f;
+  border: 1px solid #78694b;
+  box-shadow: inset 0 0 0 2px #0a0908, 0 2px 0 #080705;
+}
+
+.loot-popup-art .inventory-sprite {
+  --su: 2px;
+  filter: drop-shadow(2px 3px 0 #000) drop-shadow(0 0 5px rgba(240, 201, 135, .35));
+}
+
+.loot-popup-copy { min-width: 0; flex: 1; }
+
+.loot-popup-name {
+  color: #fff0cf;
+  font: 15px/1.35 "STZhongsong", "SimSun", serif;
+  letter-spacing: .04em;
+  text-shadow: 2px 2px #0a0806;
+}
+
+.loot-popup-desc {
+  margin-top: 5px;
+  color: var(--loot-dim);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.loot-popup-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px dashed #5d5038;
+  color: #b7aa91;
+  font-size: 10px;
+  letter-spacing: .04em;
+}
+
+.loot-popup-type { color: var(--loot-gold); }
+
+@keyframes loot-shine {
+  0% { opacity: 0; transform: translateX(-120%); }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(120%); }
+}
+
+@container game (max-width: 620px) {
+  .loot-popup { top: 24%; padding: 8px 10px 7px; }
+  .loot-popup-art { --su: 2px; flex-basis: 46px; width: 46px; height: 60px; }
+  .loot-popup-art .inventory-sprite { --su: 2px; }
+  .loot-popup-name { font-size: 12px; }
+  .loot-popup-desc { font-size: 9.5px; }
+}
+
+@container game (min-width: 1400px) {
+  .loot-popup { font-size: 14px; }
+  .loot-popup-name { font-size: 18px; }
+  .loot-popup-desc { font-size: 12px; }
+  .loot-popup-art { --su: 3px; flex-basis: 68px; width: 68px; height: 90px; }
+  .loot-popup-art .inventory-sprite { --su: 3px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loot-popup,
+  .loot-popup.show {
+    transition: opacity 100ms linear, visibility 0s;
+    transform: translate(-50%, 0);
+  }
+  .loot-popup.show .loot-popup-shine { animation: none; }
 }
 
 /* ---------------- Overlays ---------------- */
@@ -551,6 +716,154 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
 }
 
 /* ---------------- 剧情对话层 ---------------- */
+
+/* ---------------- RPG 立绘 / 对白构图 ----------------
+   共用底线、独立列：选项增长只影响文字列，不推高立绘，也不盖住人物。
+   保留场景冷蓝灰与灯火暖金，不额外给人物套卡片。 */
+.dialogue-scene {
+  --portrait-width: clamp(130px, 24cqw, 280px);
+  --portrait-gap: clamp(12px, 2cqw, 28px);
+  position: absolute;
+  left: clamp(12px, 3.2cqw, 42px);
+  right: clamp(12px, 3.2cqw, 42px);
+  bottom: 64px;
+  max-width: 1100px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
+  pointer-events: none;
+  z-index: 24;
+}
+
+.dialogue-scene.has-portrait {
+  grid-template-columns: var(--portrait-width) minmax(0, 1fr);
+  column-gap: var(--portrait-gap);
+}
+
+.dialogue-scene.portrait-right.has-portrait {
+  grid-template-columns: minmax(0, 1fr) var(--portrait-width);
+}
+
+.portrait {
+  --portrait-entry-x: -12px;
+  position: relative;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: min(62cqh, 460px);
+  align-self: end;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(6px) scale(.985);
+  transform-origin: 50% 100%;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.portrait.show { opacity: 1; transform: none; }
+.portrait.entering { animation: portraitEnter 240ms cubic-bezier(.2, .8, .25, 1) both; }
+
+.portrait-right .portrait { grid-column: 2; --portrait-entry-x: 12px; }
+
+/* 只用柔和暗部托住脚底，人物本身无边框；黑底原图的边缘以遮罩融入场景。 */
+.portrait::before {
+  content: "";
+  position: absolute;
+  inset: 18% -8% -3%;
+  background: radial-gradient(ellipse at 50% 78%, rgba(5, 7, 11, .64), transparent 70%);
+}
+
+.portrait-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: 50% 100%;
+  image-rendering: auto;
+  user-select: none;
+  opacity: 1;
+  filter: brightness(1.06) saturate(.96) drop-shadow(0 4px 10px rgba(240, 201, 135, .14));
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 90%, transparent), linear-gradient(#000 86%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 90%, transparent), linear-gradient(#000 86%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  transition: opacity 180ms ease, filter 200ms ease, transform 200ms ease;
+}
+
+.portrait-previous { opacity: 0; }
+.portrait.switching .portrait-previous { animation: portraitImageOut 180ms ease both; }
+.portrait.switching #portrait-image { animation: portraitImageIn 180ms ease both; }
+
+.portrait[data-state="listening"] .portrait-image,
+.portrait[data-state="thinking"] .portrait-image {
+  opacity: .68;
+  filter: brightness(.78) saturate(.66) drop-shadow(0 5px 12px rgba(0, 0, 0, .55));
+  transform: scale(.985);
+}
+.portrait[data-state="tense"] .portrait-image {
+  filter: brightness(1.10) saturate(.82) drop-shadow(0 3px 10px rgba(240, 201, 135, .22));
+}
+/* 旧图只在换图的 180ms 内可见，不受静态强调状态的 opacity 覆盖。 */
+.portrait .portrait-image.portrait-previous { opacity: 0; }
+.portrait.loading { opacity: 0; animation: none; }
+
+.dialogue-scene > .dialogue {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 1;
+  padding: 0;
+  min-width: 0;
+  max-height: calc(100cqh - 92px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gold-deep) transparent;
+  z-index: 1;
+}
+.dialogue-scene.has-portrait > .dialogue { grid-column: 2; align-items: stretch; }
+.dialogue-scene.portrait-right.has-portrait > .dialogue { grid-column: 1; }
+.dialogue-scene.has-portrait .dlg-box,
+.dialogue-scene.has-portrait .dlg-choices { width: 100%; }
+.dialogue.with-portrait .dlg-who {
+  align-self: flex-start;
+  color: #f0c987;
+  letter-spacing: .16em;
+  border-left: 2px solid var(--gold-deep);
+  padding-left: 9px;
+}
+
+@keyframes portraitEnter {
+  from { opacity: 0; transform: translate(var(--portrait-entry-x), 8px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes portraitImageOut { from { opacity: .68; } to { opacity: 0; } }
+@keyframes portraitImageIn {
+  from { opacity: 0; transform: translateY(3px) scale(.99); }
+}
+
+@container game (max-width: 700px) {
+  .dialogue-scene {
+    --portrait-width: 24cqw;
+    --portrait-gap: 2cqw;
+    left: 2cqw;
+    right: 2cqw;
+    bottom: 5cqh;
+  }
+  .portrait { height: 57cqh; }
+  .dialogue-scene > .dialogue { max-height: 78cqh; gap: 6px; }
+  .dialogue-scene .dlg-box { padding: 12px 14px 20px; }
+  .dialogue-scene .dlg-text { font-size: clamp(12px, 2.1cqw, 14px); line-height: 1.75; }
+  .dialogue-scene .dlg-choices button { font-size: 12px; padding: 9px 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portrait, .portrait-image { transition: none; }
+  .portrait.entering,
+  .portrait.switching #portrait-image,
+  .portrait.switching .portrait-previous { animation: none; }
+  .portrait, .portrait-image { transform: none !important; }
+}
 
 /* 交互提示：不参与点击，只做"这里有东西"的告知 */
 .prompt {

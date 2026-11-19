@@ -110,6 +110,15 @@
     return found.length > CAPACITY ? found.slice(0, CAPACITY) : found;
   }
 
+  /* 剧情 flag → 物品定义。剧情只认 flag，弹窗要的是名字、说明和点阵图标；
+     这张表是它们之间唯一的桥，别在剧情脚本里再抄一份名字。 */
+  function byFlag(flag) {
+    for (var i = 0; i < ITEMS.length; i++) {
+      if (ITEMS[i].flag === flag) return ITEMS[i];
+    }
+    return null;
+  }
+
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function sign(n) { return n > 0 ? 1 : (n < 0 ? -1 : 0); }
 
@@ -347,5 +356,6 @@
   }
 
   G.Inventory = { init: init, open: open, close: close, owned: owned,
+    byFlag: byFlag, icon: icon,
     isOpen: function () { return !!root && !root.classList.contains('hidden'); } };
 })(window);

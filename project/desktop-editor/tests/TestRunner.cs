@@ -217,7 +217,7 @@ namespace AbyssCode.Tests
                 if (EngineModel.AsString(prop, "label") == "地窖门")
                 {
                     foundDoor = true;
-                    Equal("!ch1_钥匙", EngineModel.AsString(prop, "solidIf"), "conditional collision preserved");
+                    Equal("!ch1_开门次数", EngineModel.AsString(prop, "solidIf"), "conditional collision preserved");
                 }
             }
             Check(foundDoor, "door prop compiled");

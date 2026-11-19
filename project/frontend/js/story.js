@@ -59,6 +59,15 @@
     return isNaN(n) ? 0 : n;
   }
 
+  /* 状态类指令本身只写 flag；物品弹窗是"从无到有"的那一次变才触发。
+     重复调查书桌、读档把 flag 改回 1、编辑器的同步都不该再叮一下。 */
+  function itemGained(flag, before, after) {
+    if (before || !after) return;
+    if (!G.Inventory || !G.Inventory.byFlag || !G.Game || !G.Game.showItemGet) return;
+    var item = G.Inventory.byFlag(flag);
+    if (item) G.Game.showItemGet(item);
+  }
+
   function truthy(v) {
     if (v === undefined || v === null || v === false) return false;
     if (v === true) return true;
@@ -413,7 +422,7 @@
     switch (cmd.t) {
       /* ---------- 阻塞类 ---------- */
       case 'say': {
-        showBox(cmd.who, cmd.text);
+        showBox(cmd.who, cmd.text, cmd.portrait);
         vm.shown = 0;                 // 逐字显示
         renderText();
         vm.blocked = { kind: 'say' };
@@ -429,9 +438,10 @@
         }
         // 条件全不满足：跳过这个选择，不要让玩家对着空气做决定
         if (!opts.length) { report('事件 "' + (vm.event ? vm.event.id : '?') + '" 的 choice 没有任何可用分支'); return false; }
-        showBox(cmd.who, cmd.text);
+        showBox(cmd.who, cmd.text, cmd.portrait);
         vm.choice = { options: opts, index: 0, clicked: false };
         vm.blocked = { kind: 'choice' };
+        if (G.Portrait && G.Portrait.setState) G.Portrait.setState('listening');
         fillChoices();
         return true;
       }
@@ -443,8 +453,18 @@
         return true;
 
       /* ---------- 状态类 ---------- */
-      case 'set': flags[cmd.flag] = cmd.value; return false;
-      case 'add': flags[cmd.flag] = numOf(flags[cmd.flag]) + numOf(cmd.value); return false;
+      case 'set': {
+        var beforeSet = flags[cmd.flag];
+        flags[cmd.flag] = cmd.value;
+        itemGained(cmd.flag, beforeSet, flags[cmd.flag]);
+        return false;
+      }
+      case 'add': {
+        var beforeAdd = flags[cmd.flag];
+        flags[cmd.flag] = numOf(beforeAdd) + numOf(cmd.value);
+        itemGained(cmd.flag, beforeAdd, flags[cmd.flag]);
+        return false;
+      }
 
       case 'if': {
         var branch = testCond(cmd.cond, flags) ? cmd.then : cmd.else;
@@ -775,7 +795,11 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  function showBox(who, text) {
+  function currentMapId() {
+    return G.Game && G.Game.world && G.Game.world.mapId ? G.Game.world.mapId : null;
+  }
+
+  function showBox(who, text, portrait) {
     vm.who = who || '';
     vm.text = text === undefined || text === null ? '' : String(text);
     vm.shown = vm.text.length;
@@ -787,6 +811,7 @@
       e.who.textContent = vm.who;
       if (vm.who) e.who.classList.remove('hidden'); else e.who.classList.add('hidden');
     }
+    if (G.Portrait && G.Portrait.showFor) G.Portrait.showFor(vm.who, currentMapId(), portrait);
     renderText();
   }
 
@@ -823,6 +848,7 @@
   function hideUI() {
     var e = ensureDom();
     if (e.root) e.root.classList.add('hidden');
+    if (G.Portrait && G.Portrait.hide) G.Portrait.hide();
     hideChoices();
     setPrompt('');
   }

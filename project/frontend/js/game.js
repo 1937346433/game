@@ -62,6 +62,11 @@
       mapText: $('map-text'),
       runChips: document.querySelectorAll('.chip-run'),
       toast: $('toast'),
+      lootPopup: $('loot-popup'),
+      lootIcon: $('loot-popup-icon'),
+      lootName: $('loot-popup-name'),
+      lootDesc: $('loot-popup-desc'),
+      lootType: $('loot-popup-type'),
       menu: $('menu'),
       pause: $('pause'),
       over: $('over'),
@@ -233,9 +238,56 @@
     toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 1800);
   };
 
+  /* 道具获得弹窗：只是 HUD 上的一层通知，不改 state、不吃输入、不暂停世界。
+     连续获得时排队展示，避免后一条把前一条的图标和名字直接覆盖掉。 */
+  var lootQueue = [];
+  var lootTimer = 0;
+  var lootVisible = false;
+
+  function presentLoot(item) {
+    if (!el.lootPopup) return;
+    lootVisible = true;
+    if (el.lootIcon) {
+      el.lootIcon.textContent = '';
+      var sprite = G.Inventory && G.Inventory.icon && G.Inventory.icon(item.icon);
+      if (sprite) el.lootIcon.appendChild(sprite);
+    }
+    if (el.lootName) el.lootName.textContent = item.name || '未知物品';
+    if (el.lootDesc) el.lootDesc.textContent = item.description || '';
+    if (el.lootType) el.lootType.textContent = item.type || '物品';
+    el.lootPopup.classList.add('show');
+    lootTimer = setTimeout(hideLoot, 2600);
+  }
+
+  function hideLoot(immediate) {
+    clearTimeout(lootTimer);
+    if (!el.lootPopup) { lootVisible = false; lootQueue.length = 0; return; }
+    if (immediate) {
+      lootQueue.length = 0;
+      lootVisible = false;
+      el.lootPopup.classList.remove('show');
+      return;
+    }
+    if (!lootVisible) return;
+    lootVisible = false;
+    el.lootPopup.classList.remove('show');
+    lootTimer = setTimeout(function () {
+      if (lootQueue.length) presentLoot(lootQueue.shift());
+    }, 280);
+  }
+
+  Game.showItemGet = function (item) {
+    if (!item || !el.lootPopup) return;
+    if (lootVisible || lootQueue.length) lootQueue.push(item);
+    else presentLoot(item);
+  };
+
+  Game.hideItemGet = function () { hideLoot(true); };
+
   /* ---------------- 流程 ---------------- */
   Game.startRun = function () {
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
+    Game.hideItemGet();
     G.Audio.unlock();
     G.Audio.play('start');
     this.seedBase = (Date.now() % 100000) >>> 0;
@@ -266,6 +318,7 @@
 
     this.world = G.World.generate(seed, floor);
     this.currentMap = null;
+    if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(null);
     this.player = G.createPlayer(this.world.spawn.x, this.world.spawn.y);
 
     var startHp = hpOverride;
@@ -401,6 +454,7 @@
 
     this.layerStartHp = this.player.hp;
     this.currentMap = id;
+    if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(id);
     this.syncHudMode();
     if (G.EditorRuntime) G.EditorRuntime.onMapLoaded(id);
     return true;

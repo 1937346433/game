@@ -34,19 +34,42 @@
       </div>
       <div class="hud-hint" id="hud-hint">WASD 移动 · J 攻击 · Shift 冲刺/按住奔跑 · L 短跳 · E 交互 · B 背包 · Esc 暂停</div>
       <div class="toast" id="toast"></div>
+
+      <!-- 经典 RPG 式获得提示：不抢焦点、不暂停游戏，图标直接复用背包的点阵资源 -->
+      <div class="loot-popup" id="loot-popup" aria-live="polite" aria-atomic="true">
+        <div class="loot-popup-shine" aria-hidden="true"></div>
+        <div class="loot-popup-kicker">获 得 道 具</div>
+        <div class="loot-popup-body">
+          <div class="loot-popup-art" id="loot-popup-icon" aria-hidden="true"></div>
+          <div class="loot-popup-copy">
+            <div class="loot-popup-name" id="loot-popup-name"></div>
+            <div class="loot-popup-desc" id="loot-popup-desc"></div>
+          </div>
+        </div>
+        <div class="loot-popup-foot">
+          <span class="loot-popup-type" id="loot-popup-type"></span>
+          <span>按 B 查看背包</span>
+        </div>
+      </div>
     </div>
 
     <!-- 交互提示：站在可交互物旁边时出现 -->
     <div id="prompt" class="prompt hidden"></div>
 
-    <!-- ============ 剧情对话层 ============ -->
-    <div id="dialogue" class="dialogue hidden">
-      <div class="dlg-box">
-        <div class="dlg-who hidden" id="dlg-who"></div>
-        <div class="dlg-text" id="dlg-text"></div>
-        <div class="dlg-next hidden" id="dlg-next">▼</div>
+    <!-- 立绘与对白共用底线；立绘独立于 dialogue，关闭对白后仍可完成淡出。 -->
+    <div id="dialogue-scene" class="dialogue-scene">
+      <div id="portrait" class="portrait hidden" aria-hidden="true" data-state="speaking">
+        <img id="portrait-previous" class="portrait-image portrait-previous" alt="" draggable="false" aria-hidden="true">
+        <img id="portrait-image" class="portrait-image" alt="" draggable="false">
       </div>
-      <div class="dlg-choices hidden" id="dlg-choices"></div>
+      <div id="dialogue" class="dialogue hidden">
+        <div class="dlg-box">
+          <div class="dlg-who hidden" id="dlg-who"></div>
+          <div class="dlg-text" id="dlg-text"></div>
+          <div class="dlg-next hidden" id="dlg-next">▼</div>
+        </div>
+        <div class="dlg-choices hidden" id="dlg-choices"></div>
+      </div>
     </div>
   </div>
 
@@ -228,6 +251,7 @@
 <script src="js/map.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/entities.js"></script>
+<script src="js/portrait.js"></script>
 <script src="js/story.js"></script>
 <script src="js/story-data.js"></script>
 <script src="js/map-data.js"></script>

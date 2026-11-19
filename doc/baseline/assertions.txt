@@ -215,10 +215,10 @@ PASS  右侧推入墙体后被推出  x=491.0
 PASS  连续 900 帧碰撞推进不穿墙  final=162,953
 PASS  6 个随机地图：出生点到传送门均连通  seed 1000+
 PASS  12 秒战斗模拟完成  frames=720
-PASS  玩家在模拟中真实移动  moved=510px
-PASS  攻击动作被触发  attacks=4
-PASS  伤害结算无异常  dealt=93
-PASS  血量始终在合法区间  hp=82
+PASS  玩家在模拟中真实移动  moved=514px
+PASS  攻击动作被触发  attacks=3
+PASS  伤害结算无异常  dealt=95
+PASS  血量始终在合法区间  hp=100
 PASS  模拟期间玩家从未进入墙体  violations=0
 PASS  模拟期间玩家与怪物从未重叠  violations=0
 PASS  位置与血量无 NaN  

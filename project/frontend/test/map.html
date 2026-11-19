@@ -167,7 +167,7 @@
     hall.props.length + ' / ' + cellar.props.length);
   var door = null;
   for (var p = 0; p < hall.props.length; p++) if (hall.props[p].kind === 'door') door = hall.props[p];
-  row(!!door && door.solidIf === '!ch1_钥匙', '地窖门挂了条件：没钥匙就挡路',
+  row(!!door && door.solidIf === '!ch1_开门次数', '地窖门由实际开门交互控制，而不是钥匙持有状态',
     door ? door.solidIf : '找不到门');
   row(door && door.x === hall.markers['地窖门'].x, '门和它的交互事件指着同一个标记');
 
@@ -177,10 +177,15 @@
   row(!reachableLocked, '锁着的时候，出口从出生点走不到');
   G.Story.setFlag('ch1_钥匙', 1);
   G.Map.refreshBlocks(hall);
+  var reachableWithKeyOnly = pathExists(hall, hall.markers['出生点'], alcove);
+  G.Story.setFlag('ch1_开门次数', 1);
+  G.Map.refreshBlocks(hall);
   var reachableUnlocked = pathExists(hall, hall.markers['出生点'], alcove);
   G.Story.setFlag('ch1_钥匙', 0);
+  G.Story.setFlag('ch1_开门次数', 0);
   G.Map.refreshBlocks(hall);
-  row(reachableUnlocked, '拿到钥匙之后，出口才走得到');
+  row(!reachableWithKeyOnly, '只有钥匙、尚未开门时，出口仍然走不到');
+  row(reachableUnlocked, '实际开门之后，出口才走得到');
   row(reachableLocked !== reachableUnlocked, '门的开合真的改变了可通行性',
     'locked=' + reachableLocked + ' unlocked=' + reachableUnlocked);
 
@@ -305,6 +310,9 @@
       }
       return true;
     }
+    function rectsOverlap(a, b) {
+      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    }
     function drainIn(max) {
       var n = 0;
       for (var warm = 0; warm < 3 && !G2.Story.isRunning(); warm++) step(1);
@@ -337,8 +345,27 @@
     step(1);
     row(G2.Story.currentId() === 'hall.awake', '开场事件是这张图自己的', 'id=' + G2.Story.currentId());
     row(Game.state === 'story', '剧情接管，世界冻结', 'state=' + Game.state);
+
+    var portrait = w.document.getElementById('portrait');
+    var portraitImg = w.document.getElementById('portrait-image');
+    var dlgBoxEl = w.document.querySelector('.dlg-box');
+    row(portrait && !portrait.classList.contains('hidden') && portrait.classList.contains('show') &&
+      portraitImg && (String(portraitImg.getAttribute('src')).indexOf('cape-swordsman-lantern.png') >= 0 ||
+        (portrait.classList.contains('loading') && G2.Portrait.current().id === 'wanderer')),
+      '开场对白显示或预载当前主角的本地立绘',
+      portraitImg ? portraitImg.getAttribute('src') : '没有图');
+    row(w.document.getElementById('dialogue').classList.contains('with-portrait') &&
+      dlgBoxEl && !rectsOverlap(portrait.getBoundingClientRect(), dlgBoxEl.getBoundingClientRect()),
+      '对话框为立绘让位，两者互不遮挡');
+    row(G2.Portrait && G2.Portrait.current().scene === 'ch1.hall', '立绘模块跟随当前场景',
+      G2.Portrait ? G2.Portrait.current().scene : '没有模块');
+
     drainIn();
     row(!G2.Story.isRunning() && Game.state === 'playing', '开场播完，世界解冻');
+    row(!G2.Portrait.visible() && !portrait.classList.contains('show') &&
+      portrait.getAttribute('aria-hidden') === 'true' &&
+      !w.document.getElementById('dialogue').classList.contains('with-portrait'),
+      '对白结束后立绘退出显示状态，淡出不阻塞剧情');
 
     /* --- 走到书桌，按 E 拿钥匙 --- */
     Game.enemies.length = 0;
@@ -363,19 +390,45 @@
     row(G2.Story.flag('ch1_钥匙') === 1, '钥匙进了剧情变量（物品 = 计数 flag）',
       'ch1_钥匙=' + G2.Story.flag('ch1_钥匙'));
 
+    /* --- 获得道具弹窗：图标、名称、非阻塞状态 --- */
+    var loot = w.document.getElementById('loot-popup');
+    var lootName = w.document.getElementById('loot-popup-name');
+    var lootIcon = loot && loot.querySelector('.inventory-sprite');
+    row(loot && loot.classList.contains('show') && lootName &&
+      lootName.textContent === '生锈的钥匙',
+      '拿到钥匙时弹出经典 RPG 获得提示',
+      lootName ? lootName.textContent : '没有弹窗');
+    row(lootIcon && lootIcon.width === 12 && lootIcon.height === 28 &&
+      w.getComputedStyle(lootIcon).imageRendering === 'pixelated',
+      '弹窗复用背包的 12x28 点阵像素图标',
+      lootIcon ? lootIcon.width + 'x' + lootIcon.height : '没有图标');
+    row(Game.state === 'playing' && w.document.getElementById('inventory').classList.contains('hidden'),
+      '弹窗不改游戏状态，也不打开背包', 'state=' + Game.state);
+    Game.hideItemGet();
+    row(loot && !loot.classList.contains('show'), '提示会自动收起，不挡后续操作');
+
     tap('KeyE');
     drainIn();
     row(G2.Story.flag('ch1_钥匙') === 1, '再看一次不会拿到第二把钥匙');
+    row(loot && !loot.classList.contains('show'), '重复调查不会重复弹获得提示');
 
-    /* --- 门开了 --- */
-    var blocksLocked = 0;
-    row(Game.world.blocks.length === 18, '拿到钥匙后障碍表少了一项（门开了）',
+    /* --- 拿到钥匙不等于开门；走到门前交互后才移除碰撞 --- */
+    row(Game.world.blocks.length === 19, '只拿到钥匙时门仍然挡路',
       'blocks=' + Game.world.blocks.length);
+    row(G2.Story.flag('ch1_开门次数') === undefined ||
+      G2.Story.flag('ch1_开门次数') === 0, '尚未发生开门交互');
 
     var doorMk = Game.world.markers['地窖门'];
     Game.player.x = doorMk.x; Game.player.y = doorMk.y - 30;
     step(2);
     row(!w.document.getElementById('prompt').classList.contains('hidden'), '门前也有交互提示');
+
+    tap('KeyE');
+    drainIn();
+    row(G2.Story.flag('ch1_开门次数') === 1, '在门前交互后记录开门动作',
+      'ch1_开门次数=' + G2.Story.flag('ch1_开门次数'));
+    row(Game.world.blocks.length === 18, '交互之后门才从障碍表移除',
+      'blocks=' + Game.world.blocks.length);
 
     // 世界解冻后再推：这一次应当穿得过去
     hold('KeyS', 90);
@@ -388,6 +441,8 @@
     row(Game.portalReady === true, '手工地图不清怪也放行', 'portalReady=' + Game.portalReady);
     tap('KeyE');
     row(Game.world.mapId === 'ch1.cellar', '按 E 走到下一张手工地图', 'map=' + Game.world.mapId);
+    row(G2.Portrait && G2.Portrait.current().scene === 'ch1.cellar', '切到地窖后立绘场景同步更新',
+      G2.Portrait ? G2.Portrait.current().scene : '没有模块');
     row(Game.enemies.length === 3, '地窖的敌人也是地图数据里的', 'enemies=' + Game.enemies.length);
     row(w.document.getElementById('map-text').textContent === '一层 · 地窖' && runChipsHidden(w),
       'HUD 地名当场跟着换（不等开场对白结束）', w.document.getElementById('map-text').textContent);
@@ -402,6 +457,11 @@
     step(2);
     tap('KeyE');
     row(G2.Story.currentId() === 'cellar.stele', '按 E 触发石碑事件', 'id=' + G2.Story.currentId());
+    // 这条事件的文本没有 who，直接验证映射表：石柱属于"不该出现主角立绘"的说话人
+    G2.Portrait.showFor('石柱', 'ch1.cellar');
+    row(!portrait.classList.contains('show') && !G2.Portrait.visible(), '石柱说话时主角立绘退出显示状态',
+      'portrait=' + portrait.className + ' state=' + JSON.stringify(G2.Portrait.current()));
+    G2.Portrait.showFor('', 'ch1.cellar');
     drainIn();
     row(G2.Story.flag('读过石碑') === 1, '读过石碑记了一次数', '读过石碑=' + G2.Story.flag('读过石碑'));
 
@@ -410,6 +470,8 @@
     step(2);
     tap('KeyE');
     row(Game.world.mapId === 'ch1.hall', '地窖的出口回到门厅', 'map=' + Game.world.mapId);
+    row(G2.Portrait && G2.Portrait.current().scene === 'ch1.hall', '返回门厅时立绘场景回切',
+      G2.Portrait ? G2.Portrait.current().scene : '没有模块');
 
     /* --- 程序化地牢不受影响 --- */
     Game.startRun();
