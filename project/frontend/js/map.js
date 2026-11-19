@@ -46,6 +46,7 @@
   };
 
   var defs = {};      // id → 解析结果
+  var sources = {};   // 未解析的工程源数据，与运行时实例分离
   var order = [];     // 定义顺序，用于 all()
   var errors = [];
   var cfg = { entry: null, density: 0.9 };
@@ -56,7 +57,7 @@
      定义与解析
      ============================================================ */
 
-  function define(id, def) {
+  function define(id, def, replaceExisting) {
     if (!id || typeof id !== 'string') { report('地图缺少 id'); return null; }
     if (!def || typeof def !== 'object') { report(id + '：缺少定义对象'); return null; }
 
@@ -250,8 +251,10 @@
       report(id + '：出口 ' + px(parsed.portal) + ' 在实心格里');
     }
 
-    if (defs[id]) report(id + '：被重复定义，后一次覆盖前一次');
-    else order.push(id);
+    if (defs[id]) {
+      if (!replaceExisting) report(id + '：被重复定义，后一次覆盖前一次');
+    } else order.push(id);
+    sources[id] = JSON.parse(JSON.stringify(def));
     defs[id] = parsed;
     return parsed;
   }
@@ -479,12 +482,24 @@
      ============================================================ */
   var Map = {
     define: define,
+    source: function (id) { return sources[id] ? JSON.parse(JSON.stringify(sources[id])) : null; },
+    validate: function (id, def) {
+      var saved = [defs, sources, order, errors];
+      defs = {}; sources = {}; order = []; errors = [];
+      try { define(id, def); return errors.slice(); }
+      finally { defs = saved[0]; sources = saved[1]; order = saved[2]; errors = saved[3]; }
+    },
+    replace: function (id, def) {
+      var issues = Map.validate(id, def);
+      if (issues.length) throw new Error(issues.join('；'));
+      return define(id, def, true);
+    },
     build: build,
     get: function (id) { return defs[id] || null; },
     has: function (id) { return !!defs[id]; },
     all: function () { var o = []; for (var i = 0; i < order.length; i++) o.push(defs[order[i]]); return o; },
     ids: function () { return order.slice(); },
-    clear: function () { defs = {}; order = []; errors.length = 0; },
+    clear: function () { defs = {}; sources = {}; order = []; errors.length = 0; },
     errors: function () { return errors.slice(); },
     clearErrors: function () { errors.length = 0; },
     refreshBlocks: refreshBlocks,
@@ -506,8 +521,8 @@
       var out = [];
       function ok(name, pass, detail) { out.push({ name: name, pass: !!pass, detail: detail || '' }); }
 
-      var keepDefs = defs, keepOrder = order, keepErrors = errors, keepCfg = cfg;
-      defs = {}; order = []; errors = []; cfg = { entry: null, density: 0.9 };
+      var keepDefs = defs, keepOrder = order, keepErrors = errors, keepCfg = cfg, keepSources = sources;
+      defs = {}; sources = {}; order = []; errors = []; cfg = { entry: null, density: 0.9 };
 
       var TILE = T;
       var d = define('t.map', {
@@ -639,7 +654,7 @@
         ok('（跳过）剧情层未加载，命名锚点未测', true);
       }
 
-      defs = keepDefs; order = keepOrder; errors = keepErrors; cfg = keepCfg;
+      defs = keepDefs; sources = keepSources; order = keepOrder; errors = keepErrors; cfg = keepCfg;
       var pass = 0;
       for (var q = 0; q < out.length; q++) if (out[q].pass) pass++;
       return { total: out.length, pass: pass, cases: out };

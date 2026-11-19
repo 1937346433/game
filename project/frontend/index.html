@@ -16,7 +16,7 @@
 
     <div id="hud" class="hud hidden">
       <div class="hud-top">
-        <div class="hp-wrap">
+        <div class="hp-wrap" id="hud-health">
           <div class="hp-label"><span>生命</span><b id="hp-text">100 / 100</b></div>
           <div class="bar"><i id="hp-fill"></i></div>
           <div class="bar small"><i id="dash-fill"></i></div>
@@ -24,7 +24,7 @@
         <!-- 两组读数口径互斥，由 updateHud 按 world.handmade 切换：
              程序化地牢要的是"层 / 金币 / 击杀 / 用时"；
              手工剧情地图上这些都没有意义，该回答的是"我在哪"。 -->
-        <div class="hud-right">
+        <div class="hud-right" id="hud-location">
           <div class="chip chip-map hidden" id="map-chip"><span class="k">所在</span><b id="map-text"></b></div>
           <div class="chip chip-run"><span class="k">层</span><b id="floor-text">1</b></div>
           <div class="chip chip-run"><span class="k">金币</span><b id="coin-text">0</b></div>
@@ -32,7 +32,7 @@
           <div class="chip chip-run"><span class="k">用时</span><b id="time-text">00:00</b></div>
         </div>
       </div>
-      <div class="hud-hint">WASD 移动 · J 攻击 · Shift 冲刺 · E 交互 · B 背包 · Esc 暂停</div>
+      <div class="hud-hint" id="hud-hint">WASD 移动 · J 攻击 · Shift 冲刺 · E 交互 · B 背包 · Esc 暂停</div>
       <div class="toast" id="toast"></div>
     </div>
 
@@ -231,5 +231,7 @@
 <script src="js/map-data.js"></script>
 <script src="js/inventory.js"></script>
 <script src="js/game.js"></script>
+<script src="js/editor-model.js"></script>
+<script src="js/editor-runtime.js"></script>
 </body>
 </html>

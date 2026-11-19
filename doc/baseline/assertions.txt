@@ -28,6 +28,13 @@ PASS  [3D] 背向相机的面被剔除  cull=1
 PASS  [3D] 颜色缓冲 alpha 通道完整  bad=0 / 57600
 PASS  [3D] 着色函数结果确定  
 PASS  [3D] 颜色按 8 级量化（像素风硬边）  rgb=112,128,152
+PASS  [3D] [掩体] 相机与玩家之间的墙被检测为遮挡  hits=w:0,1
+PASS  [3D] [掩体] 检测不修改墙地图  
+PASS  [3D] [掩体] 遮挡后淡入且仍有最低可见度  fade=0.39 a=0.72
+PASS  [3D] [掩体] 持续遮挡时平滑趋近目标  fade=0.96
+PASS  [3D] [掩体] 玩家离开后自动恢复不透明  state=null
+PASS  [3D] [掩体] 高道具算遮挡，开着的门不算  hits=p:0
+PASS  [3D] [掩体] 检测不修改道具碰撞状态  
 PASS  [3D] [光影] 地牢里收集到火把光源  emitters=11
 PASS  [3D] [光影] 火把全部锚在朝空的墙面上  11/11 在墙格，11/11 朝空地
 PASS  [3D] [光影] 同一状态两次绘制逐字节一致  hash=1130732357
@@ -205,10 +212,10 @@ PASS  右侧推入墙体后被推出  x=491.0
 PASS  连续 900 帧碰撞推进不穿墙  final=162,953
 PASS  6 个随机地图：出生点到传送门均连通  seed 1000+
 PASS  12 秒战斗模拟完成  frames=720
-PASS  玩家在模拟中真实移动  moved=491px
+PASS  玩家在模拟中真实移动  moved=502px
 PASS  攻击动作被触发  attacks=5
-PASS  伤害结算无异常  dealt=97
-PASS  血量始终在合法区间  hp=90
+PASS  伤害结算无异常  dealt=95
+PASS  血量始终在合法区间  hp=100
 PASS  模拟期间玩家从未进入墙体  violations=0
 PASS  模拟期间玩家与怪物从未重叠  violations=0
 PASS  位置与血量无 NaN  

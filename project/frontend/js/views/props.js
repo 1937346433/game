@@ -54,7 +54,10 @@
     /* 贴地阴影：有高度的东西不给影子就会"浮"在地砖上。
        书架和祭坛这类高家具也吃提灯的长影 —— 玩家举着灯走过一排柜子时，
        影子会在墙上扫过去，那一下比任何贴图都更能说明"这里的空间是真的"。 */
-    if (!open && s.h > 6) {
+    /* 半透明回绘只重画物体本身。影子是乘性/覆盖几何，回绘时再画一遍会
+       把已经淡出的影子加倍压暗，而且 castShadow 会占 z。 */
+    var ghost = P.coverDrawing && P.coverDrawing();
+    if (!open && s.h > 6 && !ghost) {
       var pr = Math.max(s.sx, s.sy) * 0.5;
       P.castShadow(p.x, p.y, pr, s.h, 0.34);
       P.shadowDisc(p.x, p.y, pr, 0.3);

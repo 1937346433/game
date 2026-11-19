@@ -402,6 +402,7 @@
     this.layerStartHp = this.player.hp;
     this.currentMap = id;
     this.syncHudMode();
+    if (G.EditorRuntime) G.EditorRuntime.onMapLoaded(id);
     return true;
   };
 
@@ -582,6 +583,7 @@
   };
 
   Game.update = function (dt) {
+    if (G.EditorRuntime && G.EditorRuntime.isEditing()) return;
     this.time += dt;
 
     /* 剧情层先跑：它会读取本帧的按键边沿，并可能在同帧把 state 切成 'story'

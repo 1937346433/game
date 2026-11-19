@@ -18,6 +18,7 @@
 
   var P = null;
   var bandX0 = new Int32Array(64), bandX1 = new Int32Array(64);
+  var wallBandY0 = 0, wallBandY1 = 0;
 
   function wallSide(nx, ny, r, g, b, ax, ay, bx, by, zt) {
     var ix = bx - ax, iy = by - ay;
@@ -52,6 +53,7 @@
       ty0 = Math.max(0, Math.floor((cam.y - 500) / T));
       ty1 = Math.min(world.H - 1, Math.floor((cam.y + 320) / T));
     }
+    wallBandY0 = ty0; wallBandY1 = ty1;
     if (bandX0.length < world.H) { bandX0 = new Int32Array(world.H); bandX1 = new Int32Array(world.H); }
     var tx, ty, rowLo, rowHi;
     for (ty = ty0; ty <= ty1; ty++) {
@@ -134,40 +136,66 @@
     for (ty = ty0; ty <= ty1; ty++) {
       for (tx = bandX0[ty]; tx <= bandX1[ty]; tx++) {
         if (!world.isWall(tx, ty)) continue;
+        // 正在淡出的墙从主 pass 跳过，最后再以半透明回绘；否则它会先写 z，
+        // 把玩家挡在外面，透明层就再也透不出人。
+        if (P.wallFade && P.wallFade(tx, ty) < 0.995) continue;
+        paintWall(world, tx, ty, seed, true);
+      }
+    }
+  }
 
-        var wh = G.hash2(tx, ty, seed + 13);
-        var wh2 = G.hash2(tx, ty, seed + 19);
-        var wPat = G.hash2(tx >> 1, ty >> 1, seed + 29);
-        var wb = 58 + wh * 28 + wPat * 20;
-        var x0 = tx * T, y0 = ty * T;
-        var x1 = x0 + T, y1 = y0 + T;
-        var zt = P.WALL_H;
+  /* 单块墙的几何。主 pass 和半透明回绘共用，保证形状、颜色、绘制顺序
+     完全一致 —— 变的只有渲染器的 alpha 通道。 */
+  function paintWall(world, tx, ty, seed, collectTorch) {
+    var T = G.TILE;
+    var wh = G.hash2(tx, ty, seed + 13);
+    var wh2 = G.hash2(tx, ty, seed + 19);
+    var wPat = G.hash2(tx >> 1, ty >> 1, seed + 29);
+    var wb = 58 + wh * 28 + wPat * 20;
+    var x0 = tx * T, y0 = ty * T;
+    var x1 = x0 + T, y1 = y0 + T;
+    var zt = P.WALL_H;
 
-        // 只画与空地相邻的侧面，避免内部面互相打架
-        if (!world.isWall(tx, ty + 1)) {
-          wallSide(0, 1, wb, wb * 1.02, wb * 1.14, x0, y1, x1, y1, zt);
-          if (P.torch.count() < 24) {
-            var tp = P.torchSpot(world, tx, ty, seed);
-            if (tp) P.torch.add(tp.x, tp.y, tp.ph);
-          }
-        }
-        if (!world.isWall(tx, ty - 1)) {
-          wallSide(0, -1, wb * 0.92, wb * 0.94, wb * 1.08, x1, y0, x0, y0, zt);
-        }
-        if (!world.isWall(tx + 1, ty)) {
-          wallSide(1, 0, wb, wb * 1.02, wb * 1.12, x1, y0, x1, y1, zt);
-        }
-        if (!world.isWall(tx - 1, ty)) {
-          wallSide(-1, 0, wb, wb * 1.02, wb * 1.12, x0, y1, x0, y0, zt);
-        }
+    // 只画与空地相邻的侧面，避免内部面互相打架
+    if (!world.isWall(tx, ty + 1)) {
+      wallSide(0, 1, wb, wb * 1.02, wb * 1.14, x0, y1, x1, y1, zt);
+      if (collectTorch && P.torch.count() < 24) {
+        var tp = P.torchSpot(world, tx, ty, seed);
+        if (tp) P.torch.add(tp.x, tp.y, tp.ph);
+      }
+    }
+    if (!world.isWall(tx, ty - 1)) {
+      wallSide(0, -1, wb * 0.92, wb * 0.94, wb * 1.08, x1, y0, x0, y0, zt);
+    }
+    if (!world.isWall(tx + 1, ty)) {
+      wallSide(1, 0, wb, wb * 1.02, wb * 1.12, x1, y0, x1, y1, zt);
+    }
+    if (!world.isWall(tx - 1, ty)) {
+      wallSide(-1, 0, wb, wb * 1.02, wb * 1.12, x0, y1, x0, y0, zt);
+    }
 
-        // 顶面：先铺暗色底，再压内缩亮面 —— 石块边缘出现"倒角高光"。
-        var tb = (128 + wh2 * 30) * (((tx + ty) & 1) ? 1 : 0.945);
-        P.face(0, 0, 1, tb * 0.54, tb * 0.59, tb * 0.72,
-          x0, y0, zt, x1, y0, zt, x1, y1, zt, x0, y1, zt);
-        P.face(0, 0, 1, tb * 0.98, tb, tb * 1.12,
-          x0 + 2.5, y0 + 2.5, zt, x1 - 2.5, y0 + 2.5, zt,
-          x1 - 2.5, y1 - 2.5, zt, x0 + 2.5, y1 - 2.5, zt);
+    // 顶面：先铺暗色底，再压内缩亮面 —— 石块边缘出现"倒角高光"。
+    var tb = (128 + wh2 * 30) * (((tx + ty) & 1) ? 1 : 0.945);
+    P.face(0, 0, 1, tb * 0.54, tb * 0.59, tb * 0.72,
+      x0, y0, zt, x1, y0, zt, x1, y1, zt, x0, y1, zt);
+    P.face(0, 0, 1, tb * 0.98, tb, tb * 1.12,
+      x0 + 2.5, y0 + 2.5, zt, x1 - 2.5, y0 + 2.5, zt,
+      x1 - 2.5, y1 - 2.5, zt, x0 + 2.5, y1 - 2.5, zt);
+  }
+
+  /* 主 pass 之后、火焰之前回绘淡出的墙。alpha 由渲染器逐块设置，
+     这条通道不写 z，所以火焰、剧情标记和子弹仍按自己的深度正常显示。 */
+  function drawFadedWalls(world) {
+    if (!P || !P.wallFade || !P.beginCover) return;
+    var T = G.TILE, seed = world.floor * 77;
+    for (var ty = wallBandY0; ty <= wallBandY1; ty++) {
+      for (var tx = bandX0[ty]; tx <= bandX1[ty]; tx++) {
+        if (!world.isWall(tx, ty)) continue;
+        var alpha = P.wallFade(tx, ty);
+        if (alpha >= 0.995) continue;
+        P.beginCover(alpha);
+        paintWall(world, tx, ty, seed, false);
+        P.endCover();
       }
     }
   }
@@ -244,6 +272,7 @@
     init: function (prim) { P = prim; },
     ready: function () { return !!P; },
     drawWorld: drawWorld,
+    drawFadedWalls: drawFadedWalls,
     drawPortal: drawPortal,
     drawTorchGlow: drawTorchGlow,
     drawTorchFlame: drawTorchFlame

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>深渊回响 · 场景编辑器</title>
+<link rel="stylesheet" href="css/editor.css">
+</head>
+<body>
+<div id="editor">
+  <header class="appbar">
+    <div class="brand-mark" aria-hidden="true">A</div>
+    <div class="brand"><strong>深渊回响</strong><span>场景编辑器 <small>01</small></span></div>
+    <span class="bar-separator"></span>
+    <input id="project-name" aria-label="工程名称" value="正在连接游戏…" maxlength="120" disabled>
+    <span id="dirty" class="badge">连接中</span>
+    <nav class="file-actions" aria-label="工程操作">
+      <button id="import" type="button">导入</button>
+      <button id="save" type="button" title="Ctrl+S 保存到当前浏览器">保存草稿</button>
+      <button id="export" type="button">导出工程</button>
+      <button id="publish" type="button" class="primary">同步到游戏</button>
+      <button id="help" type="button" class="icon-button" aria-label="使用说明">?</button>
+    </nav>
+  </header>
+  <div class="workbar">
+    <div class="scene-picker"><span class="tiny-label">场景</span><select id="scene-select" aria-label="当前场景" disabled></select><button id="new-scene" type="button" title="新建场景" aria-label="新建场景">＋</button></div>
+    <div class="history-actions"><button id="undo" type="button" title="撤销 Ctrl+Z" disabled>↶</button><button id="redo" type="button" title="重做 Ctrl+Shift+Z" disabled>↷</button></div>
+    <div class="play-actions"><button id="play" type="button" disabled><span aria-hidden="true">▶</span> 运行场景</button><span id="mode-label">编辑模式</span></div>
+    <button id="restore" type="button">恢复草稿</button>
+    <button id="export-runtime" type="button">导出运行包</button>
+  </div>
+  <div class="workspace">
+    <aside class="hierarchy panel">
+      <header class="panel-header"><h2>场景层级</h2><span id="node-count" class="muted">—</span></header>
+      <div class="search-wrap"><input id="search" type="search" placeholder="搜索对象…" aria-label="搜索对象"></div>
+      <div class="tree-actions"><button id="add-group" type="button">＋ 分组</button><button id="duplicate" type="button" title="Ctrl+D">复制</button><button id="delete" type="button" class="danger-text" title="Delete">删除</button></div>
+      <div id="tree" class="tree" role="tree" aria-label="对象层级树"></div>
+      <div class="sidebar-foot"><span class="status-dot"></span>本地工程 · 零依赖运行时</div>
+    </aside>
+    <main class="center">
+      <section class="viewport-panel panel" aria-label="编辑视口">
+        <header class="viewport-header">
+          <div class="tabs" role="tablist" aria-label="视口模式"><button class="active" data-view="scene" role="tab" aria-selected="true">场景 <small>2D</small></button><button data-view="ui" role="tab" aria-selected="false">界面 <small>UI</small></button><button data-view="game" role="tab" aria-selected="false">游戏 <small>3D</small></button></div>
+          <span id="scene-label" class="muted">加载场景中</span>
+          <span id="bridge-status" class="bridge-status">连接中</span>
+        </header>
+        <div class="viewport-tools"><span class="tool-symbol" title="选择并拖拽">↖</span><span class="muted">移动 / 缩放</span><span class="toolbar-fill"></span><label><input id="grid" type="checkbox" checked> 网格</label><label><input id="snap" type="checkbox" checked> 吸附</label><select id="snap-size" aria-label="吸附间距"><option value="8">8 px</option><option value="16" selected>16 px</option><option value="32">32 px</option></select><button id="fit" type="button" title="F 适应视口">适应</button><output id="zoom">100%</output></div>
+        <div id="viewport" class="viewport view-scene" tabindex="0" aria-label="场景画布，可拖拽对象，滚轮缩放，中键平移">
+          <canvas id="scene-canvas"></canvas>
+          <div id="game-surface" class="game-surface"><iframe id="runtime" title="真实游戏预览" src="index.html?editorPreview=1"></iframe><div id="ui-overlay" class="ui-overlay"></div></div>
+          <div id="loading" class="viewport-empty"><div class="loading-orbit"></div><strong>连接游戏运行时</strong><span>正在读取现有地图、场景对象与界面</span></div>
+          <div id="viewport-caption" class="viewport-caption">俯视布局 · 世界坐标 / px</div>
+          <div class="axis" aria-hidden="true"><span>X</span><span>Y</span></div>
+        </div>
+        <footer class="viewport-footer"><span id="selection-info">未选择对象</span><span id="pointer-info">X —　Y —</span><span>拖拽移动 · 右下角缩放 · F 聚焦</span></footer>
+      </section>
+      <section class="assets-panel panel">
+        <header class="panel-header"><div class="tabs"><button class="active" data-bottom="assets">对象资源</button><button data-bottom="log">诊断 <span id="log-count">0</span></button></div><span class="muted">拖入视口，或点击添加</span></header>
+        <div id="asset-list" class="asset-list"></div><div id="log" class="log" role="log" aria-live="polite" hidden></div>
+      </section>
+    </main>
+    <aside class="inspector panel"><header class="panel-header"><h2>检查器</h2><span class="muted">INSPECTOR</span></header><div id="inspector" class="inspector-content"><div class="empty-state">选择一个对象<br><span>在场景或层级树中点击</span></div></div></aside>
+  </div>
+  <footer class="statusbar"><span><i class="status-dot"></i><span id="status">正在初始化</span></span><span id="revision">revision 0</span><span>W / H 尺寸 · Ctrl+S 保存 · Ctrl+Z 撤销</span><button id="open-game" type="button">打开已同步游戏 ↗</button></footer>
+</div>
+<input id="import-file" type="file" accept=".json,application/json" hidden>
+<dialog id="help-dialog"><div class="dialog-head"><h2>从编辑到运行</h2><button id="close-help" type="button" aria-label="关闭使用说明">×</button></div><div class="help-body">
+  <h3>工作流</h3><p>场景页用于地图对象的俯视布局；界面页直接在真实游戏画面上编辑 HUD 与新增 UI；游戏页用于实际试玩。拖拽对象移动，拖右下角手柄调整尺寸，右侧修改参数、父级和组件。试玩时锁定编辑；停止会从工程重建场景，丢弃试玩中的临时状态。</p>
+  <h3>保存与发布</h3><p>保存草稿仅写入本浏览器的独立编辑器存储，自动恢复备份也会保留。导出工程包含可继续编辑的版本化 JSON；运行包可重新导入，经过校验后与同一编译器产生地图数据。同步到游戏会发布到当前同源浏览器存储，打开已同步游戏使用该工程。静态站点不会直接改写源码文件；跨设备或部署请携带导出文件。</p>
+  <h3>集成与模块</h3><p><code>editor-model.js</code> 是共享工程模型、组件注册表、校验、编译与历史记录；<code>editor.js</code> 负责编辑事务、层级和持久化；<code>editor-viewport.js</code> 负责画布与拖拽；<code>editor-inspector.js</code> 负责属性与组件表单；<code>editor-runtime.js</code> 把工程应用到现有 <code>G.Map / G.Game</code>，并负责消息桥接和 UI DOM 适配。普通游戏入口不带参数时行为不变；<code>?edited=1</code> 启用已发布工程。</p>
+  <h3>数据一致性</h3><p>工程 JSON 是唯一事实来源，稳定 ID 连接对象与层级。编辑事务先校验再提交；撤销、重做和导入均增加修订号。预览通过来源校验、会话标识、递增序号和 ACK 确认同步。保存、导出、发布会等待当前修订确认；无效工程不会替换运行时。每次编辑会重建预览，不是保留战斗状态的热更。编辑器中的标记键保持稳定，移动标记会同步其绑定道具与剧情锚点。</p>
+  <h3>边界与操作</h3><p>父级分组提供平移与启用状态继承，不提供骨骼或复杂变换；世界层级决定数据顺序，3D 遮挡仍由原有深度缓冲处理。UI 层级决定叠放顺序。当前支持已有道具、敌人出生点、标记与三种内置 HUD，以及自定义面板、文本、按钮；不执行导入文件中的脚本。需要通过同源 HTTP 服务打开，不能直接双击 file:// 页面。</p>
+</div></dialog>
+<script src="js/editor-model.js"></script><script src="js/editor-viewport.js"></script><script src="js/editor-inspector.js"></script><script src="js/editor.js"></script>
+</body>
+</html>

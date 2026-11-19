@@ -266,6 +266,10 @@
   var _color = 0;         // 当前面颜色
   var _alpha = 1;         // 当前面透明度（1 = 不透明）；乘性模式下是亮度系数
   var _mode = 0;          // 0 = 覆盖, 1 = alpha 混合, 2 = 加法混合, 3 = 乘性
+  /* 4 = alpha 混合但不写 z。掩体透明通道专用：掩体已经从主 pass 跳过，
+     最后一层只把半透明面贴回画面；写 z 会挡住之后的火焰、符文和子弹。 */
+  var _coverDrawing = false;
+  var _coverAlpha = 1;
 
   function rasterTri(x0, y0, z0, x1, y1, z1, x2, y2, z2) {
     statTris++;
@@ -339,11 +343,11 @@
             if (mode === 0) {
               zb[idx] = iz;
               buf[idx] = col;
-            } else if (mode === 1) {
+            } else if (mode === 1 || mode === 4) {
               var d = buf[idx];
               var dr = d & 255, dg = (d >>> 8) & 255, db = (d >>> 16) & 255;
               var sr = col & 255, sg = (col >>> 8) & 255, sb = (col >>> 16) & 255;
-              zb[idx] = iz;
+              if (mode === 1) zb[idx] = iz;
               buf[idx] = pack(
                 dr + (sr - dr) * alpha,
                 dg + (sg - dg) * alpha,
@@ -451,8 +455,12 @@
        法阵这几样，全都是"自己亮"，没有一样是"被照亮的"。 */
     _color = shadeCol(nx, ny, nz, cr, cg, cb, depth,
       mx + eyeX, my + eyeY, mz + eyeZ, _emis || md === 2);
-    _alpha = alpha === undefined ? 1 : alpha;
-    _mode = md;
+    var a = alpha === undefined ? 1 : alpha;
+    if (_coverDrawing) {
+      _alpha = _coverAlpha * a;
+      // 自发光（加法）保留加法通道：灯头、符文不会因为半透明变成死灰。
+      _mode = md === 2 ? 2 : 4;
+    } else { _alpha = a; _mode = md; }
 
     cpX[0] = x0; cpY[0] = y0; cpZ[0] = z0;
     cpX[1] = x1; cpY[1] = y1; cpZ[1] = z1;
@@ -474,8 +482,11 @@
     var md = mode || 0;
     _color = shadeCol(nx, ny, nz, cr, cg, cb, depth,
       mx + eyeX, my + eyeY, mz + eyeZ, _emis || md === 2);
-    _alpha = alpha === undefined ? 1 : alpha;
-    _mode = md;
+    var a = alpha === undefined ? 1 : alpha;
+    if (_coverDrawing) {
+      _alpha = _coverAlpha * a;
+      _mode = md === 2 ? 2 : 4;
+    } else { _alpha = a; _mode = md; }
 
     cpX[0] = x0; cpY[0] = y0; cpZ[0] = z0;
     cpX[1] = x1; cpY[1] = y1; cpZ[1] = z1;
@@ -568,7 +579,9 @@
     statQuads++;
     var depth = (cx - eyeX) * fX + (cy - eyeY) * fY + (zt - eyeZ) * fZ;
     _color = shadeCol(0, 0, 1, cr, cg, cb, depth, cx, cy, zt, _emis);
-    _alpha = 1; _mode = 0;
+    // 八棱台顶面原来强制不透明；掩体回绘时也要跟着淡出，否则柱子顶会留下硬块。
+    if (_coverDrawing) { _alpha = _coverAlpha; _mode = 4; }
+    else { _alpha = 1; _mode = 0; }
     for (var k = 0; k < 8; k++) {
       cpX[k] = cx + (ringX[k] * rx * c - ringY[k] * ry * s) * top;
       cpY[k] = cy + (ringX[k] * rx * s + ringY[k] * ry * c) * top;
@@ -652,6 +665,126 @@
      可见梯形扫描、墙高、火把表都通过端口传递，这里只负责转发。 */
   function drawWorld(world) {
     if (G.Views && G.Views.scene && G.Views.scene.ready()) G.Views.scene.drawWorld(world);
+  }
+
+  /* ---------------- 掩体透视（纯渲染层） ----------------
+     这只回答一个问题：从当前相机眼点看过去，哪些实体挡在玩家身前？
+     它是几何投影检查，不调用 world.isBlocked / solidNow 的玩法结果，
+     更不写回它们。碰撞、光照遮挡、敌人视线全部仍走原来的代码。 */
+  var coverEnabled = true;
+  var coverFloorAlpha = 0.30;   // 完全淡出时掩体仍保留三成可见度
+  var coverSpeed = 10;          // 每秒逼近速度，约 0.2 秒完成一次切换
+  var coverStates = Object.create(null);
+  var coverHits = Object.create(null);
+  var coverWorld = null;
+
+  function wallCoverKey(tx, ty) { return 'w:' + tx + ',' + ty; }
+
+  function propCoverKey(p, index) { return 'p:' + index; }
+
+  function fadeToAlpha(fade) { return 1 - (1 - coverFloorAlpha) * fade; }
+
+  function coverAlpha(key) {
+    var s = coverStates[key];
+    return s ? fadeToAlpha(s.a) : 1;
+  }
+
+  function wallCoverAlpha(tx, ty) { return coverAlpha(wallCoverKey(tx, ty)); }
+
+  function propCoverAlpha(p) {
+    var props = coverWorld && coverWorld.props;
+    var index = props ? props.indexOf(p) : -1;
+    return index < 0 ? 1 : coverAlpha(propCoverKey(p, index));
+  }
+
+  /* 射线 vs 轴对齐盒。返回命中参数 t（0=眼点，1=玩家身体中心）；
+     用 slab 法，只在 segment 内命中才算遮挡。 */
+  function rayBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1) {
+    var tMin = 0, tMax = 1, t0, t1, inv;
+    var axes = [0, 1, 2];
+    for (var a = 0; a < axes.length; a++) {
+      var o = a === 0 ? ox : a === 1 ? oy : oz;
+      var d = a === 0 ? dx : a === 1 ? dy : dz;
+      var lo = a === 0 ? x0 : a === 1 ? y0 : z0;
+      var hi = a === 0 ? x1 : a === 1 ? y1 : z1;
+      if (Math.abs(d) < 0.00001) {
+        if (o < lo || o > hi) return -1;
+        continue;
+      }
+      inv = 1 / d;
+      t0 = (lo - o) * inv;
+      t1 = (hi - o) * inv;
+      if (t0 > t1) { var tmp = t0; t0 = t1; t1 = tmp; }
+      if (t0 > tMin) tMin = t0;
+      if (t1 < tMax) tMax = t1;
+      if (tMin > tMax) return -1;
+    }
+    return tMin;
+  }
+
+  function detectCover(game) {
+    var hits = Object.create(null);
+    if (!coverEnabled || !game || !game.world || !game.player) return hits;
+    var world = game.world, player = game.player;
+    var px = player.x, py = player.y, pz = 18;   // 身体中段：头部会被矮掩体误判
+    var dx = px - eyeX, dy = py - eyeY, dz = pz - eyeZ;
+
+    var tx0 = Math.floor(Math.min(eyeX, px) / T) - 1;
+    var tx1 = Math.floor(Math.max(eyeX, px) / T) + 1;
+    var ty0 = Math.floor(Math.min(eyeY, py) / T) - 1;
+    var ty1 = Math.floor(Math.max(eyeY, py) / T) + 1;
+    for (var ty = ty0; ty <= ty1; ty++) {
+      for (var tx = tx0; tx <= tx1; tx++) {
+        if (tx < 0 || ty < 0 || tx >= world.W || ty >= world.H) continue;
+        if (!world.isWall(tx, ty)) continue;
+        var t = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
+          tx * T, ty * T, 0, (tx + 1) * T, (ty + 1) * T, WALL_H);
+        if (t >= 0) hits[wallCoverKey(tx, ty)] = t;
+      }
+    }
+
+    if (world.props) {
+      for (var i = 0; i < world.props.length; i++) {
+        var p = world.props[i];
+        if (!p || p.kind === 'blood' || p.kind === 'sigil') continue;
+        if (p.solidNow === false) continue;       // 开着的门不再是掩体
+        var k = PROP_KINDS[p.kind] || PROP_KINDS.crate;
+        var sx = (p.tw === undefined ? 1 : p.tw) * T * k.fw * 0.5;
+        var sy = (p.th === undefined ? 1 : p.th) * T * k.fd * 0.5;
+        var h = p.h === undefined ? k.h : p.h;
+        var pt = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
+          p.x - sx, p.y - sy, 0, p.x + sx, p.y + sy, h);
+        if (pt >= 0) hits[propCoverKey(p, i)] = pt;
+      }
+    }
+    return hits;
+  }
+
+  function updateCoverFade(game, dt) {
+    if (coverWorld !== (game && game.world)) {
+      coverWorld = game && game.world;
+      coverStates = Object.create(null);
+      coverHits = Object.create(null);
+    }
+    var hits = detectCover(game);
+    var key, step = 1 - Math.exp(-coverSpeed * Math.min(Math.max(dt || 0.016, 0), 0.05));
+    for (key in hits) {
+      if (!Object.prototype.hasOwnProperty.call(hits, key)) continue;
+      var s = coverStates[key];
+      if (!s) s = coverStates[key] = { a: 0, target: 0 };
+      s.target = 1;
+      s.a += (1 - s.a) * step;
+      if (1 - s.a < 0.008) s.a = 1;
+    }
+    for (key in coverStates) {
+      if (!Object.prototype.hasOwnProperty.call(coverStates, key)) continue;
+      if (hits[key]) continue;
+      var st = coverStates[key];
+      st.target = 0;
+      st.a += (0 - st.a) * step;
+      if (st.a < 0.008) delete coverStates[key];
+    }
+    coverHits = hits;
   }
 
   /* ---------------- 阴影 ---------------- */  /* 贴地阴影。用乘性混合，不是盖一层深色。
@@ -931,6 +1064,10 @@
 
     setCamera(camTX + ox, camTY + oy, 0, CAM_DIST, PITCH);
 
+    /* 相机就位后才能判断"谁挡在玩家前面"。检测只读世界数据；
+       结果是每个掩体自己的淡入系数，不写回地图、物理或光照。 */
+    updateCoverFade(game, dt);
+
     /* 每帧刷新地图级光照。程序化地牢没有这两个字段，取默认值，
        所以它的画面和改动前逐像素一致。 */
     var wld = game.world;
@@ -976,6 +1113,7 @@
         for (i = 0; i < game.world.props.length; i++) {
           var pr = game.world.props[i];
           if (pr.kind === 'blood' || pr.kind === 'sigil') continue;
+          if (propCoverAlpha(pr) < 0.995) continue;   // 淡出中的道具留到透明通道
           drawables.push({ __prop: pr, y: pr.y });
         }
       }
@@ -986,6 +1124,23 @@
         if (d.__prop) drawProp(d.__prop, game.time);
         else if (d.kind === 'player') drawPlayer(d, game.time);
         else drawEnemy(d, game.time);
+      }
+
+      /* 掩体回绘：先墙后道具，逐对象设置 alpha。这条通道不写 z，
+         所以玩家已经写进颜色缓冲的像素会被半透明掩体"盖一层"而不是被抹掉。 */
+      if (G.Views && G.Views.scene && G.Views.scene.ready() && G.Views.scene.drawFadedWalls) {
+        G.Views.scene.drawFadedWalls(game.world);
+      }
+      if (game.world.props) {
+        for (i = 0; i < game.world.props.length; i++) {
+          var coverProp = game.world.props[i];
+          if (!coverProp || coverProp.kind === 'blood' || coverProp.kind === 'sigil') continue;
+          var ca = propCoverAlpha(coverProp);
+          if (ca >= 0.995) continue;
+          viewPort.beginCover(ca);
+          drawProp(coverProp, game.time);
+          viewPort.endCover();
+        }
       }
 
       drawTorchFlame(game.time);
@@ -1147,6 +1302,13 @@
     rowXSpan: rowXSpan,
     rowSpan: function () { return { lo: rowSpan.lo, hi: rowSpan.hi }; },
     torchSpot: torchSpot,
+    /* 掩体透视只读端口：视图层据此把正在淡出的墙/道具从主 pass 跳过，
+       回绘通道再由渲染器统一设 _coverAlpha。 */
+    wallFade: wallCoverAlpha,
+    propFade: propCoverAlpha,
+    coverDrawing: function () { return _coverDrawing; },
+    beginCover: function (alpha) { _coverDrawing = true; _coverAlpha = alpha; },
+    endCover: function () { _coverDrawing = false; _coverAlpha = 1; },
     torch: {
       reset: function () { torchCount = 0; },
       count: function () { return torchCount; },
@@ -1203,6 +1365,24 @@
     vignetteInfo: vignetteInfo,
     stats: function () {
       return { tris: statTris, quads: statQuads, cull: statCull };
+    },
+    /* 掩体透视开关与自检接口。enabled=false 时走完全旧的绘制路径，
+       静态像素基线页会用这个开关冻结渲染，避免把过渡帧写进基线。 */
+    coverFade: {
+      get enabled() { return coverEnabled; },
+      set enabled(v) { coverEnabled = !!v; if (!coverEnabled) coverStates = Object.create(null); },
+      configure: function (options) {
+        if (!options) return;
+        if (options.fadeAlpha !== undefined) coverFloorAlpha = G.clamp(options.fadeAlpha, 0.05, 0.85);
+        if (options.speed !== undefined) coverSpeed = G.clamp(options.speed, 0.5, 60);
+      },
+      reset: function () { coverStates = Object.create(null); coverHits = Object.create(null); },
+      probe: function (game) { return Object.keys(detectCover(game)); },
+      update: function (game, dt) { updateCoverFade(game, dt); return Object.keys(coverHits); },
+      state: function (key) {
+        var s = coverStates[key];
+        return s ? { fade: s.a, target: s.target, alpha: fadeToAlpha(s.a) } : null;
+      }
     },
     /* 重置相机（切层 / 重开时避免长距离插值） */
     snap: function (x, y) {
@@ -1316,6 +1496,60 @@
       ok('颜色按 8 级量化（像素风硬边）',
         (q & 7) === 0 && ((q >>> 8) & 7) === 0 && ((q >>> 16) & 7) === 0,
         'rgb=' + (q & 255) + ',' + ((q >>> 8) & 255) + ',' + ((q >>> 16) & 255));
+
+      /* --- 掩体透视：只检测"相机→玩家"射线上的遮挡，不碰世界数据 --- */
+      var CF = G.Render3D.coverFade;
+      var wasCoverEnabled = CF.enabled;
+      CF.enabled = true;
+      CF.configure({ fadeAlpha: 0.30, speed: 10 });
+      CF.reset();
+
+      var coverMap = {
+        W: 8, H: 12, floor: 1,
+        isWall: function (tx, ty) { return ty === 1 && tx === 0; },
+        props: []
+      };
+      var coverGame = { world: coverMap, player: { x: 16, y: 16 } };
+      setCamera(16, 16 - 60, 0, CAM_DIST, PITCH);
+      var wallHits = CF.probe(coverGame);
+      ok('[掩体] 相机与玩家之间的墙被检测为遮挡',
+        wallHits.indexOf('w:0,1') >= 0, 'hits=' + wallHits.join(','));
+      ok('[掩体] 检测不修改墙地图', coverMap.isWall(0, 1) === true, '');
+
+      CF.update(coverGame, 0.1);
+      var wallState = CF.state('w:0,1');
+      ok('[掩体] 遮挡后淡入且仍有最低可见度',
+        wallState && wallState.fade > 0 && wallState.alpha < 1 && wallState.alpha >= 0.30,
+        wallState ? 'fade=' + wallState.fade.toFixed(2) + ' a=' + wallState.alpha.toFixed(2) : 'no state');
+      var fadedOnce = wallState.fade;
+      for (var cf = 0; cf < 8; cf++) CF.update(coverGame, 1 / 30);
+      ok('[掩体] 持续遮挡时平滑趋近目标',
+        CF.state('w:0,1').fade > fadedOnce, 'fade=' + CF.state('w:0,1').fade.toFixed(2));
+
+      coverGame.player.x = 500;
+      setCamera(500, 500 - 60, 0, CAM_DIST, PITCH);
+      for (cf = 0; cf < 20; cf++) CF.update(coverGame, 1 / 30);
+      ok('[掩体] 玩家离开后自动恢复不透明',
+        CF.state('w:0,1') === null, 'state=' + JSON.stringify(CF.state('w:0,1')));
+
+      var propMap = {
+        W: 8, H: 12, floor: 1,
+        isWall: function () { return false; },
+        props: [
+          { kind: 'pillar', x: 16, y: 40, tw: 1, th: 1, h: 60, solidNow: true },
+          { kind: 'door', x: 16, y: 36, tw: 1, th: 1, h: 42, solidNow: false }
+        ]
+      };
+      var propGame = { world: propMap, player: { x: 16, y: 16 } };
+      setCamera(16, 16 - 60, 0, CAM_DIST, PITCH);
+      var propHits = CF.probe(propGame);
+      ok('[掩体] 高道具算遮挡，开着的门不算',
+        propHits.indexOf('p:0') >= 0 && propHits.indexOf('p:1') < 0,
+        'hits=' + propHits.join(','));
+      ok('[掩体] 检测不修改道具碰撞状态',
+        propMap.props[1].solidNow === false, '');
+      CF.reset();
+      CF.enabled = wasCoverEnabled;
 
       /* --- 光影：从收集、遮挡到着色的整条链路 ---
          这一段的每个用例都走生产代码：emitters 收集光源、lights.preview 装表、

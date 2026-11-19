@@ -197,6 +197,12 @@
             if (w.G.Render3D && w.G.Render3D.snap) {
               w.G.Render3D.snap(Game.player.x, Game.player.y);
             }
+            /* 静态像素基线冻结的是原始几何管线：掩体透视是随时间过渡的运行效果，
+               不能让"渲染到第几帧"改变哈希。这里关掉它，play 中默认仍开启。 */
+            if (w.G.Render3D && w.G.Render3D.coverFade) {
+              w.G.Render3D.coverFade.enabled = false;
+              w.G.Render3D.coverFade.reset();
+            }
             Game.time = 1;
             Game.render(1 / 60);
             Game.update = function () {};
