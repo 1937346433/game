@@ -443,6 +443,7 @@
         vm.blocked = { kind: 'choice' };
         if (G.Portrait && G.Portrait.setState) G.Portrait.setState('listening');
         fillChoices();
+        if (cmd.input) showInput(cmd.input);
         return true;
       }
 
@@ -544,6 +545,7 @@
   function start(idOrEvent, game) {
     var ev = typeof idOrEvent === 'string' ? byId[idOrEvent] : idOrEvent;
     if (!ev) { report('start 找不到事件："' + idOrEvent + '"'); return false; }
+    setPrompt('');
 
     vm.active = true;
     vm.event = ev;
@@ -621,6 +623,12 @@
 
       consumeAdvance();
       var picked = c.options[c.index];
+      if (typeof picked.onSelect === 'function') {
+        var inputValue = el && el.input ? el.input.value : '';
+        finish(game);
+        picked.onSelect(inputValue, game);
+        return;
+      }
       vm.choice = null;
       vm.blocked = null;
       hideChoices();
@@ -695,6 +703,7 @@
 
     if (!game || !game.world || !game.player) { setPrompt(''); return; }
     if (game.state !== 'playing') { setPrompt(''); return; }
+    if (game.mode && game.mode.interactions) { game.mode.interactions(); return; }
 
     if (pending.length) {
       var id = pending.shift();
@@ -713,7 +722,7 @@
     }
 
     var best = nearestInteract(game, world, p);
-    setPrompt(best ? (best.prompt || '按 E 交互') + (best.label ? '：' + best.label : '') : '');
+    setPrompt(best ? (best.prompt || '按 E 交互') + (best.label ? '：' + best.label : '') : '', best);
 
     if (best && G.Input.pressed('interact')) {
       // 消费掉这次按下：否则事件在同帧结束时，这个边沿会漏给"进入传送门"那套逻辑
@@ -726,6 +735,7 @@
   function markers(game) {
     if (vm.active || !game || !game.world || !game.player) return [];
     if (game.state !== 'playing') return [];
+    if (game.mode && game.mode.markers) return game.mode.markers();
     var world = game.world, p = game.player;
     var out = [], i, a;
 
@@ -733,15 +743,16 @@
     for (i = 0; i < inter.length; i++) {
       a = anchorOf(inter[i].at, world);
       if (!a) continue;
-      out.push({ x: a.x, y: a.y, kind: 'interact', label: inter[i].label || '',
-        near: G.dist(p.x, p.y, a.x, a.y) <= (inter[i].radius || 62) });
+      out.push({ id: inter[i].id, x: a.x, y: a.y, kind: 'interact', label: inter[i].label || '',
+        near: G.dist(p.x, p.y, a.x, a.y) <= (inter[i].radius || 62),
+        focused: promptTarget === inter[i].id, hintZ: inter[i].hintZ, hintStatus: inter[i].hintStatus || '' });
     }
 
     var touch = candidates(game, 'touch', game.floor);
     for (i = 0; i < touch.length; i++) {
       a = anchorOf(touch[i].at, world);
       if (!a) continue;
-      out.push({ x: a.x, y: a.y, kind: 'touch', label: touch[i].label || '', near: false });
+      out.push({ id: touch[i].id, x: a.x, y: a.y, kind: 'touch', label: touch[i].label || '', near: false });
     }
 
     return out;
@@ -753,6 +764,7 @@
      ============================================================ */
   var el = null;
   var lastPrompt = null;
+  var promptTarget = null, promptStatus = '';
 
   function ensureDom() {
     if (el) return el;
@@ -767,6 +779,19 @@
       choices: d.getElementById('dlg-choices'),
       prompt: d.getElementById('prompt')
     };
+    el.promptKey = d.getElementById('prompt-key');
+    el.promptAction = d.getElementById('prompt-action');
+    el.promptLabel = d.getElementById('prompt-label');
+    el.promptStatus = d.getElementById('prompt-status');
+
+    el.inputRow = d.getElementById('dlg-input-row');
+    el.inputLabel = d.getElementById('dlg-input-label');
+    el.input = d.getElementById('dlg-input');
+    if (el.input) el.input.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') return;
+      event.stopPropagation();
+      if (event.key === 'Enter' && vm.choice) { event.preventDefault(); vm.choice.clicked = true; }
+    });
 
     if (el.choices) {
       el.choices.addEventListener('click', function (ev) {
@@ -805,7 +830,10 @@
     vm.shown = vm.text.length;
 
     var e = ensureDom();
+    if (e.inputRow) e.inputRow.classList.add('hidden');
+    if (e.input) e.input.value = '';
     if (!e.root) return;
+    e.root.scrollTop = 0;
     e.root.classList.remove('hidden');
     if (e.who) {
       e.who.textContent = vm.who;
@@ -836,6 +864,12 @@
     }
     e.choices.innerHTML = html;
     e.choices.classList.remove('hidden');
+    var selected = e.choices.querySelector('button.active');
+    if (selected && e.root && e.root.scrollHeight > e.root.clientHeight) {
+      var bounds = selected.getBoundingClientRect(), container = e.root.getBoundingClientRect();
+      if (bounds.bottom > container.bottom) e.root.scrollTop += bounds.bottom - container.bottom;
+      else if (bounds.top < container.top) e.root.scrollTop -= container.top - bounds.top;
+    }
   }
 
   function hideChoices() {
@@ -848,18 +882,46 @@
   function hideUI() {
     var e = ensureDom();
     if (e.root) e.root.classList.add('hidden');
+    if (e.inputRow) e.inputRow.classList.add('hidden');
+    if (e.input && document.activeElement === e.input) e.input.blur();
     if (G.Portrait && G.Portrait.hide) G.Portrait.hide();
     hideChoices();
     setPrompt('');
   }
 
-  function setPrompt(text) {
-    if (text === lastPrompt) return;
+  function setPrompt(text, target) {
+    var id = target && (target.markerId || target.id) || null;
+    var status = target && target.hintStatus || '';
+    if (text === lastPrompt && id === promptTarget && status === promptStatus) return;
     lastPrompt = text;
+    promptTarget = id;
+    promptStatus = status;
     var e = ensureDom();
     if (!e.prompt) return;
-    e.prompt.textContent = text;
+    if (e.promptKey && e.promptAction && e.promptLabel) {
+      var parts = /^按\s*([A-Za-z0-9]+)\s*([^：:]*)(?:[：:]\s*(.*))?$/.exec(text);
+      e.promptKey.textContent = parts ? parts[1] : 'E';
+      e.promptAction.textContent = parts && parts[3] ? parts[2].trim() : '交互';
+      e.promptLabel.textContent = parts ? (parts[3] || parts[2].trim()) : text;
+      if (e.promptStatus) {
+        e.promptStatus.textContent = status;
+        e.promptStatus.classList.toggle('hidden', !status);
+      }
+      e.prompt.setAttribute('data-target', id || '');
+      e.prompt.setAttribute('aria-label', text + (status ? '，' + status : ''));
+    } else e.prompt.textContent = text;
     if (text) e.prompt.classList.remove('hidden'); else e.prompt.classList.add('hidden');
+  }
+
+  function showInput(spec) {
+    var e = ensureDom();
+    if (!e.input || !e.inputRow) return;
+    e.inputLabel.textContent = spec.label || '输入';
+    e.input.value = spec.value || '';
+    e.input.maxLength = spec.maxLength || 64;
+    e.input.inputMode = spec.inputMode || 'text';
+    e.inputRow.classList.remove('hidden');
+    e.input.focus();
   }
 
   /* ============================================================
@@ -939,6 +1001,7 @@
     stop: function (game) { if (vm.active) finish(game); },
     queueAuto: queueAuto,
     markers: markers,
+    setPrompt: setPrompt,
     flashState: function () { return { a: vm.flashA, color: vm.flashColor }; },
 
     /* --- UI 状态（供测试与调试读取） --- */

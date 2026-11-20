@@ -815,23 +815,19 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   grid-area: 1 / 1;
   padding: 0;
   min-width: 0;
+  justify-content: flex-start;
   max-height: calc(100cqh - 92px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--gold-deep) transparent;
   z-index: 1;
 }
+.dialogue-scene .dlg-box, .dialogue-scene .dlg-choices { flex-shrink: 0; }
 .dialogue-scene.has-portrait > .dialogue { grid-column: 2; align-items: stretch; }
 .dialogue-scene.portrait-right.has-portrait > .dialogue { grid-column: 1; }
 .dialogue-scene.has-portrait .dlg-box,
 .dialogue-scene.has-portrait .dlg-choices { width: 100%; }
-.dialogue.with-portrait .dlg-who {
-  align-self: flex-start;
-  color: #f0c987;
-  letter-spacing: .16em;
-  border-left: 2px solid var(--gold-deep);
-  padding-left: 9px;
-}
+.dialogue.with-portrait .dlg-who { letter-spacing: .16em; }
 
 @keyframes portraitEnter {
   from { opacity: 0; transform: translate(var(--portrait-entry-x), 8px) scale(.98); }
@@ -852,9 +848,10 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   }
   .portrait { height: 57cqh; }
   .dialogue-scene > .dialogue { max-height: 78cqh; gap: 6px; }
-  .dialogue-scene .dlg-box { padding: 12px 14px 20px; }
+  .dialogue-scene .dlg-box { border-width: 32px 24px 18px; padding: 6px 6px 20px; }
+  .dialogue-scene .dlg-who { top: -22px; font-size: 11px; }
   .dialogue-scene .dlg-text { font-size: clamp(12px, 2.1cqw, 14px); line-height: 1.75; }
-  .dialogue-scene .dlg-choices button { font-size: 12px; padding: 9px 12px; }
+  .dialogue-scene .dlg-choices button { font-size: 12px; border-width: 14px 20px; padding: 2px 8px 2px 22px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -865,24 +862,137 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   .portrait, .portrait-image { transform: none !important; }
 }
 
-/* 交互提示：不参与点击，只做"这里有东西"的告知 */
+/* 交互提示：发现标记 → 当前操作目标。清晰层不受场景暗角影响。 */
+.interaction-hints {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 21;
+}
+.interaction-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: #f4f0df;
+  pointer-events: none;
+}
+.interaction-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  left: -8px;
+  bottom: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  background: #10151ded;
+  box-shadow: 0 0 0 3px #070a1099, 0 2px 8px #000b;
+  transform: rotate(45deg);
+  transition: width .16s ease, height .16s ease, left .16s ease, color .16s ease, transform .16s ease;
+}
+.interaction-key {
+  display: block;
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  transform: rotate(-45deg);
+  font: 700 12px/1 var(--font);
+  text-align: center;
+}
+.interaction-stem {
+  position: absolute;
+  bottom: 0;
+  left: -.5px;
+  width: 1px;
+  height: 8px;
+  background: currentColor;
+  opacity: .65;
+}
+.interaction-stem::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: -1px;
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  box-shadow: 0 0 0 1px #080b11;
+}
+.interaction-marker.is-focused { color: #ffdc9c; z-index: 1; }
+.is-focused .interaction-pin {
+  width: 32px;
+  height: 32px;
+  left: -16px;
+  border-color: #ffe4af;
+  background: #231b10f5;
+  transform: rotate(0);
+  box-shadow: 0 0 0 3px #080b11cc, 0 0 18px #f0c98740;
+}
+.is-focused .interaction-pin::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 1px solid #f0c98766;
+  border-radius: 4px;
+  animation: interaction-breathe 2.8s ease-in-out infinite;
+}
+.is-focused .interaction-key,
+.is-complete .interaction-key {
+  width: auto;
+  height: auto;
+  background: none;
+}
+.is-focused .interaction-key { transform: none; font-size: 17px; }
+.is-complete:not(.is-focused) .interaction-pin { border-color: #b3bcb6; color: #b3bcb6; }
+@keyframes interaction-breathe {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
 .prompt {
   position: absolute;
   left: 50%;
   bottom: 58px;
   transform: translateX(-50%);
-  padding: 6px 15px;
-  border-radius: 999px;
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  color: #f8e7c4;
-  background: rgba(20, 15, 9, 0.82);
-  border: 1px solid rgba(240, 201, 135, 0.4);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 22px rgba(240, 201, 135, 0.09);
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  max-width: calc(100% - 36px);
+  padding: 10px 20px 10px 11px;
+  border-radius: 5px;
+  color: #fff1d4;
+  background: linear-gradient(110deg, #241d13f5, #11151bf5);
+  border: 1px solid #bba17499;
+  box-shadow: 0 6px 24px #0009, inset 0 1px #fff1d414;
   pointer-events: none;
   z-index: 22;
   animation: fadeIn 0.16s ease;
+}
+.prompt-key {
+  flex: 0 0 35px;
+  display: grid;
+  place-items: center;
+  height: 36px;
+  border: 1px solid #f1d39a;
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  color: #fff0d1;
+  background: #493c2980;
+  font: 700 19px/1 var(--font);
+}
+.prompt-copy { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.prompt-action { color: #c8bba1; font-size: 10px; letter-spacing: .16em; }
+.prompt-label { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.prompt-status { flex-shrink: 0; color: #b3bcb6; font-size: 11px; padding-left: 10px; border-left: 1px solid #ffffff26; }
+@container game (max-height: 480px) {
+  .prompt { bottom: 44px; gap: 10px; padding: 7px 14px 7px 9px; }
+  .prompt-key { flex-basis: 30px; height: 32px; font-size: 16px; }
+  .prompt-label { font-size: 13px; }
+  .is-focused .interaction-pin { width: 28px; height: 28px; left: -14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .interaction-pin, .prompt { transition: none; animation: none; }
+  .is-focused .interaction-pin::before { animation: none; opacity: .8; }
 }
 
 /* 整层不拦鼠标：只有对话框本体和选项按钮可点，
@@ -902,34 +1012,40 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   z-index: 24;
 }
 
+/* 原图九宫格：固定金属边角，只拉伸边线；中央单独取原图纸面，
+   避开素材自带的静态箭头，让 dlg-next 仍由逐字显示进度控制。 */
 .dlg-box {
   position: relative;
   width: min(720px, 86%);
-  padding: 17px 22px 24px;
-  border-radius: var(--radius-m);
-  background: linear-gradient(180deg, rgba(14, 19, 29, 0.95), rgba(7, 10, 16, 0.97));
-  border: 1px solid rgba(240, 201, 135, 0.28);
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.62), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
-  backdrop-filter: blur(4px);
+  padding: 8px 6px 24px;
+  border: solid transparent;
+  border-width: 42px 37px 24px;
+  border-image: url("../assets/ui/dialogue-frame.webp") 84 74 48 74 / 1 / 0 stretch;
+  border-radius: 0;
+  background: #f3dfad url("../assets/ui/dialogue-frame.webp") 50% 62% / 200% 200% no-repeat;
+  background-origin: padding-box;
+  background-clip: padding-box;
+  box-shadow: none;
   pointer-events: auto;
   cursor: pointer;
   animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
-.dlg-box::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(240, 201, 135, 0.6), transparent);
-}
+.dlg-box::before { content: none; }
 
 .dlg-who {
-  margin-bottom: 8px;
-  font-size: 11px;
-  letter-spacing: 0.26em;
-  color: var(--gold);
-  text-shadow: 0 0 14px rgba(240, 201, 135, 0.35);
+  position: absolute;
+  top: -29px;
+  left: 5px;
+  right: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.16em;
+  color: #f0c987;
+  text-shadow: 0 1px 1px #05070b;
 }
 
 /* min-height 撑到三行：中文每句长度不一，不预留高度会让对话框
@@ -940,18 +1056,28 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   font-size: 15.5px;
   line-height: 1.85;
   letter-spacing: 0.045em;
-  color: #e9f0fa;
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.75);
+  color: #302319;
+  text-shadow: none;
+  overflow-wrap: anywhere;
 }
 
 .dlg-next {
   position: absolute;
-  right: 15px;
-  bottom: 9px;
-  font-size: 11px;
-  color: var(--gold);
+  right: 4px;
+  bottom: 1px;
+  font-size: 14px;
+  color: #101a30;
   animation: dlgBlink 1.15s steps(1, end) infinite;
 }
+
+/* 机关输入与调查对白共用同一张纸面。 */
+.dlg-input-row { display: flex; align-items: center; gap: 14px; color: #302319; font-size: 14px; }
+.dlg-input-row input {
+  width: 9em; max-width: 60%; padding: 7px 10px;
+  border: 1px solid #927147; border-radius: 4px;
+  background: #fff5da; color: #302319; font: inherit; letter-spacing: .3em;
+}
+.dlg-input-row input:focus-visible { outline: 2px solid #85612e; outline-offset: 2px; }
 
 @keyframes dlgBlink {
   0%, 55% { opacity: 1; transform: translateY(0); }
@@ -961,48 +1087,66 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
 .dlg-choices {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 3px;
   width: min(480px, 74%);
   pointer-events: auto;
 }
 
 .dlg-choices button {
+  /* 用户提供的 select.png 原样九宫格绘制：边角固定，只伸展边线与蓝色内衬。 */
+  position: relative;
   display: block;
   width: 100%;
-  padding: 11px 18px;
-  border-radius: 11px;
-  border: 1px solid var(--line-strong);
-  background: linear-gradient(180deg, rgba(20, 27, 40, 0.94), rgba(10, 14, 22, 0.95));
-  color: var(--text);
+  min-width: 0;
+  padding: 2px 12px 2px 26px;
+  border: solid transparent;
+  border-width: 16px 22px;
+  border-image: url("../assets/ui/choice-frame.png") 32 44 32 44 fill / 1 / 0 stretch;
+  border-radius: 0;
+  background: none;
+  color: #e8eef8;
   font-family: inherit;
   font-size: 14px;
+  line-height: 1.5;
   letter-spacing: 0.05em;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+  box-shadow: none;
+  text-shadow: 0 1px 2px #050815;
+  transition: filter 0.14s ease, color 0.14s ease;
   animation: rise 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
 .dlg-choices button::before {
   content: "›";
-  margin-right: 10px;
-  color: var(--gold-deep);
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #ffdf98;
+  font-size: 20px;
+  line-height: 1;
+  opacity: 0;
 }
 
 .dlg-choices button:hover {
-  border-color: rgba(240, 201, 135, 0.5);
-  transform: translateX(2px);
+  color: #fff4d7;
+  filter: brightness(1.12);
 }
 
 .dlg-choices button.active {
-  color: #fff4e0;
-  border-color: rgba(240, 201, 135, 0.75);
-  background: linear-gradient(180deg, rgba(58, 44, 24, 0.95), rgba(24, 18, 12, 0.96));
-  box-shadow: 0 10px 26px rgba(214, 165, 90, 0.2), 0 0 0 1px rgba(240, 201, 135, 0.14);
+  color: #ffe3a6;
+  filter: brightness(1.16) drop-shadow(0 0 3px #f0c98738);
 }
 
-.dlg-choices button.active::before { color: var(--gold); }
+.dlg-choices button.active::before,
+.dlg-choices button:focus-visible::before { opacity: 1; }
+.dlg-choices button:focus-visible { outline: 1px solid #ffe3a6; outline-offset: -11px; }
+.dlg-choices button:active { filter: brightness(.95); }
+@media (prefers-reduced-motion: reduce) {
+  .dlg-choices button { transition: none; animation: none; }
+}
 
 .field-note {
   margin: 9px 0 0;
@@ -1039,5 +1183,5 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   .dlg-box { width: 94%; padding: 14px 16px 22px; }
   .dlg-text { font-size: 14px; line-height: 1.75; }
   .dlg-choices { width: 88%; }
-  .dlg-choices button { font-size: 13px; padding: 10px 14px; }
+  .dlg-choices button { font-size: 13px; border-width: 14px 20px; padding: 2px 8px 2px 22px; }
 }

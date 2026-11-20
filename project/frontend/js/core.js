@@ -67,6 +67,7 @@
     ShiftLeft: 'dash', ShiftRight: 'dash',
     KeyL: 'jump',
     KeyE: 'interact', KeyB: 'inventory',
+    KeyN: 'journal',
     Enter: 'confirm',
     Escape: 'pause', KeyP: 'pause',
     KeyR: 'restart'

@@ -38,6 +38,8 @@
 </div>
 
 <script src="../js/core.js"></script>
+<script src="../js/player-rig.js"></script>
+<script src="../js/cape.js"></script>
 <script src="../js/lights.js"></script>
 <script src="../js/views/props.js"></script>
 <script src="../js/views/entities.js"></script>
@@ -127,9 +129,7 @@
     row(false, '[单位] physics.js 未加载', '需要 ../js/physics.js');
   }
 
-  /* ---------- 1f. 氛围：黑暗梯度真的被局内光照帧打开 ----------
-     上面那组验的是 gloomAt 这个函数本身；这里验的是"进关卡之后
-     它确实被接上了" —— 少这一条，把 frame 里那两行删掉也不会有人发现。 */
+  /* ---------- 1f. 场景照明：玩家不再携带隐形光源或距离明暗遮罩 ---------- */
   if (G.Lights) {
     var gloomWorld = G.World.generate(20261117, 1);
     var gloomPlayer = G.createPlayer(gloomWorld.spawn.x, gloomWorld.spawn.y);
@@ -140,21 +140,21 @@
     G.Lights.frame(gloomGame, gloomPlayer.x, gloomPlayer.y);
 
     var lamp = G.Lights.playerLight();
-    row(G.Lights.gloomOn() === true, '进关卡后黑暗梯度自动启用', '');
-    row(!!lamp && Math.abs(lamp.x - gloomPlayer.x) < 0.01,
-      '黑暗中心锁定玩家位置', lamp ? 'lamp=' + lamp.x.toFixed(1) + ',' + lamp.y.toFixed(1) : '无提灯');
-    row(G.Lights.gloomAt(gloomPlayer.x, gloomPlayer.y) === 1,
-      '玩家脚下是唯一不被压暗的区域', '');
+    row(G.Lights.gloomOn() === false, '进关卡后不启用玩家距离暗圈', '');
+    row(lamp === null, '角色没有隐形提灯光源', lamp ? '意外生成提灯' : '无提灯');
+    row(G.Lights.count() > 0 && G.Lights.activeCount() > 0,
+      '场景灯具继续参与照明', 'lights=' + G.Lights.activeCount());
     var deep = G.Lights.gloomAt(gloomPlayer.x + 900, gloomPlayer.y);
-    row(deep === G.Lights.gloomConfig.min, '远处压到下限而不是纯黑',
+    row(deep === 1, '远处不因离开玩家而额外压暗',
       'deep=' + deep.toFixed(3));
 
-    // 提灯随玩家移动：换个位置，黑暗中心必须跟着走
+    // 移动和跳跃都不能创建随身光源。
     gloomPlayer.x += 240;
+    gloomPlayer.z = 12;
     G.Lights.frame(gloomGame, gloomPlayer.x, gloomPlayer.y);
     var lamp2 = G.Lights.playerLight();
-    row(lamp2 && Math.abs(lamp2.x - lamp.x - 240) < 0.01,
-      '黑暗中心随玩家实时移动', lamp2 ? 'Δx=' + (lamp2.x - lamp.x).toFixed(1) : '无提灯');
+    row(lamp2 === null && !G.Lights.gloomOn(),
+      '移动或跳跃后仍没有随身亮圈', lamp2 ? '意外生成提灯' : '无提灯');
     G.Lights.reset();
   }
 

@@ -35,10 +35,10 @@
     LX /= l; LY /= l; LZ /= l;
   })();
 
-  var FOG_R = 8, FOG_G = 11, FOG_B = 19;
-  var SKY_R = 8, SKY_G = 11, SKY_B = 18;
+  var FOG_R = 14, FOG_G = 23, FOG_B = 24;
+  var SKY_R = 10, SKY_G = 17, SKY_B = 18;
 
-  /* 长影的最远长度。人比提灯高的时候，几何影子会一路铺到光照半径，
+  /* 长影的最远长度。人比灯具高的时候，几何影子会一路铺到光照半径，
      整片地面都会被压黑 —— 截到 190px 既读得出方向，又不至于把
      战斗区域糊成一块。这个值和 lights.js 里实体遮挡的 max 是同一个思路。 */
   var SHADOW_MAX = 190;
@@ -86,7 +86,7 @@
      两条分支，判据是"这一帧有没有世界"：
        有世界  走 lights.js 的真实光照。冷色环境光打底（地牢的暗是偏青蓝的暗），
                一点方向光留给面一点体积感，剩下的全交给点光源 —— 火把、立灯、
-               玩家提灯，逐个按法线和距离累加，中间的墙会把光挡掉。
+               临时发光特效，逐个按法线和距离累加，中间的墙会把光挡掉。
        没世界  主菜单背景。它一个光源都没有，硬拖进新模型只会平白变暗，
                所以留着原来那条假光，逐像素与改造前一致。
 
@@ -124,7 +124,7 @@
       b *= tintB;
     }
 
-    /* 黑暗梯度：玩家身边原样，往外逐级沉进黑里。
+    /* 显式调试时可使用旧距离遮罩；正常游戏 frame 关闭它，gk 恒为 1。
        乘在色调之后、雾之前 —— 雾是"远处空气的颜色"，它应该盖在
        被压暗的地面之上；反过来先加雾再乘梯度，远处的蓝雾也会被一起
        压黑，画面会从"深蓝的暗"变成"没有颜色的脏黑"。
@@ -514,6 +514,40 @@
       alpha, mode);
   }
 
+  /* 白色交互光点的亚像素软采样。最多访问 4×4 个内部像素，不建纹理、
+     不增添三角面，也不改动原 pixelAdd（攻击火花仍保留原来的锐利感）。
+     先按完整核归一化，再裁屏，防止跨像素时忽明忽暗或屏幕边缘突然增亮。 */
+  function softPixelAdd(x, y, z, r, g, b, alpha, radius) {
+    if (!ready || !isFinite(x + y + z + r + g + b)) return;
+    alpha = alpha === undefined ? 1 : alpha;
+    if (!(alpha > 0) || !isFinite(alpha)) return;
+    var dx = x - eyeX, dy = y - eyeY, dz = z - eyeZ;
+    var depth = dx * fX + dy * fY + dz * fZ;
+    if (depth < NEAR) return;
+    var sx = HW + (dx * rX + dy * rY + dz * rZ) / depth * FSCALE;
+    var sy = HH - (dx * uX + dy * uY + dz * uZ) / depth * FSCALE;
+    var rad = radius > 0 && isFinite(radius) ? Math.max(1, Math.min(1.25, radius)) : 1.05;
+    if (sx < -rad || sx >= SW + rad || sy < -rad || sy >= SH + rad) return;
+    var left = Math.floor(sx - rad), right = Math.floor(sx + rad);
+    var top = Math.floor(sy - rad), bottom = Math.floor(sy + rad);
+    var ix, iy, sumX = 0, sumY = 0;
+    for (ix = left; ix <= right; ix++) sumX += Math.max(0, 1 - Math.abs(ix + .5 - sx) / rad);
+    for (iy = top; iy <= bottom; iy++) sumY += Math.max(0, 1 - Math.abs(iy + .5 - sy) / rad);
+    var strength = Math.min(1, alpha) / (sumX * sumY);
+    for (iy = top; iy <= bottom; iy++) {
+      if (iy < 0 || iy >= SH) continue;
+      var wy = Math.max(0, 1 - Math.abs(iy + .5 - sy) / rad);
+      for (ix = left; ix <= right; ix++) {
+        if (ix < 0 || ix >= SW) continue;
+        var weight = wy * Math.max(0, 1 - Math.abs(ix + .5 - sx) / rad) * strength;
+        if (weight <= .001) continue;
+        var index = iy * SW + ix, old = pxBuf[index];
+        pxBuf[index] = pack((old & 255) + r * weight,
+          ((old >>> 8) & 255) + g * weight, ((old >>> 16) & 255) + b * weight);
+      }
+    }
+  }
+
   /* ---------------- 立方体 ---------------- */
   /* 以底面中心定位，绕 z 轴旋转 yaw；局部 +x 为"前方" */
   function box(cx, cy, zb, sx, sy, h, yaw, cr, cg, cb, topBoost) {
@@ -817,10 +851,9 @@
 
   /* ---------------- 实体投射的长影 ----------------
      脚下的圆盘只说明"这个东西站在地上"，说明不了光从哪来。
-     恐怖氛围真正需要的是有方向的影子：你提着灯走过去，怪物的影子先于
-     它的身体朝你扑过来；它从左边绕，影子就先往右边扫。
+     光源来自附近实际可见的场景灯具，家具/怪物在灯下投出方向性阴影。
 
-     做法是沿"提灯 → 实体"的延长线铺一条渐窄渐淡的带：
+     做法是沿"场景灯具 → 实体"的延长线铺一条渐窄渐淡的带：
        · 长度用相似三角形算：影长 = 实体高度 × 水平距离 / 灯高。
          灯越低、实体越高，影子越长 —— 这个关系是真实的，所以玩家
          不需要懂公式也能感觉到"贴地的东西影子短、高个的东西影子长"。
@@ -830,8 +863,8 @@
          没光的角落里自动消失，不会糊出一块灰饼。 */
   function castShadow(x, y, r, height, strength) {
     var Ls = G.Lights;
-    if (!Ls || !Ls.enabled || !Ls.playerLight) return;
-    var lamp = Ls.playerLight();
+    if (!Ls || !Ls.enabled) return;
+    var lamp = Ls.shadowLight ? Ls.shadowLight(x, y, 0) : Ls.playerLight && Ls.playerLight();
     if (!lamp) return;
 
     var dx = x - lamp.x, dy = y - lamp.y;
@@ -929,10 +962,8 @@
   }
 
   /* ---------------- 剧情交互标记 ---------------- */
-  /*漂浮的发光符文：告诉玩家"这里能按 E"，而不必去翻剧本。
-     三个同心加法广告牌做软光晕 + 一个绕 Z 转 45° 的实体方块做本体 ——
-     只有光晕的话，站在亮地砖上会看不见。
-     z-buffer 会照常遮挡它们，所以墙后的标记不会提前剧透。 */
+  /* 漂浮的白色光点：告诉玩家"这里能按 E"，而不必去翻剧本。
+     交互标记走亚像素软采样；攻击火花仍走 pixelAdd，二者预算互不影响。 */
   function drawStoryMarkers(game) {
     if (G.Views && G.Views.effects && G.Views.effects.ready()) G.Views.effects.drawStoryMarkers(game);
   }
@@ -953,16 +984,16 @@
 
   var PROP_KINDS = {
     //         宽/深是格宽的倍数   高    基色              顶面提亮  固体
-    crate:  { fw: 0.80, fd: 0.80, h: 18, r: 118, g: 84,  b: 48,  top: 1.16 },
-    barrel: { fw: 0.66, fd: 0.66, h: 22, r: 96,  g: 72,  b: 52,  top: 1.14 },
-    desk:   { fw: 0.92, fd: 0.60, h: 20, r: 92,  g: 66,  b: 44,  top: 1.24 },
-    shelf:  { fw: 0.94, fd: 0.42, h: 42, r: 74,  g: 56,  b: 42,  top: 1.10 },
-    pillar: { fw: 0.62, fd: 0.62, h: 50, r: 128, g: 132, b: 142, top: 1.08 },
-    altar:  { fw: 0.84, fd: 0.84, h: 18, r: 116, g: 108, b: 116, top: 1.20 },
-    stele:  { fw: 0.56, fd: 0.56, h: 46, r: 118, g: 124, b: 134, top: 1.12 },
-    door:   { fw: 0.98, fd: 0.26, h: 42, r: 104, g: 72,  b: 48,  top: 1.08 },
-    lamp:   { fw: 0.26, fd: 0.26, h: 36, r: 84,  g: 80,  b: 78,  top: 1.06 },
-    rubble: { fw: 0.70, fd: 0.70, h: 10, r: 88,  g: 86,  b: 90,  top: 1.12 }
+    crate:  { fw: 0.80, fd: 0.80, h: 18, r: 148, g: 117, b: 76,  top: 1.12 },
+    barrel: { fw: 0.66, fd: 0.66, h: 22, r: 126, g: 102, b: 71,  top: 1.10 },
+    desk:   { fw: 0.92, fd: 0.60, h: 20, r: 146, g: 111, b: 72,  top: 1.12 },
+    shelf:  { fw: 0.94, fd: 0.42, h: 42, r: 112, g: 94,  b: 66,  top: 1.10 },
+    pillar: { fw: 0.62, fd: 0.62, h: 50, r: 159, g: 164, b: 144, top: 1.06 },
+    altar:  { fw: 0.84, fd: 0.84, h: 18, r: 137, g: 150, b: 135, top: 1.12 },
+    stele:  { fw: 0.56, fd: 0.56, h: 46, r: 150, g: 164, b: 151, top: 1.08 },
+    door:   { fw: 0.98, fd: 0.26, h: 42, r: 129, g: 113, b: 79,  top: 1.08 },
+    lamp:   { fw: 0.26, fd: 0.26, h: 36, r: 112, g: 105, b: 78,  top: 1.06 },
+    rubble: { fw: 0.70, fd: 0.70, h: 10, r: 118, g: 130, b: 117, top: 1.08 }
   };
 
   /* 每个道具实例的尺寸解析：地图给的 tw/th 是"占几格"，
@@ -974,7 +1005,7 @@
      是因为"哪面墙挂火把、灯头在多高"是几何知识，本来就是这一层的事；
      光照模块只管"这些光怎么传、怎么被墙挡"。
 
-     只收静态的。跟着玩家走的东西（提灯、子弹、符文）由 lights.js 每帧自己推。 */
+     只收静态的。子弹、拾取物、符文由 lights.js 每帧收集，玩家不生成光源。 */
   function emitters(world) {
     var out = [];
     var seed = world.floor * 77;
@@ -993,7 +1024,7 @@
            朗伯项把地上的光吃光了，只剩墙上一个小亮点。
            射程 300 ≈ 九格，隔着一条走廊还能看见对面墙上那片暖色。 */
         out.push({ x: sp.x, y: sp.y, z: WALL_H * 0.52 + 9, R: 290, k: 1.05, ph: sp.ph,
-          r: 1.00, g: 0.58, b: 0.26 });
+          r: 1.00, g: 0.76, b: 0.45 });
       }
     }
 
@@ -1005,7 +1036,7 @@
         if (p.kind === 'lamp' && p.lit !== false) {
           // 高度跟 drawProp 的灯头对齐：灯头中心 = 底座 + 柱高 + 9
           out.push({ x: p.x, y: p.y, z: (p.h === undefined ? lk.h : p.h) + 9,
-            R: 250, k: 1.05, ph: 0.5, r: 1.00, g: 0.76, b: 0.42 });
+            R: 250, k: 1.05, ph: 0.5, r: 1.00, g: 0.85, b: 0.58 });
         } else if (p.kind === 'stele') {
           // 碑面上那道刻痕是加法广告牌，自己会亮 —— 给它一点冷白
           out.push({ x: p.x, y: p.y, z: PROP_KINDS.stele.h * 0.62,
@@ -1164,6 +1195,9 @@
 
     // 世界空间飘字：投影后画在清晰层
     drawFloats(game);
+    if (G.Views && G.Views.effects && G.Views.effects.drawInteractionHints) {
+      G.Views.effects.drawInteractionHints(game);
+    }
   }
 
   /* 输出变换：canvas 的后备缓冲已经等于元素的真实像素尺寸（见 Game.resize），
@@ -1210,10 +1244,10 @@
     var pulse = 0.5 + 0.5 * Math.sin(t * 2.1);
     return {
       danger: danger,
-      // 基线 0.46 已经很沉了；0.05 的慢呼吸让"黑暗在动"，但不会晃得难受
-      strength: 0.46 + 0.05 * Math.sin(t * 0.9) + danger * (0.10 + 0.08 * pulse),
-      inner: 0.22 - danger * 0.03,            // 危险时亮区收得更小
-      outer: 0.60 - danger * 0.04
+      // 留出更宽的柔和过渡，墙角材质能被读出，远处仍由真实照明收进黑暗。
+      strength: 0.40 + 0.025 * Math.sin(t * 0.9) + danger * (0.10 + 0.08 * pulse),
+      inner: 0.25 - danger * 0.03,
+      outer: 0.70 - danger * 0.04
     };
   }
 
@@ -1239,8 +1273,8 @@
     var g = ctx.createRadialGradient(0, 0, inner, 0, 0, outer);
     // 中心不动（multiply 遇到白 = 原样），外圈压到接近黑
     g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.60, 'rgba(196,201,216,' + (strength * 0.30).toFixed(3) + ')');
-    g.addColorStop(1, 'rgba(' + (10 + danger * 30) + ',' + (12 + danger * 8) + ',' + (20 + danger * 6) + ',1)');
+    g.addColorStop(0.60, 'rgba(198,212,202,' + (strength * 0.30).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(' + (20 + danger * 30) + ',' + (31 + danger * 8) + ',' + (30 + danger * 6) + ',1)');
     ctx.fillStyle = g;
     ctx.fillRect(-VW, -VW, VW * 2, VW * 2);
     ctx.restore();
@@ -1293,8 +1327,10 @@
     octahedron: octahedron,
     localToWorld: localToWorld,
     billboardQuad: billboardQuad,
+    softPixelAdd: softPixelAdd,
     flatQuad: flatQuad,
     face: face,
+    tri: tri,
     emissive: emissive,
     shadowDisc: shadowDisc,
     castShadow: castShadow,

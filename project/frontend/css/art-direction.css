@@ -1,0 +1,90 @@
+/* 暮色旧宅：灰绿、温纸、旧木与褪色朱红。游戏和测试房共用此视觉层。 */
+:root {
+  --bg-0: #0c1415;
+  --bg-1: #172522;
+  --bg-2: #25352e;
+  --line: #b6c1a72e;
+  --line-strong: #d1c9a65c;
+  --text: #efe6cf;
+  --text-dim: #b7c0ac;
+  --text-mute: #8e9f91;
+  --gold: #dec28d;
+  --gold-deep: #a88d5d;
+  --blood: #b66e57;
+  --cyan: #9bb99a;
+  --violet: #a5b9bc;
+  --radius-l: 12px;
+  --radius-m: 7px;
+  --radius-s: 5px;
+}
+body {
+  background: radial-gradient(ellipse at 25% 0, #3b4b3d66, transparent 65%), #0c1415;
+}
+#app, #stage { background: #0a1112; }
+.scanlines { opacity: .06; }
+.hp-wrap, .chip {
+  background: linear-gradient(135deg, #29392fed, #172824e8);
+  border-color: #abb89560;
+  box-shadow: inset 0 1px #e7dfbd1a, 0 5px 18px #0004;
+  border-radius: 5px 10px 5px 8px;
+}
+.bar { background: #0c1815a6; height: 7px; }
+.bar > i { background: linear-gradient(90deg, #b96e57, #dba17b); box-shadow: none; }
+.bar.small > i { background: linear-gradient(90deg, #739a89, #b6c99c); box-shadow: none; }
+.hud-hint { color: #d7ddc8; background: #14251fd9; border-color: #9dae8f45; border-radius: 5px; }
+.toast { color: #f0dfb9; background: #293629ed; border-color: #adbd885e; border-radius: 5px 10px 6px 9px; }
+
+.overlay { background: radial-gradient(ellipse at 50% 35%, #273b2db8, #0a1514e8); }
+.panel {
+  background: radial-gradient(ellipse at 0 0, #9aa77418, transparent 70%), linear-gradient(135deg, #304137, #1c2d28);
+  border-color: #a2af8870;
+  box-shadow: inset 0 1px #ece4bd26, 0 25px 60px #050d0bb0;
+}
+.btn { border-color: #a9b99450; background: linear-gradient(#405146b8, #26382fe0); }
+.btn:hover { border-color: #d6cf9d99; background: #455945; }
+.btn.primary { color: #302b1d; background: linear-gradient(#e2ce9b, #bda875); border-color: #eddeb5; box-shadow: 0 5px 16px #07141070; }
+.segment { background: #12261c80; }
+.segment button.active { color: #263025; background: linear-gradient(#d8d5ac, #b5bd8e); box-shadow: none; }
+
+/* 对话框沿用 style.css 的 dialogue-frame.webp 九宫格资源及原有布局。
+   对话选项保留原来的金色/深蓝配色，不继承场景主题的全局颜色。 */
+.dialogue {
+  --line-strong: rgba(160, 195, 240, 0.28);
+  --text: #e8eef8;
+  --gold: #f0c987;
+  --gold-deep: #b98f4d;
+}
+
+/* 现有立绘暂以显示色调协调；原始图片保留，待手绘重绘资源可用时替换。 */
+.portrait-image { filter: saturate(.76) sepia(.12) brightness(.98) drop-shadow(0 5px 9px #0b171670); }
+.portrait[data-state="listening"] .portrait-image,
+.portrait[data-state="thinking"] .portrait-image { opacity: .8; filter: saturate(.60) sepia(.12) brightness(.87); }
+.portrait[data-state="tense"] .portrait-image { filter: saturate(.8) sepia(.1) brightness(1.04); }
+
+.interaction-marker { color: #f2efd6; }
+.interaction-pin { background: #1e3028ed; box-shadow: 0 0 0 3px #101e1999, 0 2px 8px #0006; }
+.interaction-marker.is-focused { color: #f2d698; }
+.is-focused .interaction-pin { background: #3b4225f5; border-color: #f2d698; box-shadow: 0 0 0 3px #14251ccc, 0 0 14px #e4cf8d30; }
+.prompt { color: #f4e9ca; background: linear-gradient(115deg, #384630f5, #1b3029f5); border-color: #b7bb8e; box-shadow: 0 5px 20px #0006, inset 0 1px #f0e2ae18; }
+.prompt-key { color: #ffebbc; background: #7c77472b; border-color: #d9cc94; }
+.prompt-action { color: #c2c9ad; }
+.prompt-status { color: #b5c6ad; }
+
+.loot-popup { --loot-gold: #dfcd94; --loot-deep: #88925e; background: linear-gradient(145deg, #3d4a32, #23362b 65%, #2f3c2b); border-color: #85916a; box-shadow: 0 0 0 2px #b6bd91, 0 0 0 4px #1b2b22, 0 12px 28px #0007; }
+.loot-popup-kicker { border-color: #89976966; text-shadow: none; }
+.inventory-overlay { --inv-bg: #24362c; --inv-line: #526548; --inv-metal: #9faa7a; --inv-text: #e1ddc2; --inv-muted: #b1baa0; --inv-gold: #d5c78d; background: #071611a8; }
+.inventory-frame { background: linear-gradient(125deg, #657051, #354932 28%, #2c3e2d 70%, #566142); border-color: #9eaa7d; box-shadow: 0 15px 45px #0007, inset 0 1px #e3dfb344; }
+.inventory-head { background: linear-gradient(#3b5037, #2d422f); border-bottom-color: #88966b; }
+.inventory-title { color: #e8e2c7; text-shadow: 0 1px #12271a; }
+.inventory-cell { background: linear-gradient(145deg, #1a2c21, #2d402c); box-shadow: inset 1px 1px 2px #0006, inset -1px -1px #b7c28822; }
+.inventory-item { background: radial-gradient(ellipse at center, #50603b, #2c402a 85%); border-color: #75845c; }
+.inventory-close { color: #dedbc0; background: #364a33; border-color: #85936b; }
+.inventory-close:hover { background: #4b613f; border-color: #bdc695; }
+.inventory-tip { background: linear-gradient(160deg, #364b34, #263b2b 60%); border-color: #81906a; }
+.inventory-tip-desc { color: #d5dbc0; }
+.inventory-tip-note { color: #bfc7a7; border-color: #81906a55; }
+.inventory-foot { background: #2d412f; border-top-color: #81906a66; }
+.inventory-hint { color: #b1bea0; border-color: #81906a55; }
+.inventory-grid { border-color: #81906a; background: #12271a; box-shadow: 0 0 0 1px #101f17, 0 0 0 3px #455638, 0 2px 0 3px #14251c; }
+.inventory-item:hover, .inventory-item.previewed { background: radial-gradient(ellipse at center, #667446, #374e30 85%); }
+

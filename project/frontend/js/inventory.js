@@ -101,8 +101,10 @@
   var laid = [];      // [{ it, x, y }]，本帧的排布结果
   var tiles = [];     // 与 laid 同序的 DOM 按钮
   var selected = -1, hovered = -1, selectedId = null, previousFocus = null;
+  var itemSource = null;
 
   function owned() {
+    if (itemSource) return itemSource().slice(0, CAPACITY);
     var found = [];
     for (var i = 0; i < ITEMS.length; i++) {
       if (G.Story && G.Story.flag(ITEMS[i].flag)) found.push(ITEMS[i]);
@@ -356,6 +358,7 @@
   }
 
   G.Inventory = { init: init, open: open, close: close, owned: owned,
+    setSource: function (source) { itemSource = typeof source === 'function' ? source : null; selectedId = null; },
     byFlag: byFlag, icon: icon,
     isOpen: function () { return !!root && !root.classList.contains('hidden'); } };
 })(window);

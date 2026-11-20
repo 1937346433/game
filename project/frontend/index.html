@@ -7,6 +7,7 @@
 <title>深渊回响 · 引擎无关实现</title>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/inventory.css">
+<link rel="stylesheet" href="css/art-direction.css">
 </head>
 <body>
 <div id="app">
@@ -53,8 +54,16 @@
       </div>
     </div>
 
-    <!-- 交互提示：站在可交互物旁边时出现 -->
-    <div id="prompt" class="prompt hidden"></div>
+    <!-- 与世界投影对齐的发现标记；操作文字只在当前目标上出现。 -->
+    <div id="interaction-hints" class="interaction-hints" aria-hidden="true"></div>
+    <div id="prompt" class="prompt hidden" role="status" aria-live="polite" aria-atomic="true">
+      <kbd id="prompt-key" class="prompt-key">E</kbd>
+      <span class="prompt-copy">
+        <span id="prompt-action" class="prompt-action"></span>
+        <span id="prompt-label" class="prompt-label"></span>
+      </span>
+      <span id="prompt-status" class="prompt-status hidden"></span>
+    </div>
 
     <!-- 立绘与对白共用底线；立绘独立于 dialogue，关闭对白后仍可完成淡出。 -->
     <div id="dialogue-scene" class="dialogue-scene">
@@ -66,6 +75,7 @@
         <div class="dlg-box">
           <div class="dlg-who hidden" id="dlg-who"></div>
           <div class="dlg-text" id="dlg-text"></div>
+          <label class="dlg-input-row hidden" id="dlg-input-row"><span id="dlg-input-label"></span><input id="dlg-input" type="text" autocomplete="off"></label>
           <div class="dlg-next hidden" id="dlg-next">▼</div>
         </div>
         <div class="dlg-choices hidden" id="dlg-choices"></div>
@@ -241,6 +251,8 @@
 </script>
 <script src="js/core.js"></script>
 <script src="js/foot-dust.js"></script>
+<script src="js/player-rig.js"></script>
+<script src="js/cape.js"></script>
 <script src="js/lights.js"></script>
 <script src="js/views/props.js"></script>
 <script src="js/views/entities.js"></script>
@@ -256,6 +268,10 @@
 <script src="js/story-data.js"></script>
 <script src="js/map-data.js"></script>
 <script src="js/inventory.js"></script>
+<script src="js/puzzles.js"></script>
+<script src="js/puzzle-save.js"></script>
+<script src="test/puzzle-lab-data.js"></script>
+<script src="test/puzzle-lab.js"></script>
 <script src="js/game.js"></script>
 <script src="js/editor-model.js"></script>
 <script src="js/editor-runtime.js"></script>

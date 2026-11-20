@@ -15,14 +15,80 @@
 
   var P = null;
 
+  function capeTriangle(mesh, a, b, c, tone) {
+    a *= 3; b *= 3; c *= 3;
+    var ux = mesh[b] - mesh[a], uy = mesh[b + 1] - mesh[a + 1], uz = mesh[b + 2] - mesh[a + 2];
+    var vx = mesh[c] - mesh[a], vy = mesh[c + 1] - mesh[a + 1], vz = mesh[c + 2] - mesh[a + 2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (length < .00001) return;
+    nx /= length; ny /= length; nz /= length;
+    // 不透明哑光布面：由真实折面法线受光，反面较暗；不使用发光或透明叠层。
+    P.tri(nx, ny, nz, 177 * tone, 103 * tone, 82 * tone,
+      mesh[a], mesh[a + 1], mesh[a + 2], mesh[b], mesh[b + 1], mesh[b + 2],
+      mesh[c], mesh[c + 1], mesh[c + 2]);
+    P.tri(-nx, -ny, -nz, 140 * tone, 79 * tone, 65 * tone,
+      mesh[c], mesh[c + 1], mesh[c + 2], mesh[b], mesh[b + 1], mesh[b + 2],
+      mesh[a], mesh[a + 1], mesh[a + 2]);
+  }
+  function drawCape(p, yaw, z, bob) {
+    var mesh = G.Cape && G.Cape.mesh(p);
+    if (!mesh || !P.tri) {
+      P.localBox(p.x, p.y, yaw, -8, 0, z + 9 + bob, 5, 17, 15, 177, 103, 82, 1.02);
+      return;
+    }
+    // 20 个共享顶点、24 个三角形；双面提交后由现有背面剔除和深度缓冲处理。
+    for (var row = 0; row < 4; row++) {
+      for (var col = 0; col < 3; col++) {
+        var a = row * 4 + col, b = a + 1, c = a + 4, d = c + 1;
+        var tone = (col === 1 ? .94 : 1) * (row === 3 ? .91 : 1);
+        capeTriangle(mesh, a, b, c, tone); capeTriangle(mesh, b, d, c, tone);
+      }
+    }
+  }
+
+  var playerPalette = new Float64Array([190, 201, 189, 98, 123, 131, 70, 86, 91, 224, 193, 158,
+    103, 78, 53, 219, 226, 213, 200, 171, 111, 34, 42, 43]);
   function drawPlayer(p, time) {
+    var rig = G.PlayerRig && G.PlayerRig.sample(p);
+    if (!rig || !P.tri) { drawLegacyPlayer(p, time); return; }
+    var hurt = p.hurtFlash > 0, blink = p.invuln > 0 && Math.floor(time * 22) % 2 === 0;
+    playerPalette[0] = blink ? 139 : hurt ? 250 : 190;
+    playerPalette[1] = blink ? 155 : hurt ? 168 : 201;
+    playerPalette[2] = blink ? 149 : hurt ? 156 : 189;
+    playerPalette[3] = blink ? 74 : hurt ? 178 : 98;
+    playerPalette[4] = blink ? 97 : hurt ? 92 : 123;
+    playerPalette[5] = blink ? 106 : hurt ? 88 : 131;
+    playerPalette[6] = playerPalette[3] * .7; playerPalette[7] = playerPalette[4] * .7; playerPalette[8] = playerPalette[5] * .7;
+    playerPalette[9] = blink ? 167 : hurt ? 252 : 224;
+    playerPalette[10] = blink ? 146 : hurt ? 190 : 193;
+    playerPalette[11] = blink ? 122 : hurt ? 178 : 158;
+    var z = p.z || 0, yaw = Math.round(Math.atan2(p.dirY, p.dirX) / (Math.PI / 4)) * Math.PI / 4;
+    P.shadowDisc(p.x, p.y, p.r * 1.15 * (1 + z * .006), .38 / (1 + z * .04));
+    drawCape(p, yaw, z, 0);
+    var mesh = rig.positions, ids = rig.indices;
+    for (var i = 0; i < ids.length; i += 3) {
+      var triangle = i / 3;
+      if (!rig.weaponVisible && triangle >= rig.weaponTriangleStart && triangle < rig.weaponTriangleEnd) continue;
+      var a = ids[i] * 3, b = ids[i + 1] * 3, c = ids[i + 2] * 3;
+      var ux = mesh[b] - mesh[a], uy = mesh[b + 1] - mesh[a + 1], uz = mesh[b + 2] - mesh[a + 2];
+      var vx = mesh[c] - mesh[a], vy = mesh[c + 1] - mesh[a + 1], vz = mesh[c + 2] - mesh[a + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      var length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (length < .00001) continue;
+      var material = rig.materials[i / 3] * 3;
+      P.tri(nx / length, ny / length, nz / length, playerPalette[material], playerPalette[material + 1], playerPalette[material + 2],
+        mesh[a], mesh[a + 1], mesh[a + 2], mesh[b], mesh[b + 1], mesh[b + 2], mesh[c], mesh[c + 1], mesh[c + 2]);
+    }
+  }
+  function drawLegacyPlayer(p, time) {
     var yaw = Math.atan2(p.dirY, p.dirX);
     // 量化到 8 方向，保持像素角色的"朝向硬边"
     yaw = Math.round(yaw / (Math.PI / 4)) * (Math.PI / 4);
 
-    var base = p.hurtFlash > 0 ? [250, 168, 156] : [176, 192, 218];
-    var dark = p.hurtFlash > 0 ? [178, 92, 88] : [96, 116, 150];
-    var skin = p.hurtFlash > 0 ? [252, 190, 178] : [206, 186, 168];
+    var base = p.hurtFlash > 0 ? [250, 168, 156] : [190, 201, 189];
+    var dark = p.hurtFlash > 0 ? [178, 92, 88] : [98, 123, 131];
+    var skin = p.hurtFlash > 0 ? [252, 190, 178] : [224, 193, 158];
     var blink = p.invuln > 0 && Math.floor(time * 22) % 2 === 0;
     if (blink) { base = [128, 152, 186]; dark = [74, 90, 120]; skin = [156, 142, 132]; }
 
@@ -45,8 +111,8 @@
         dark[0] * 0.90, dark[1] * 0.90, dark[2] * 0.95, 1.05);
     }
 
-    // 披风先放在身后，身体和腰带压住它的前缘
-    P.localBox(p.x, p.y, yaw, -8, 0, z + 9 + bob, 5, 17, 15, 176, 78, 62, 1.02);
+    // 先画披风，身体/腰带覆盖固定肩线；物理在 update 中推进，绘制只读网格。
+    drawCape(p, yaw, z, bob);
     P.box(p.x, p.y, z + 9 + bob, 13, 18, 15, yaw, base[0], base[1], base[2], 1.08);
     P.box(p.x, p.y, z + 19 + bob, 14, 19, 2.4, yaw, dark[0] * 0.82, dark[1] * 0.82, dark[2] * 0.86, 1.06);
 
@@ -101,8 +167,8 @@
     if (e.type === 'slime') {
       var sq = 1 + wob * 0.16;
       var h = 20 / sq;
-      var c1 = hurt ? [255, 220, 210] : [116, 204, 132];
-      var c2 = hurt ? [220, 170, 160] : [86, 168, 104];
+      var c1 = hurt ? [255, 220, 210] : [135, 180, 119];
+      var c2 = hurt ? [220, 170, 160] : [96, 143, 99];
       var widen = e.r * 1.9 * sq;
       var slimeYaw = e.faceYaw || 0, radius = widen * 0.5;
       // 下宽上窄的八棱轮廓，挤压动画同时影响宽和高。
@@ -151,7 +217,7 @@
     } else {
       // shooter：悬浮八面体
       var float = 16 + Math.sin(e.wobble * 1.7) * 3;
-      var cc = hurt ? [255, 240, 220] : [150, 132, 226];
+      var cc = hurt ? [255, 240, 220] : [145, 163, 180];
       P.octahedron(e.x, e.y, float, e.r * 1.15, e.r * 1.15, e.r * 1.55, cc[0], cc[1], cc[2]);
       // 四片短翼给悬浮敌人增加横向识别轮廓，仍然保持低模几何
       P.box(e.x + e.r * 0.92, e.y, float, 7, 3, 3, 0, cc[0] * 0.68, cc[1] * 0.68, cc[2] * 0.72, 1.06);

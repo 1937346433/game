@@ -16,8 +16,8 @@
      一个 prim 端口递给这里（见 render3d.js 末尾的 G.Views.init）。
      端口是只读约定：本文件不写回任何状态。
 
-   迁移原则：像素级等价。所有坐标、颜色系数、绘制顺序与搬迁前逐字一致，
-   连 `s.cr * 0.86` 这种魔法系数都原样保留 —— 阶段 1 只做搬运，不调外观。
+   外观共用暮色旧宅配色，家具的木纹、书页、陶盆均用世界空间几何绘制，
+   与主体一起受光和遮挡。仅描绘外观，不新增碰撞或可交互对象。
    ============================================================ */
 (function (window) {
   'use strict';
@@ -45,6 +45,29 @@
     };
   }
 
+  // 桌边陶盆：低面数叶片与木材走同一套真实光照，避免贴图装饰悬浮。
+  function deskPlant(p, s, yaw) {
+    if (!P.tri) return;
+    var center = P.localToWorld(p.x, p.y, yaw, s.sx * .31, -s.sy * .12);
+    var x = center.x, y = center.y, z = s.h + 3;
+    P.octagonal(x, y, z, 2.4, 2.4, 4.2, .72, 1, yaw, 162, 105, 73, true);
+    P.octagonal(x, y, z + 3.8, 2.7, 2.7, 1, 1, 1, yaw, 185, 129, 86, true);
+    for (var i = 0; i < 5; i++) {
+      var a = yaw + i * 2.4, length = 4.6 + i % 2 * 1.6;
+      var dx = Math.cos(a) * length, dy = Math.sin(a) * length;
+      var wx = -Math.sin(a) * 1.4, wy = Math.cos(a) * 1.4;
+      var base = z + 4.6, tip = base + 5 + i % 3;
+      P.tri(0, 0, 1, 99, 145 + i % 2 * 12, 86,
+        x, y, base, x + dx * .55 + wx, y + dy * .55 + wy, tip - 1, x + dx, y + dy, tip);
+      P.tri(0, 0, 1, 79, 121 + i % 2 * 10, 73,
+        x, y, base, x + dx, y + dy, tip, x + dx * .55 - wx, y + dy * .55 - wy, tip - 1);
+      P.tri(0, 0, -1, 68, 100, 65,
+        x + dx, y + dy, tip, x + dx * .55 + wx, y + dy * .55 + wy, tip - 1, x, y, base);
+      P.tri(0, 0, -1, 68, 100, 65,
+        x + dx * .55 - wx, y + dy * .55 - wy, tip - 1, x + dx, y + dy, tip, x, y, base);
+    }
+  }
+
   function drawProp(p, time) {
     if (!P) return;
     var s = propSize(p);
@@ -52,8 +75,8 @@
     var i, lx, ly;
 
     /* 贴地阴影：有高度的东西不给影子就会"浮"在地砖上。
-       书架和祭坛这类高家具也吃提灯的长影 —— 玩家举着灯走过一排柜子时，
-       影子会在墙上扫过去，那一下比任何贴图都更能说明"这里的空间是真的"。 */
+       书架和祭坛这类高家具也会根据附近场景灯具投出长影，
+       方向取决于实际灯光位置，不随玩家位置旋转。 */
     /* 半透明回绘只重画物体本身。影子是乘性/覆盖几何，回绘时再画一遍会
        把已经淡出的影子加倍压暗，而且 castShadow 会占 z。 */
     var ghost = P.coverDrawing && P.coverDrawing();
@@ -70,6 +93,11 @@
         P.box(p.x, p.y, s.h * 0.70, s.sx * 0.88, s.sy * 0.86, s.h * 0.30, deskYaw,
           s.cr * 0.86, s.cg * 0.86, s.cb * 0.9, 1.02);
         P.box(p.x, p.y, s.h, s.sx * 1.04, s.sy * 1.06, 3, deskYaw, s.cr, s.cg, s.cb, 1.14);
+        // 顺着木板的浅色纹理；宽而少的笔触在低分辨率下也不闪动。
+        for (i = -1; i <= 1; i += 2) {
+          P.localBox(p.x, p.y, deskYaw, s.sx * .02, i * s.sy * .23, s.h + 3.05,
+            s.sx * .82, .45, .12, s.cr * .87, s.cg * .91, s.cb * .90, 1);
+        }
         P.localBox(p.x, p.y, deskYaw, 0, s.sy * 0.44, s.h * 0.77, s.sx * 0.45, 1.2, s.h * 0.18,
           s.cr * 1.1, s.cg * 1.1, s.cb, 1.04);
         P.localBox(p.x, p.y, deskYaw, 0, s.sy * 0.49, s.h * 0.82, 4, 2, 1.5, 164, 136, 82, 1);
@@ -80,8 +108,10 @@
           }
         }
         // 桌上的旧书以实体厚度和书脊区分纸张、木面。
-        P.localBox(p.x, p.y, deskYaw, -s.sx * 0.18, 0, s.h + 3, 10, 9, 2.5, 70, 88, 86, 1.08);
-        P.localBox(p.x, p.y, deskYaw, -s.sx * 0.18 + 0.6, 0, s.h + 5.5, 8, 7, 0.8, 194, 176, 134, 1);
+        P.localBox(p.x, p.y, deskYaw, -s.sx * 0.18, 0, s.h + 3, 10, 9, 2.5, 84, 122, 110, 1.08);
+        P.localBox(p.x, p.y, deskYaw, -s.sx * 0.18 + 0.6, 0, s.h + 5.5, 8, 7, 0.8, 221, 208, 168, 1);
+        P.localBox(p.x, p.y, deskYaw, -s.sx * .18, 0, s.h + 6.35, 5, .5, .1, 149, 137, 104, 1);
+        deskPlant(p, s, deskYaw);
         break;
       }
       case 'shelf': {
@@ -101,7 +131,9 @@
             var bookTone = G.hash2(Math.round(p.x) + book, Math.round(p.y) + i, 91);
             P.localBox(p.x, p.y, shelfYaw, (book - 1.5) * s.sx * 0.19, 0.4, shelfZ + 2,
               s.sx * 0.14, s.sy * 0.62, s.h * (0.19 + bookTone * 0.07),
-              76 + bookTone * 54, 68 + (1 - bookTone) * 28, 52 + (book % 2) * 38, 1.08);
+              book % 2 ? 104 + bookTone * 36 : 147 + bookTone * 28,
+              book % 2 ? 130 + bookTone * 20 : 104 + bookTone * 22,
+              book % 2 ? 111 + bookTone * 20 : 78 + bookTone * 24, 1.08);
           }
         }
         break;
@@ -158,6 +190,13 @@
           s.cr * 0.8, s.cg * 0.8, s.cb * 0.86, 1.08);
         if (!open) {
           P.box(p.x, p.y, 1, s.sx * 0.94, s.sy * 0.5, s.h, p.rot, s.cr, s.cg, s.cb, s.top);
+          // 门板沿用家具木色，凹槽和一道横撑交代手工拼装感。
+          for (i = -1; i <= 1; i += 2) {
+            P.localBox(p.x, p.y, p.rot || 0, i * s.sx * .17, s.sy * .27, 3,
+              .55, .5, s.h - 5, s.cr * .78, s.cg * .84, s.cb * .83, 1);
+          }
+          P.localBox(p.x, p.y, p.rot || 0, 0, s.sy * .29, s.h * .27,
+            s.sx * .83, .7, 2.2, s.cr * 1.08, s.cg * 1.10, s.cb * 1.04, 1);
           // 门把手：一个亮点就够，像素尺寸下多了会糊
           var hx = p.x + Math.cos(p.rot || 0) * s.sx * 0.34;
           P.box(hx, p.y, s.h * 0.5, 3, 3, 3, p.rot, 214, 186, 120, 1.1);
@@ -192,13 +231,15 @@
         break;
       }
       case 'lamp': {
+        var lampOn = p.lit !== false;
         P.box(p.x, p.y, 0, s.sx * 1.5, s.sy * 1.5, 4, 0, s.cr * 0.8, s.cg * 0.8, s.cb * 0.84, 1.1);
         P.box(p.x, p.y, 4, s.sx * 0.6, s.sy * 0.6, s.h, 0, s.cr, s.cg, s.cb, s.top);
         // 灯头是光源本身（emitters 在灯头中心放了一盏），自发光
-        P.emissive(true);
-        P.box(p.x, p.y, s.h + 4, s.sx * 1.1, s.sy * 1.1, 10, 0, 236, 206, 150, 1.2);
+        P.emissive(lampOn);
+        P.box(p.x, p.y, s.h + 4, s.sx * 1.1, s.sy * 1.1, 10, 0,
+          lampOn ? 236 : 68, lampOn ? 206 : 66, lampOn ? 150 : 59, 1.2);
         P.emissive(false);
-        if (p.lit !== false) {
+        if (lampOn) {
           // 灯自带的暖光：先画光晕再画灯头，底色才压得住
           P.billboardQuad(p.x, p.y, s.h + 9, 46, 168, 118, 52, 0.14 + Math.sin(time * 2.1) * 0.02, 2);
           P.billboardQuad(p.x, p.y, s.h + 9, 24, 236, 196, 128, 0.20, 2);

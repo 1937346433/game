@@ -3,7 +3,7 @@
    ------------------------------------------------------------
    这三样都不是世界内容，而是"叠在世界上的东西"：
      · 剧情标记读 G.Story.markers(game)，但只决定画不画、画在哪；
-     · 粒子是唯一需要写屏幕像素的视图，通过 prim.pixelAdd 完成，
+     · 粒子是唯一需要写屏幕像素的视图，通过 prim.pixelAdd / softPixelAdd 完成，
        它拿不到 pxBuf 本身；
      · 菜单背景在没有 world 时顶上，用的是同一套几何原语。
    ============================================================ */
@@ -15,36 +15,218 @@
 
   var P = null;
 
-  /* 漂浮的发光符文：告诉玩家"这里能按 E"，而不必去翻剧本。
-     三个同心加法广告牌做软光晕 + 一个绕 Z 转 45° 的实体方块做本体 ——
-     只有光晕的话，站在亮地砖上会看不见。
-     z-buffer 会照常遮挡它们，所以墙后的标记不会提前剧透。 */
+  /* 微光作为环境效果保留；清晰层的菱形/按键负责传达交互状态。
+     按事件 id 保存相位与节点，不依赖候选列表顺序，每组最多 5 点、32 组。 */
+  var MARKER_LIMIT = 32;
+  var markerEntries = [], markerById = Object.create(null);
+  var markerGame = null, markerWorld = null, markerTime = 0, markerClock = 0, markerPoints = 0;
+  var hintRoot = null, hintNodes = Object.create(null);
+
+  function resetMarkers() {
+    markerEntries.length = 0;
+    markerById = Object.create(null);
+    markerGame = markerWorld = null;
+    markerTime = markerClock = markerPoints = 0;
+    if (hintRoot) hintRoot.textContent = '';
+    hintNodes = Object.create(null);
+  }
+  function markerKey(m) {
+    return m.id || (m.kind + ':' + m.x + ':' + m.y + ':' + (m.label || ''));
+  }
+  function markerEntry(m) {
+    var key = markerKey(m), entry = markerById[key];
+    if (entry) return entry;
+    if (markerEntries.length < MARKER_LIMIT) {
+      entry = {};
+      markerEntries.push(entry);
+    } else {
+      // 饱和时优先显示靠近点：先回收已退场的记录，再让最淡的远处装饰让位。
+      if (!m.near && !m.focused) return null;
+      for (var i = 0; i < markerEntries.length; i++) {
+        var candidate = markerEntries[i];
+        if (!candidate.focused && (m.focused || !candidate.nearTarget) && (!entry || candidate.visibility + (candidate.target ? 1 : 0) <
+            entry.visibility + (entry.target ? 1 : 0))) entry = candidate;
+      }
+      if (!entry) return null;
+      delete markerById[entry.key];
+    }
+    var hash = 0, text = String(key);
+    for (var j = 0; j < text.length; j++) hash = (hash * 31 + text.charCodeAt(j)) | 0;
+    entry.key = key;
+    entry.phase = (hash >>> 0) / 4294967296 * Math.PI * 2;
+    entry.x = entry.targetX = m.x;
+    entry.y = entry.targetY = m.y;
+    entry.kind = m.kind;
+    entry.focused = false;
+    entry.near = entry.nearTarget = entry.visibility = 0;
+    entry.target = false;
+    markerById[key] = entry;
+    return entry;
+  }
+  function markerPoint(x, y, z, r, g, b, alpha, radius) {
+    if (alpha < .002) return;
+    markerPoints++;
+    if (P.softPixelAdd) P.softPixelAdd(x, y, z, r, g, b, alpha, radius);
+    else if (P.pixelAdd) P.pixelAdd(x, y, z, r * alpha, g * alpha, b * alpha);
+  }
   function drawStoryMarkers(game) {
-    var list = P.storyMarkers(game);
-    if (!list.length) return;
-
-    var time = game.time;
-    for (var i = 0; i < list.length; i++) {
-      var m = list[i];
-      var bob = Math.sin(time * 1.8 + i * 1.3) * 3;
-      var z = 30 + bob;
-      var k = m.near ? 1.36 : 1;             // 进入交互半径后变大变亮
-      var pulse = 0.82 + Math.sin(time * 2.7 + i) * 0.18;
-
-      P.billboardQuad(m.x, m.y, z, 27 * k * pulse, 58, 46, 128, 0.07, 2);
-      P.billboardQuad(m.x, m.y, z, 17 * k * pulse, 96, 78, 190, 0.10, 2);
-      P.billboardQuad(m.x, m.y, z, 9 * k, 170, 152, 252, 0.16, 2);
-
-      // 保持饱和的紫罗兰：亮度交给加法光晕去堆，本体太浅会读成一张白纸片
-      var cr = m.near ? 198 : 150, cg = m.near ? 168 : 124, cb = 255;
-      P.emissive(true);   // 符文自己发光，同时它自己就是光源（见 lights.js）
-      P.box(m.x, m.y, z - 4.5, 7 * k, 7 * k, 9 * k, Math.PI * 0.25, cr, cg, cb, 1.26);
-      P.emissive(false);
-      // 触碰型（走过去就触发）用血色调，跟"要按键"的符文区分开
-      if (m.kind === 'touch') {
-        P.billboardQuad(m.x, m.y, z + 1, 13 * k * pulse, 190, 60, 54, 0.09, 2);
+    markerPoints = 0;
+    if (!P || !game || !isFinite(game.time)) return;
+    if (markerGame !== game || markerWorld !== game.world || game.time < markerTime) {
+      resetMarkers();
+      markerGame = game;
+      markerWorld = game.world;
+      markerTime = game.time;
+    }
+    // 不追赶后台积压时间，也不补发粒子；低帧率下每帧的视觉位移有界。
+    var dt = Math.min(.05, Math.max(0, game.time - markerTime));
+    markerTime = game.time;
+    markerClock += dt;
+    var list = P.storyMarkers(game).filter(function (m) { return discoverable(game, m); }), i, entry;
+    for (i = 0; i < markerEntries.length; i++) {
+      markerEntries[i].target = false;
+      markerEntries[i].nearTarget = 0;
+      markerEntries[i].focused = false;
+    }
+    // 先认领已存在的记录，避免列表重排或预算饱和时错误回收仍在用的相位。
+    for (i = 0; i < list.length; i++) {
+      entry = markerById[markerKey(list[i])];
+      if (entry) {
+        entry.target = true;
+        entry.nearTarget = list[i].near ? 1 : 0;
+        entry.focused = !!list[i].focused;
       }
     }
+    for (var pass = 0; pass < 3; pass++) {
+      for (i = 0; i < list.length; i++) {
+        var m = list[i];
+        if ((m.focused ? 0 : m.near ? 1 : 2) !== pass) continue;
+        entry = markerEntry(m);
+        if (!entry) continue;
+        entry.target = true;
+        entry.kind = m.kind;
+        entry.focused = !!m.focused;
+        entry.label = m.label || '交互';
+        entry.hintZ = isFinite(m.hintZ) ? m.hintZ : 34;
+        entry.hintStatus = m.hintStatus || '';
+        entry.nearTarget = m.near ? 1 : 0;
+        entry.targetX = m.x;
+        entry.targetY = m.y;
+      }
+    }
+    var follow = 1 - Math.exp(-10 * dt), response = 1 - Math.exp(-12 * dt);
+    for (i = markerEntries.length - 1; i >= 0; i--) {
+      entry = markerEntries[i];
+      entry.visibility += ((entry.target ? 1 : 0) - entry.visibility) *
+        (1 - Math.exp(-(entry.target ? 12 : 18) * dt));
+      entry.near += (entry.nearTarget - entry.near) * response;
+      entry.x += (entry.targetX - entry.x) * follow;
+      entry.y += (entry.targetY - entry.y) * follow;
+      if (!entry.target && entry.visibility < .005) {
+        delete markerById[entry.key];
+        markerEntries[i] = markerEntries[markerEntries.length - 1];
+        markerEntries.pop();
+        continue;
+      }
+      var phase = entry.phase, time = markerClock;
+      var z = 30 + Math.sin(time * 1.35 + phase) * 2.5;
+      var count = entry.kind === 'touch' ? 3 : 5;
+      for (var j = 0; j < count; j++) {
+        var ph = phase + j * 1.9, a = time * .45 + ph;
+        var px, py, pz, envelope = 1;
+        if (j === 0) {
+          px = entry.x + Math.sin(a * .7 + ph);
+          py = entry.y + Math.cos(a * .6 + ph);
+          pz = z + Math.sin(a * .8 + ph) * 1.6;
+        } else {
+          var life = 2.8 + (phase * .3 + j * .53) % 1.6;
+          var age = (time / life + ph / (Math.PI * 2)) % 1;
+          var wave = Math.sin(Math.PI * age);
+          envelope = wave * wave; // 周期两端透明度/大小的一阶导数均为零
+          var radius = (3 + (j - 1) * 1.6) * (1 + entry.near * .28);
+          px = entry.x + Math.cos(a) * radius * .8 + Math.sin(a * .5 + ph) * 1.2;
+          py = entry.y + Math.sin(a) * radius * .7 + Math.cos(a * .4 + ph) * 1.8;
+          pz = z + Math.sin(a * 1.1 + ph) * 2.6;
+        }
+        var breath = .9 + Math.sin(time * 1.1 + ph) * .1;
+        var alpha = entry.visibility * envelope * breath * (j === 0 ? .78 : .52) * (1 + entry.near * .25);
+        // 低饱和冷白缓慢回到中性白，不新增抢眼的色相或瞬时白闪。
+        var tone = envelope * (.7 + entry.near * .3);
+        markerPoint(px, py, pz, 216 + 30 * tone, 224 + 22 * tone, 232 + 12 * tone,
+          alpha, 1 + .15 * envelope + .10 * entry.near);
+      }
+    }
+  }
+
+  // 提示只覆盖附近可见的物件，不把隔壁房间的解谜点提前显示出来。
+  // 射线留出物件自身的占地，让桌面/箱子中心的锚点不会被自身遮住。
+  function discoverable(game, m) {
+    if (!isFinite(m.x) || !isFinite(m.y)) return false;
+    if (!game.player) return true;
+    var p = game.player, dx = m.x - p.x, dy = m.y - p.y;
+    var distance = Math.sqrt(dx * dx + dy * dy);
+    if (m.focused) return true; // 按键指示必须与真实操作目标一致。
+    if (distance > 224) return false;
+    if (!game.world || !game.world.hasLineOfSight || distance <= 20) return true;
+    var ratio = (distance - 20) / distance;
+    return game.world.hasLineOfSight(p.x, p.y, p.x + dx * ratio, p.y + dy * ratio);
+  }
+
+  /* 物件位置由同一帧相机投影；DOM 的按键/线条保持屏幕像素尺寸，
+     不经过 320×180 缩放与暗角，低照明和高 DPI 下仍然可读。 */
+  function drawInteractionHints(game) {
+    var doc = window.document;
+    if (!doc || !doc.getElementById) return;
+    if (!hintRoot) hintRoot = doc.getElementById('interaction-hints');
+    if (!hintRoot) return;
+    var hidden = !game || game.state !== 'playing' || !game.world || !G.Render3D;
+    hintRoot.classList.toggle('hidden', hidden);
+    // 暂停/背包可能发生在 Story.update 之后，同一帧就清掉操作卡片。
+    if (hidden) {
+      if (G.Story) G.Story.setPrompt('');
+      return;
+    }
+    var width = hintRoot.clientWidth, height = hintRoot.clientHeight;
+    if (!width || !height) return;
+    var alive = Object.create(null), placed = [];
+    // 先放实际操作目标；其余标记太接近时收起，避免密集物件遮住 E 键。
+    var ordered = markerEntries.slice().sort(function (a, b) { return Number(b.focused) - Number(a.focused); });
+    for (var i = 0; i < ordered.length; i++) {
+      var entry = ordered[i];
+      if (entry.kind !== 'interact' || entry.visibility < .02) continue;
+      var point = G.Render3D.project(entry.x, entry.y, entry.hintZ);
+      var x = point.x / G.Render3D.SW * width, y = point.y / G.Render3D.SH * height;
+      // 不贴边追踪离屏目标，也不让标记侵入顶部 HUD 或底部操作卡片。
+      if (point.depth <= 1 || !isFinite(x) || !isFinite(y) || x < 26 || x > width - 26 ||
+          y < 86 || y > height - 100) continue;
+      var crowded = false;
+      for (var j = 0; j < placed.length; j++) {
+        if (Math.abs(x - placed[j].x) < 38 && Math.abs(y - placed[j].y) < 42) { crowded = true; break; }
+      }
+      if (crowded) continue;
+      placed.push({ x: x, y: y });
+      alive[entry.key] = true;
+      var node = hintNodes[entry.key];
+      if (!node) {
+        node = doc.createElement('div');
+        node.innerHTML = '<span class="interaction-pin"><span class="interaction-key"></span></span><i class="interaction-stem"></i>';
+        node.setAttribute('data-marker-id', entry.key);
+        hintRoot.appendChild(node);
+        hintNodes[entry.key] = node;
+      }
+      var focused = entry.focused && entry.target;
+      var done = !!entry.hintStatus;
+      var className = 'interaction-marker' + (focused ? ' is-focused' : '') + (done ? ' is-complete' : '');
+      if (node.className !== className) node.className = className;
+      var key = focused ? 'E' : done ? '✓' : '';
+      if (node.firstChild.firstChild.textContent !== key) node.firstChild.firstChild.textContent = key;
+      node.setAttribute('data-label', entry.label);
+      node.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
+      node.style.opacity = (entry.visibility * (focused ? 1 : done ? .64 : .9)).toFixed(3);
+    }
+    Object.keys(hintNodes).forEach(function (key) {
+      if (!alive[key]) { hintNodes[key].remove(); delete hintNodes[key]; }
+    });
   }
 
   function drawParticles(items) {
@@ -96,9 +278,13 @@
   }
 
   G.Views.effects = {
-    init: function (prim) { P = prim; },
+    init: function (prim) { P = prim; resetMarkers(); },
     ready: function () { return !!P; },
+    markerStats: function () {
+      return { active: markerEntries.length, capacity: MARKER_LIMIT, points: markerPoints, maxPoints: MARKER_LIMIT * 5 };
+    },
     drawStoryMarkers: drawStoryMarkers,
+    drawInteractionHints: drawInteractionHints,
     drawParticles: drawParticles,
     drawDust: drawDust,
     drawMenuScene: drawMenuScene

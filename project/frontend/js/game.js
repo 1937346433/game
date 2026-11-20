@@ -17,6 +17,7 @@
   function $(id) { return document.getElementById(id); }
 
   var Game = {
+    mode: G.PlayMode || null,
     state: 'menu',
     world: null,
     player: null,
@@ -115,6 +116,7 @@
 
     this.bindUI();
     if (G.Inventory) G.Inventory.init(this);
+    if (this.mode) this.mode.init(this);
     this.lastTs = performance.now();
     requestAnimationFrame(this.frame.bind(this));
   };
@@ -206,6 +208,7 @@
   /* 剧情层只管改自己的状态，落盘时机由这里统一决定：
      一次事件结束、玩家死亡、开局。写得太频繁没有意义，写得太少会丢进度。 */
   Game.persist = function () {
+    if (this.mode) return this.mode.persist();
     if (G.Story) G.Story.flush(this.save);
     return G.Save.write(this.save);
   };
@@ -286,6 +289,7 @@
 
   /* ---------------- 流程 ---------------- */
   Game.startRun = function () {
+    if (this.mode) { this.mode.exit(); return; }
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     Game.hideItemGet();
     G.Audio.unlock();
@@ -488,6 +492,7 @@
   };
 
   Game.startStory = function (mapId) {
+    if (this.mode) { this.mode.start(); return; }
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     var id = mapId || (G.Map ? G.Map.entry() : null);
     if (!id) { this.startRun(); return; }   // 没有剧本地图时退回无尽地牢
@@ -573,6 +578,7 @@
   };
 
   Game.restartLayer = function () {
+    if (this.mode) { this.mode.restart(); return; }
     // 精确还原进入本层时的血量，而不是继承可能已过期的 carryHp
     var w = this.world;
     if (w && w.handmade) {
@@ -600,6 +606,7 @@
   };
 
   Game.toMenu = function () {
+    if (this.mode) this.mode.persist();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     // 剧情必须先收摊：否则解释器还活着，它结束时会把 state 又写回 playing
     if (G.Story && G.Story.isRunning()) G.Story.stop(null);
@@ -639,6 +646,7 @@
   Game.update = function (dt) {
     if (G.EditorRuntime && G.EditorRuntime.isEditing()) return;
     this.time += dt;
+    if (this.mode && this.mode.beforeUpdate()) return;
 
     /* 剧情层先跑：它会读取本帧的按键边沿，并可能在同帧把 state 切成 'story'
        （对话中世界冻结）。放在最前面，才能保证它优先消费掉 E / 回车 / 空格。
@@ -681,6 +689,8 @@
          也会移动，这一帧结束时仍可能重叠。这里统一分开一次。
          放在子弹之前 —— 子弹的命中判定要用分离后的最终位置。 */
       if (G.Physics) G.Physics.step(this, dt);
+      if (G.PlayerRig) G.PlayerRig.update(this, dt);
+      if (G.Cape) G.Cape.update(this, dt);
       if (G.FootDust) G.FootDust.update(this, dt);
 
       G.Ent.updateBullets(this, dt);
@@ -702,6 +712,7 @@
       G.Camera.update(dt);
       G.FX.update(dt);
       this.updateHud();
+      if (this.mode) this.mode.afterUpdate(dt);
     } else {
       G.FX.update(dt * 0.6);
       if (G.FootDust) G.FootDust.update(this, dt * 0.6);
@@ -830,12 +841,13 @@
   };
 
   Game.drawFloorBadge = function (ctx) {
-    if (this.state !== 'playing') return;
+    // 手工场景已经由右上角地图名标识，不在纸页与操作卡片下叠地牢调试式角标。
+    if (this.state !== 'playing' || (this.world && this.world.handmade)) return;
     ctx.save();
     ctx.globalAlpha = 0.5;
     ctx.textAlign = 'center';
     ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = '#c9d6ea';
+    ctx.fillStyle = '#ced6bc';
     var label = 'FLOOR ' + this.floor + (this.portalReady ? ' · GATE OPEN' : '');
     ctx.fillText(label, G.VIEW_W / 2, G.VIEW_H - 34);
     ctx.restore();

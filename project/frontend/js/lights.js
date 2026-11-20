@@ -20,7 +20,7 @@
         没有半堵墙，所以"这条线挡没挡住"可以按采样格缓存：同一格里几十
         个面只算一次。这是整套东西能跑进预算的关键。
      3) 静态光源的遮挡在换层时烘焙一次（每层几毫秒），之后每帧只是查表。
-        只有跟着玩家走的灯（提灯、子弹、符文）才每帧重算。
+        子弹、拾取物、交互提示等动态光源每帧重算；玩家本身不发光。
      4) 采样点沿法线挪出去两格像素再落格。墙面正好压在两格的缝上，
         拿面心所在的格去查，会问到"墙里面"那一格，于是每一面墙都把自己
         挡得死死的，全场景只剩环境光。
@@ -40,46 +40,25 @@
      点光源（火把、立灯）是暖橙的。一冷一暖，光斑才有"亮起来"的感觉；
      两边都用中性色的话，加多少灯都只是整张画面统一变亮。
      蓝色的那点偏移是照旧例留的：早期没有点光源时，暗面全靠它才不发灰。 */
-  /* 环境光压到 0.185：地牢的"亮"必须由灯提供，不能由环境光垫出来。
-     底光太高时，火把只是"更亮的一块"，关掉灯画面仍然读得清 —— 那就不恐怖了。
-     颜色继续偏青蓝：暗部带冷色，和暖橙的火光形成互补，暗处才不是一片脏灰。 */
-  var AMB = 0.185;
-  var AMB_R = 0.78, AMB_G = 0.92, AMB_B = 1.42;
-  var DIR = 0.16;                                  // 方向光只留一成六，仅用于交代体积
-  var DIR_R = 0.98, DIR_G = 1.00, DIR_B = 1.10;
+  /* 暮色底光：灰蓝与苔绿交织，让纸、木、布在暗部保留固有色。
+     亮度受地图 light 控制，不随玩家距离变化；灯熄灭后不会变成白昼。 */
+  var AMB = 0.25;
+  var AMB_R = 0.82, AMB_G = 1.00, AMB_B = 1.12;
+  var DIR = 0.18;
+  var DIR_R = 1.04, DIR_G = 1.02, DIR_B = 0.94;
 
-  /* ---------------- 「离玩家越远越黑」----------------
-     这是这一版氛围的核心：世界不是整体变暗，而是围绕玩家衰减。
-     环境光和远处火把都乘这个系数，于是玩家身边是唯一稳定的亮区，
-     往外逐级沉进黑里。
-
-     两段式而不是一条直线：
-       内圈 GLOOM_IN 完全不压 —— 玩家和贴身的敌人保持清晰，战斗读得懂；
-       外圈用 smoothstep 过渡到 GLOOM_MIN。smoothstep 两端导数为 0，
-       所以"开始变暗"和"完全变黑"两个位置都没有可见的折线，
-       不会出现一圈生硬的明暗环。
-     GLOOM_MIN 不取 0：全黑会让远处的墙和敌人彻底消失，玩家不知道
-     前面有没有路。留 5% 只是"这里有东西"的轮廓提示，不再提供可辨识度。
-     数值口径（世界单位 = 像素，TILE = 32）：
-       · 0…144px（4.5 格）：完全清晰，不施加黑暗系数；
-       · 144…208px（4.5…6.5 格）：smoothstep 快速渐隐，边界两端斜率为 0，
-         不会在地面上出现一圈硬切；
-       · ≥208px：固定 0.05，即只剩 5% 亮度，接近全黑但不是纯黑。
-     这是一条"近处清晰、短距离内骤降、之后近零"的曲线：
-     它保留 smoothstep 的连续导数，却在观感上接近边界骤降。 */
+  /* 旧距离遮罩仅保留给显式调试/渲染测试。正常游戏帧会关闭它，
+     避免以玩家为中心的明暗圆圈；场景明暗由实际光源和遮挡决定。 */
   var GLOOM_IN = 144;
   var GLOOM_OUT = 208;
   var GLOOM_MIN = 0.05;
 
-  /* 静态火把的亮度系数：光源仍在，但不再像改造前那样一屋子通亮。
-     它们是"远处的参照物"，不是照明手段 —— 照明是玩家自己提着的。 */
+  /* 场景灯具是主要点光源，保持原来的强度与遮挡。 */
   var TORCH_SCALE = 0.62;
 
   var gloomX = 0, gloomY = 0, gloomOn = false;
 
-  /* 玩家提灯的当前状态。影子要按"光从哪来"投影，渲染器读这几个值；
-     直接读 active[] 表去找那盏 dyn 光源也行，但那要遍历一遍，
-     而它每帧只改一次，存下来更直接。 */
+  /* 仅供旧影子测试手动指定投影光源；运行时不创建玩家提灯。 */
   var playerLampX = 0, playerLampY = 0, playerLampZ = 0, playerLampR = 0;
 
   var MAX_STATIC = 192;   // 一张图上静态光源的上限：每条都要一张可见性表
@@ -89,8 +68,8 @@
   /* 光源表。静态的每层重建一次，动态的每帧重建。 */
   var statics = [];
   /* 必须预先开好容量：pushDyn 和 preview 都是拿 active.length 当上限判的，
-     空数组一上来就"已经满了"，跟着玩家走的那几盏灯一盏都进不来
-     （表现是：提灯、子弹、符文全都不发光，场面看着还挺正常）。 */
+     空数组一上来就"已经满了"，临时特效的光源一盏都进不来
+     （表现是：子弹、符文全都不发光，场面看着还挺正常）。 */
   var active = new Array(MAX_ACTIVE + 40);
   var activeN = 0;
   var builtStamp = null;
@@ -208,7 +187,7 @@
       b: e.b === undefined ? 1 : e.b,
       R: e.R, k: e.k === undefined ? 1 : e.k, kf: e.k === undefined ? 1 : e.k,
       ph: e.ph || 0, dyn: !!e.dyn, vis: null,
-      /* 灯的主人。玩家提灯挂在玩家头顶，不能把自己当成遮挡物。 */
+      /* 显式光源可指定主人，避免被所属实体的圆柱完全遮住。 */
       owner: e.owner || null
     };
   }
@@ -220,7 +199,7 @@
     return a;
   }
 
-  /* 动态光源（提灯、子弹、符文）每帧重算遮挡：它们的位置在动，
+  /* 动态光源（子弹、拾取物、符文）每帧重算遮挡：它们的位置在动，
      上帧的表这帧就不成立了。射程内的格只有几百个，一帧几毫秒的分之一。 */
   function commit(world) {
     poolUsed = 0;
@@ -236,7 +215,7 @@
   /* ------------------------------------------------------------
      格 → 光源桶
      ------------------------------------------------------------
-     一个面通常只被脚下那盏灯照到，但"哪几盏灯能照到这一格"要算一次
+     一个面通常只被附近几盏灯照到，但"哪几盏灯能照到这一格"要算一次
      才知道。按格建桶之后，逐面着色退化成"取这一格的链表，走两三个"。 */
   function buildCells(world) {
     var n = world.W * world.H;
@@ -278,7 +257,7 @@
      一个像素的投影长度，但省掉一次开方 —— accum 每帧要跑几万次。
 
      三条跳过规则：
-       · 灯的主人：玩家提灯就在玩家头顶，不跳过的话玩家会把自己整个罩黑；
+       · 灯的主人：显式归属某个实体的光不被该实体完全挡住；
        · 目标面自己所在的实体：否则实体的正面会被自己的圆柱挡住；
        · 实体已经站在光源里：光源被身体包住时直接按高度判断，不再算投影。 */
   function addBlocker(x, y, r, top, owner, max) {
@@ -429,35 +408,14 @@
       if (dx * dx + dy * dy > reach * reach) continue;
       // 火把每帧的亮度：整体压暗，抖动幅度反而加大 ——
       // 亮度低的时候人眼对闪烁更敏感，这一点抖动就是不安感的来源
-      L.kf = L.k * TORCH_SCALE * (1 + 0.24 * flicker(L.ph, time));
+      L.kf = L.k * TORCH_SCALE * (1 + 0.14 * flicker(L.ph, time));
       if (activeN < MAX_ACTIVE) active[activeN++] = L;
     }
 
-    // ---- 玩家提灯 ----
-    /* 灯吊在头顶而不是抱在怀里：光源落在身体内部的话，角色朝外的面
-       法线全都背着它，人会是一团黑；吊高一截，顶面和肩才会亮起来，
-       地上也会有一圈跟着人走的圆光斑。 */
-    var p = game.player;
-    if (p) {
-      /* 提灯是这一版唯一的主光源：半径给到 240，正好覆盖 GLOOM_IN 内圈
-         再多一点，两者叠起来才有"光在手里、外面全是黑"的层次。
-         高度从 34 降到 30 —— 灯越低，敌人投在校色地面上的影子越长，
-         玩家能从影子的方向和长度提前读出"有什么东西靠过来了"。
-         亮度带一点慢呼吸（0.19Hz），不是火把那种抖动：提灯是提着的，
-         随脚步轻轻晃，节奏更慢，反而更让人不安。 */
-      var breath = 1 + 0.055 * Math.sin(time * 1.9) + 0.02 * Math.sin(time * 4.7);
-      var lampZ = 30 + (p.z || 0);
-      pushDyn(p.x, p.y, lampZ, 1.00, 0.72, 0.36, 240, 0.92 * breath, p);
-
-      gloomX = p.x; gloomY = p.y;
-      gloomOn = true;
-      playerLampX = p.x; playerLampY = p.y; playerLampZ = lampZ;
-      playerLampR = 240 * (0.96 + 0.04 * breath);
-    } else {
-      gloomOn = false;
-      playerLampX = playerLampY = playerLampZ = 0;
-      playerLampR = 0;
-    }
+    // 玩家只参与受光和遮挡，不生成光源，也不作为距离明暗的中心。
+    // 每帧清空旧调试状态，避免切图/重开后重新出现跟随角色的光圈。
+    gloomOn = false;
+    playerLampX = playerLampY = playerLampZ = playerLampR = 0;
 
     // ---- 子弹 ----
     var bl = game.bullets;
@@ -488,12 +446,34 @@
     if (G.Story && G.Story.markers) {
       var marks = G.Story.markers(game);
       for (i = 0; i < marks.length; i++) {
-        pushDyn(marks[i].x, marks[i].y, 28, 0.64, 0.50, 1.00, 130, marks[i].near ? 0.62 : 0.42);
+        // 提示微光只补一点暖纸色；紫色泛光会把木桌和石墙染成另一套画风。
+        pushDyn(marks[i].x, marks[i].y, 28, 0.92, 0.88, 0.66, 90, marks[i].focused ? 0.20 : 0.10);
       }
     }
 
     commit(world);
     return activeN;
+  }
+
+  /* 长影取物体附近最强的可见固定灯具，与地面受光使用同一份光源表。
+     不以玩家/交互目标作为投影中心，也不让墙后的灯跨房间投影。 */
+  function shadowLight(x, y, z) {
+    if (playerLampR) return { x: playerLampX, y: playerLampY, z: playerLampZ, R: playerLampR };
+    if (!api.enabled || !curWorld) return null;
+    var tx = Math.floor(x / T), ty = Math.floor(y / T);
+    if (tx < 0 || ty < 0 || tx >= curWorld.W || ty >= curWorld.H) return null;
+    var best = null, bestStrength = .015, cell = ty * curWorld.W + tx;
+    for (var i = 0; i < activeN; i++) {
+      var L = active[i];
+      if (L.dyn || !L.vis[cell]) continue;
+      var dx = L.x - x, dy = L.y - y, dz = L.z - z;
+      var d2 = dx * dx + dy * dy + dz * dz;
+      if (dz <= 0 || d2 >= L.R * L.R) continue;
+      var att = 1 - d2 / (L.R * L.R);
+      var strength = L.kf * att * att * dz / Math.sqrt(Math.max(1, d2));
+      if (strength > bestStrength) { best = L; bestStrength = strength; }
+    }
+    return best;
   }
 
   function pushDyn(x, y, z, r, g, b, R, k, owner) {
@@ -527,10 +507,9 @@
   function preview(world, list, blockList) {
     curWorld = world;
     api.enabled = !!world;
-    /* 预览/单测没有"玩家"，黑暗梯度必须关掉：
-       否则所有用例都会额外乘一个位置未知的系数，测出来的
-       是两件事的乘积，出问题也定位不到是哪一件。 */
+    /* 预览仅使用传入的灯，清除之前手动测试留下的距离遮罩与投影灯。 */
     gloomOn = false;
+    playerLampX = playerLampY = playerLampZ = playerLampR = 0;
     /* 预览默认从"没有实体"开始；测试要验实体阴影时再显式传第三段。
        不这样做的话，上一次 frame() 留下的玩家/敌人会污染后续的 preview。 */
     blockerN = 0;
@@ -589,7 +568,7 @@
     /* 黑暗梯度：着色器逐面调用，测试也直接调这个函数验单调性 */
     gloomAt: gloomAt,
     gloomOn: function () { return gloomOn; },
-    /* 调试/测试入口：手动设定黑暗梯度的中心（frame 每帧会自己设） */
+    /* 调试/测试入口：手动设定距离遮罩，下一次正常 frame 会关闭。 */
     setGloom: function (x, y) { gloomX = x; gloomY = y; gloomOn = true; },
     /* 调试/测试入口：手动指定提灯位置，供影子几何的单测使用 */
     setPlayerLight: function (x, y, z, R) {
@@ -597,7 +576,8 @@
       playerLampR = R === undefined ? 240 : R;
     },
     gloomConfig: { inner: GLOOM_IN, outer: GLOOM_OUT, min: GLOOM_MIN },
-    /* 玩家提灯，渲染器按它决定影子往哪边倒下、能倒多长 */
+    shadowLight: shadowLight,
+    /* 兼容旧调试 API；正常游戏返回 null。 */
     playerLight: function () {
       if (!playerLampR) return null;
       return { x: playerLampX, y: playerLampY, z: playerLampZ, R: playerLampR };
@@ -792,10 +772,8 @@
         gc.inner > 0 && gc.outer > gc.inner && gc.min > 0 && gc.min < 0.2,
         'inner=' + gc.inner + ' outer=' + gc.outer + ' min=' + gc.min);
 
-      /* 用调试锚点把梯度打开。frame() 里做的是同一件事：
-         记下玩家坐标、把开关置位，然后 shadeCol 逐面调 gloomAt。
-         真正的"局内确实打开了"由 selftest 的战斗模拟去验，
-         这里只验函数本身的形状。 */
+      /* 旧距离遮罩仍可在调试时显式开启；正常 frame 不会使用它。
+         这里仅验证工具函数，游戏帧的行为另由 selftest 验证。 */
       G.Lights.setGloom(mid(4), mid(4));
       ok('[光影] 设置玩家锚点后黑暗梯度生效', G.Lights.gloomOn() === true, '');
 

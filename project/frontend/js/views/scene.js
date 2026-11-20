@@ -20,18 +20,68 @@
   var bandX0 = new Int32Array(64), bandX1 = new Int32Array(64);
   var wallBandY0 = 0, wallBandY1 = 0;
 
+  // 墙面笔触和藤叶都落在真实表面，和墙一起受光、遮挡及淡出。
+  function wallPatch(nx, ny, ax, ay, bx, by, u0, u1, z0, z1, r, g, b, offset) {
+    var dx = bx - ax, dy = by - ay, ox = nx * offset, oy = ny * offset;
+    P.face(nx, ny, 0, r, g, b,
+      ax + dx * u0 + ox, ay + dy * u0 + oy, z0,
+      ax + dx * u1 + ox, ay + dy * u1 + oy, z0,
+      ax + dx * u1 + ox, ay + dy * u1 + oy, z1,
+      ax + dx * u0 + ox, ay + dy * u0 + oy, z1);
+  }
+
+  function wallVine(nx, ny, ax, ay, bx, by, zt, seed) {
+    var dx = bx - ax, dy = by - ay;
+    var u = .22 + seed * .54, lastU = u, lastZ = zt - 1;
+    var length = 5 + Math.floor(seed * 5);
+    for (var i = 0; i < length; i++) {
+      u += Math.sin(seed * 12 + i * .9) * .045;
+      var z = zt - 4 - i * 3.7, side = i % 2 ? -1 : 1;
+      wallPatch(nx, ny, ax, ay, bx, by, Math.min(u, lastU) - .008,
+        Math.max(u, lastU) + .008, z, lastZ, 83, 106, 65, .35);
+      var cx = ax + dx * u + nx * .5, cy = ay + dy * u + ny * .5;
+      var lx = dx * .13 * side, ly = dy * .13 * side;
+      // 一片叶子只是一块菱形，深浅由位置决定，不随机闪烁。
+      P.face(nx, ny, 0, 91 + i % 3 * 11, 130 + i % 3 * 10, 79 + i % 2 * 10,
+        cx, cy, z - 1, cx + lx * .6, cy + ly * .6, z - 2,
+        cx + lx, cy + ly, z + 1.5, cx + lx * .35, cy + ly * .35, z + 2.6);
+      lastU = u; lastZ = z;
+    }
+  }
+
+  function mossPatch(x, y, radius, seed) {
+    for (var i = 0; i < 3; i++) {
+      var a = seed * 6.28 + i * 2.2, r = radius * (1 - i * .18);
+      var cx = x + Math.cos(a) * r * .34, cy = y + Math.sin(a) * r * .3;
+      P.face(0, 0, 1, 82 + i * 9, 111 + i * 11, 70 + i * 7,
+        cx - r, cy - r * .3, .85 + i * .02,
+        cx + r * .25, cy - r * .6, .85 + i * .02,
+        cx + r * .85, cy + r * .15, .85 + i * .02,
+        cx - r * .25, cy + r * .65, .85 + i * .02, .48, 1);
+    }
+  }
+
   function wallSide(nx, ny, r, g, b, ax, ay, bx, by, zt) {
     var ix = bx - ax, iy = by - ay;
     var il = Math.sqrt(ix * ix + iy * iy) || 1;
-    var jx = ix / il * 2.5, jy = iy / il * 2.5;
+    var jx = ix / il * .65, jy = iy / il * .65;
+    var wash = G.hash2(Math.round(ax), Math.round(ay), 318);
 
-    // 砖缝底色 + 墙脚接触阴影：铺满整格，一直通到墙顶。
-    P.face(nx, ny, 0, r * 0.40, g * 0.40, b * 0.50,
+    // 灰绿石基、旧灰泥与薄压顶。降低砖缝反差，形成连续的大色面。
+    P.face(nx, ny, 0, r * .63, g * .68, b * .65,
       ax, ay, 0, bx, by, 0, bx, by, zt, ax, ay, zt);
-    // 石块：左右各内缩 2.5 单位，竖缝在屏幕上才站得住
+    // 饰面略微离开底面，避免同平面写深度时出现横向条纹。
+    var ox = nx * .16, oy = ny * .16;
     P.face(nx, ny, 0, r, g, b,
-      ax + jx, ay + jy, zt * 0.22, bx - jx, by - jy, zt * 0.22,
-      bx - jx, by - jy, zt, ax + jx, ay + jy, zt);
+      ax + jx + ox, ay + jy + oy, 9, bx - jx + ox, by - jy + oy, 9,
+      bx - jx + ox, by - jy + oy, zt - 2, ax + jx + ox, ay + jy + oy, zt - 2);
+    wallPatch(nx, ny, ax, ay, bx, by, .025, .975, 2, 8, r * .69, g * .74, b * .66, .1);
+    // 固定在世界坐标的浅色斑，不把屏幕噪点当成手绘纹理。
+    wallPatch(nx, ny, ax, ay, bx, by, .08 + wash * .12, .55 + wash * .27,
+      14 + wash * 9, 25 + wash * 11, r * 1.04, g * 1.035, b * 1.02, .23);
+    if (wash > .56) wallPatch(nx, ny, ax, ay, bx, by, .60, .93, 10, 16 + wash * 4,
+      r * .91, g * .96, b * .91, .25);
+    if (wash > .68) wallVine(nx, ny, ax, ay, bx, by, zt, wash);
   }
 
   function drawWorld(world) {
@@ -79,9 +129,9 @@
         /* 色相每格一个，不逐小砖换：小砖是同一块石板上的切面。 */
         var tone = G.hash2(tx, ty, seed + 41);
         var kr, kg, kb;
-        if (tone > 0.78) { kr = 1.10; kg = 0.99; kb = 0.88; }
-        else if (tone < 0.13) { kr = 0.95; kg = 0.98; kb = 1.05; }
-        else { kr = 1.03; kg = 0.99; kb = 0.93; }
+        if (tone > 0.78) { kr = 1.07; kg = 1.02; kb = 0.86; }
+        else if (tone < 0.20) { kr = 0.92; kg = 1.03; kb = 1.04; }
+        else { kr = 1.00; kg = 1.04; kb = 0.94; }
         var x = tx * T, y = ty * T;
 
         /* 墙脚接触阴影：贴着墙的地砖整体压暗，靠北（离光远）压得最狠。 */
@@ -98,24 +148,28 @@
             var sub = tx * 2 + sx, sub2 = ty * 2 + sy;
             var h = G.hash2(sub, sub2, seed);
             var grain = G.hash2(sub * 3 + 1, sub2 * 5 + 2, seed + 61);
-            var v = (66 + block * 40 + tile * 20 + h * 12 + grain * 6 + (sy === 0 ? 6 : 0)) * ao;
+            var v = (104 + block * 24 + tile * 10 + h * 4 + grain * 3 + (sy === 0 ? 2 : 0)) * ao;
 
-            var gx0 = bx + (sx === 0 ? 1.2 : 0);
-            var gy0 = by + (sy === 0 ? 1.2 : 0);
-            var gx1 = bx + HT - (sx === 1 ? 1.2 : 0);
-            var gy1 = by + HT - (sy === 1 ? 1.2 : 0);
+            var gx0 = bx + (sx === 0 ? .7 : 0);
+            var gy0 = by + (sy === 0 ? .7 : 0);
+            var gx1 = bx + HT - (sx === 1 ? .7 : 0);
+            var gy1 = by + HT - (sy === 1 ? .7 : 0);
 
             /* 砖面先画，缝底后画 —— 顺序反过来会白写三成像素。 */
             P.flatQuad(gx0, gy0, gx1, gy1, 0.5,
               v * 0.94 * kr, v * 0.97 * kg, v * 1.00 * kb);
-            P.flatQuad(bx, by, bx + HT, by + HT, 0, v * 0.50 * kr, v * 0.51 * kg, v * 0.56 * kb);
+            P.flatQuad(bx, by, bx + HT, by + HT, 0, v * .68 * kr, v * .72 * kg, v * .69 * kb);
 
             if (G.hash2(sub * 7 + 3, sub2 * 11 + 5, seed + 83) > 0.90) {
-              P.flatQuad(bx + 3, by + 3, bx + HT - 4, by + HT - 5, 0.7,
-                v * 0.30 * kr, v * 0.30 * kg, v * 0.34 * kb, 0.62, 1);
+              P.face(0, 0, 1, v * .86 * kr, v * .92 * kg, v * .85 * kb,
+                bx + 2, by + 5, .7, bx + HT - 3, by + 3, .7,
+                bx + HT - 5, by + HT - 4, .7, bx + 4, by + HT - 3, .7, .5, 1);
             }
           }
         }
+        // 苔痕只沿潮湿的墙根生长，走道中央保留干净的读图空间。
+        if (tile > .38 && world.isWall(tx - 1, ty)) mossPatch(x + 3, y + T * .58, 6 + tone * 4, tile);
+        else if (tile > .52 && world.isWall(tx, ty - 1)) mossPatch(x + T * .62, y + 3, 5 + tone * 5, tile);
       }
     }
 
@@ -126,7 +180,7 @@
       if (Math.abs(dc.x - cam2.x) > 480 || dc.y < cam2.y - 480 || dc.y > cam2.y + 320) continue;
       var rr = dc.r * 1.6;
       if (dc.kind === 'moss') {
-        P.flatQuad(dc.x - rr, dc.y - rr, dc.x + rr, dc.y + rr, 0.6, 46, 96, 74, 0.55, 1);
+        mossPatch(dc.x, dc.y, rr, G.hash2(d, seed, 73));
       } else {
         P.flatQuad(dc.x - rr, dc.y - rr, dc.x + rr, dc.y + rr, 0.6, 26, 30, 42, 0.5, 1);
       }
@@ -151,36 +205,36 @@
     var wh = G.hash2(tx, ty, seed + 13);
     var wh2 = G.hash2(tx, ty, seed + 19);
     var wPat = G.hash2(tx >> 1, ty >> 1, seed + 29);
-    var wb = 58 + wh * 28 + wPat * 20;
+    var wb = 139 + wh * 13 + wPat * 17;
     var x0 = tx * T, y0 = ty * T;
     var x1 = x0 + T, y1 = y0 + T;
     var zt = P.WALL_H;
 
     // 只画与空地相邻的侧面，避免内部面互相打架
     if (!world.isWall(tx, ty + 1)) {
-      wallSide(0, 1, wb, wb * 1.02, wb * 1.14, x0, y1, x1, y1, zt);
+      wallSide(0, 1, wb * 1.04, wb * 1.04, wb * .89, x0, y1, x1, y1, zt);
       if (collectTorch && P.torch.count() < 24) {
         var tp = P.torchSpot(world, tx, ty, seed);
         if (tp) P.torch.add(tp.x, tp.y, tp.ph);
       }
     }
     if (!world.isWall(tx, ty - 1)) {
-      wallSide(0, -1, wb * 0.92, wb * 0.94, wb * 1.08, x1, y0, x0, y0, zt);
+      wallSide(0, -1, wb * .94, wb * 1.02, wb * .94, x1, y0, x0, y0, zt);
     }
     if (!world.isWall(tx + 1, ty)) {
-      wallSide(1, 0, wb, wb * 1.02, wb * 1.12, x1, y0, x1, y1, zt);
+      wallSide(1, 0, wb, wb * 1.04, wb * .92, x1, y0, x1, y1, zt);
     }
     if (!world.isWall(tx - 1, ty)) {
-      wallSide(-1, 0, wb, wb * 1.02, wb * 1.12, x0, y1, x0, y0, zt);
+      wallSide(-1, 0, wb, wb * 1.04, wb * .92, x0, y1, x0, y0, zt);
     }
 
-    // 顶面：先铺暗色底，再压内缩亮面 —— 石块边缘出现"倒角高光"。
-    var tb = (128 + wh2 * 30) * (((tx + ty) & 1) ? 1 : 0.945);
-    P.face(0, 0, 1, tb * 0.54, tb * 0.59, tb * 0.72,
+    // 顶面：深色石基上加微抬高的灰绿压顶，留窄缝且避免同面深度冲突。
+    var tb = 140 + wh2 * 14;
+    P.face(0, 0, 1, tb * .65, tb * .73, tb * .66,
       x0, y0, zt, x1, y0, zt, x1, y1, zt, x0, y1, zt);
-    P.face(0, 0, 1, tb * 0.98, tb, tb * 1.12,
-      x0 + 2.5, y0 + 2.5, zt, x1 - 2.5, y0 + 2.5, zt,
-      x1 - 2.5, y1 - 2.5, zt, x0 + 2.5, y1 - 2.5, zt);
+    P.face(0, 0, 1, tb * .94, tb * 1.04, tb * .93,
+      x0 + 1, y0 + 1, zt + .12, x1 - 1, y0 + 1, zt + .12,
+      x1 - 1, y1 - 1, zt + .12, x0 + 1, y1 - 1, zt + .12);
   }
 
   /* 主 pass 之后、火焰之前回绘淡出的墙。alpha 由渲染器逐块设置，
