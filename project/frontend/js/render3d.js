@@ -61,6 +61,9 @@
   var imgData = null;
   var offCv = null, offCtx = null;
   var ready = false;
+  var groundShadows = [], groundShadowCount = 0, deferShadows = false, groundWorld = null;
+  var shadowMask, shadowTouched, shadowTouchCount = 0, groundX, groundY, groundStamp, groundFrame = 0;
+  var SHADOW_CAPACITY = 96, shadowPixels = 0;
 
   /* ---------------- 相机 ---------------- */
   var eyeX = 0, eyeY = 0, eyeZ = 0;
@@ -170,6 +173,10 @@
       imgData = offCtx.createImageData(SW, SH);
       pxBuf = new Uint32Array(imgData.data.buffer);
       zBuf = new Float32Array(SW * SH);
+      shadowMask = new Float32Array(SW * SH);
+      shadowTouched = new Uint32Array(SW * SH);
+      groundX = new Float32Array(SW * SH); groundY = new Float32Array(SW * SH);
+      groundStamp = new Uint32Array(SW * SH);
       ready = true;
     } catch (err) {
       ready = false;
@@ -828,43 +835,94 @@
 
      strength 是"压掉多少"：0.38 → 乘 0.62。 */
   function shadowDisc(x, y, r, strength) {
-    // 用八边形贴地片近似圆盘，比正圆便宜且边缘更"像素"
-    var z = 0.4;
-    var cx = x, cy = y;
-    var a, b;
-    var k = 1 - (strength === undefined ? 0.36 : strength);
-    for (var i = 0; i < 8; i++) {
-      var a0 = i * Math.PI / 4, a1 = (i + 1) * Math.PI / 4;
-      a = { x: cx + Math.cos(a0) * r, y: cy + Math.sin(a0) * r };
-      b = { x: cx + Math.cos(a1) * r, y: cy + Math.sin(a1) * r };
-      // 单三角形扇
-      cpX[0] = cx; cpY[0] = cy; cpZ[0] = z;
-      cpX[1] = a.x; cpY[1] = a.y; cpZ[1] = z;
-      cpX[2] = b.x; cpY[2] = b.y; cpZ[2] = z;
-      _color = 0;
-      _alpha = k;
-      _mode = 3;
-      polygon(3);
+    queueGroundShadow(x, y, r, 0, 1, 0, strength === undefined ? .36 : strength, 0);
+  }
+  function queueGroundShadow(x, y, r, length, ux, uy, strength, type) {
+    if (!ready || !isFinite(x + y + r + length + strength) || r <= 0 || strength <= 0 || groundShadowCount >= SHADOW_CAPACITY) return;
+    var s = groundShadows[groundShadowCount];
+    if (!s) { s = {}; groundShadows[groundShadowCount] = s; }
+    s.x = x; s.y = y; s.r = r; s.len = length; s.ux = ux; s.uy = uy;
+    s.strength = Math.min(.55, strength); s.type = type;
+    groundShadowCount++;
+    if (!deferShadows) flushGroundShadows();
+  }
+  function smoothShadow(t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
+  function flushGroundShadows() {
+    groundFrame++; shadowPixels = 0;
+    if (!groundFrame) { groundStamp.fill(0); groundFrame = 1; }
+    // 每个接收像素只反投影一次；只扫描阴影的屏幕包围盒，不做整屏模糊。
+    for (var n = 0; n < groundShadowCount; n++) {
+      var s = groundShadows[n], pad = s.r + (s.type ? 10 : 2);
+      var minX = SW, minY = SH, maxX = 0, maxY = 0;
+      for (var corner = 0; corner < 4; corner++) {
+        var along = corner & 1 ? s.len + pad : -pad, side = corner & 2 ? pad : -pad;
+        var wx = s.x + s.ux * along - s.uy * side, wy = s.y + s.uy * along + s.ux * side;
+        var dx = wx - eyeX, dy = wy - eyeY, dz = 1 - eyeZ;
+        var depth = dx * fX + dy * fY + dz * fZ;
+        if (depth < NEAR) continue;
+        var sx = HW + (dx * rX + dy * rY + dz * rZ) / depth * FSCALE;
+        var sy = HH - (dx * uX + dy * uY + dz * uZ) / depth * FSCALE;
+        minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+        minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+      }
+      minX = Math.max(0, Math.floor(minX)); maxX = Math.min(SW - 1, Math.ceil(maxX));
+      minY = Math.max(0, Math.floor(minY)); maxY = Math.min(SH - 1, Math.ceil(maxY));
+      for (var y = minY; y <= maxY; y++) for (var x = minX; x <= maxX; x++) {
+        var idx = y * SW + x;
+        if (groundStamp[idx] !== groundFrame) {
+          groundStamp[idx] = groundFrame;
+          var vx = (x + .5 - HW) / FSCALE, vy = (HH - y - .5) / FSCALE;
+          var rz = fZ + rZ * vx + uZ * vy, t = (1 - eyeZ) / rz;
+          // 接收面在地砖/苔痕上方少许，不写深度，不会挡住角色、透明特效或其他影子。
+          if (rz >= -.0001 || t < NEAR || zBuf[idx] <= 0 || 1 / t < zBuf[idx] - .000001) groundX[idx] = NaN;
+          else {
+            groundX[idx] = eyeX + (fX + rX * vx + uX * vy) * t;
+            groundY[idx] = eyeY + (fY + rY * vx + uY * vy) * t;
+            if (groundWorld && groundWorld.isWall(Math.floor(groundX[idx] / T), Math.floor(groundY[idx] / T))) groundX[idx] = NaN;
+          }
+        }
+        var px = groundX[idx] - s.x, py = groundY[idx] - s.y;
+        if (!isFinite(px)) continue;
+        var alpha;
+        if (!s.type) {
+          var radius = Math.sqrt(px * px + py * py) / s.r;
+          if (radius >= 1) continue;
+          alpha = s.strength * (1 - smoothShadow((radius - .22) / .78));
+        } else {
+          var longitudinal = px * s.ux + py * s.uy;
+          if (longitudinal < 0 || longitudinal >= s.len) continue;
+          var progress = longitudinal / s.len, lateral = Math.abs(-px * s.uy + py * s.ux);
+          var half = s.r * (1 - progress * .45), soft = 1.5 + progress * 7;
+          alpha = s.strength * (1 - smoothShadow((lateral - half + soft) / (soft * 2))) *
+            (1 - smoothShadow(progress)) * smoothShadow(longitudinal / Math.max(2, s.r * .3));
+        }
+        if (alpha < .002) continue;
+        if (shadowMask[idx] === 0) shadowTouched[shadowTouchCount++] = idx;
+        // 多个软影取最深值，避免叠加成大块纯黑。
+        shadowMask[idx] = Math.max(shadowMask[idx], alpha);
+      }
     }
-    statQuads += 8;
+    for (var i = 0; i < shadowTouchCount; i++) {
+      var index = shadowTouched[i], color = pxBuf[index], shade = 1 - shadowMask[index];
+      pxBuf[index] = pack((color & 255) * shade, ((color >>> 8) & 255) * shade, ((color >>> 16) & 255) * shade);
+      shadowMask[index] = 0;
+    }
+    shadowPixels = shadowTouchCount;
+    shadowTouchCount = groundShadowCount = 0;
   }
 
   /* ---------------- 实体投射的长影 ----------------
      脚下的圆盘只说明"这个东西站在地上"，说明不了光从哪来。
      光源来自附近实际可见的场景灯具，家具/怪物在灯下投出方向性阴影。
 
-     做法是沿"场景灯具 → 实体"的延长线铺一条渐窄渐淡的带：
-       · 长度用相似三角形算：影长 = 实体高度 × 水平距离 / 灯高。
-         灯越低、实体越高，影子越长 —— 这个关系是真实的，所以玩家
-         不需要懂公式也能感觉到"贴地的东西影子短、高个的东西影子长"。
-       · 分三段画，每段亮度系数递减：远端不是被切掉的，是淡出的，
-         不会出现一条生硬的阴影边界。
-       · 乘性混合（mode 3），和 shadowDisc 一致：亮地上明显、本来就
-         没光的角落里自动消失，不会糊出一块灰饼。 */
-  function castShadow(x, y, r, height, strength) {
+     沿"场景灯具 → 实体"投影，长度由物高和灯高差决定并限制最大范围。
+     局部像素遮罩实现连续的横向半影与尾部淡出，和接触影取较深值合成。
+     阴影不写深度，接收位置检查地面和墙体；多灯实际遮挡由 lights.js 计算，
+     这里的主光长影仅补充较弱的形状提示。 */
+  function castShadow(x, y, r, height, strength, owner) {
     var Ls = G.Lights;
     if (!Ls || !Ls.enabled) return;
-    var lamp = Ls.shadowLight ? Ls.shadowLight(x, y, 0) : Ls.playerLight && Ls.playerLight();
+    var lamp = Ls.shadowLight ? Ls.shadowLight(x, y, 0, owner) : Ls.playerLight && Ls.playerLight();
     if (!lamp) return;
 
     var dx = x - lamp.x, dy = y - lamp.y;
@@ -872,35 +930,14 @@
     if (d2 < 9) return;                    // 光源就在脚底，方向没有定义
     var d = Math.sqrt(d2);
     var lz = lamp.z > 6 ? lamp.z : 6;
-    var len = height * d / lz;
+    var len = height * d / Math.max(lz - height, lz * .18);
     if (len > SHADOW_MAX) len = SHADOW_MAX;
+    if (Ls.shadowReach) len = Ls.shadowReach(x, y, dx / d, dy / d, len);
     if (len < 4) return;                   // 太短就当接触阴影，交给 shadowDisc
 
-    var ux = dx / d, uy = dy / d;
-    var px = -uy, py = ux;                 // 垂直于影子方向
-    var z = 0.4;
-    var segs = 3;
-    var baseHalf = r * 0.92;
-    var s = strength === undefined ? 0.5 : strength;
-
-    for (var i = 0; i < segs; i++) {
-      var t0 = i / segs, t1 = (i + 1) / segs;
-      var w0 = baseHalf * (1 - t0 * 0.55);
-      var w1 = baseHalf * (1 - t1 * 0.55);
-      var a0x = x + ux * len * t0, a0y = y + uy * len * t0;
-      var a1x = x + ux * len * t1, a1y = y + uy * len * t1;
-
-      cpX[0] = a0x + px * w0; cpY[0] = a0y + py * w0; cpZ[0] = z;
-      cpX[1] = a0x - px * w0; cpY[1] = a0y - py * w0; cpZ[1] = z;
-      cpX[2] = a1x - px * w1; cpY[2] = a1y - py * w1; cpZ[2] = z;
-      cpX[3] = a1x + px * w1; cpY[3] = a1y + py * w1; cpZ[3] = z;
-
-      _color = 0;
-      _alpha = 1 - s * (1 - t0 * 0.62);    // 近端最暗，远端淡出
-      _mode = 3;
-      polygon(4);
-      statQuads++;
-    }
+    var gain = lamp.shadowGain === undefined ? 1 : lamp.shadowGain;
+    queueGroundShadow(x, y, r * .92, len, dx / d, dy / d,
+      (strength === undefined ? .5 : strength) * gain, 1);
   }
 
   /* ---------------- 实体：玩家 ---------------- */
@@ -996,6 +1033,17 @@
     rubble: { fw: 0.70, fd: 0.70, h: 10, r: 118, g: 130, b: 117, top: 1.08 }
   };
 
+  function propOccluder(p) {
+    var k = PROP_KINDS[p.kind];
+    if (!k || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
+    var height = p.h === undefined ? k.h : p.h;
+    if (height <= 1) return null;
+    return { x: p.x, y: p.y, hw: (p.tw || 1) * T * k.fw * .5,
+      hh: (p.th || 1) * T * k.fd * .5, c: Math.cos(p.rot || 0), s: Math.sin(p.rot || 0),
+      bottom: p.kind === 'desk' ? height * .7 : 0, top: p.kind === 'desk' ? height + 3 : height,
+      owner: p };
+  }
+
   /* 每个道具实例的尺寸解析：地图给的 tw/th 是"占几格"，
      kind 的 fw/fd 是"在这个格子里占多少"。
      这样作者只要写 tw:2 就能把书架拉长，不必去算像素。 */
@@ -1072,6 +1120,7 @@
     }
 
     statTris = 0; statQuads = 0; statCull = 0;
+    groundShadowCount = 0; deferShadows = true; groundWorld = game.world || null;
 
     // 相机跟随（带平滑）
     var tX = 0, tY = 0;
@@ -1184,6 +1233,8 @@
       drawMenuScene(game.time);
     }
 
+    flushGroundShadows();
+    deferShadows = false;
     // 粒子（世界空间光点，最后叠加）
     var parts = G.FX.items();
     if (parts && parts.length) drawParticles(parts);
@@ -1395,6 +1446,7 @@
     drawWorld: drawWorld,
     /* 这一层的静态光源（火把 / 立灯 / 石碑），交给 lights.js 烘焙 */
     emitters: emitters,
+    propOccluder: propOccluder,
     /* 自发光开关：不进光照的绘制块（火焰、光晕、弹丸）用得着 */
     emissive: emissive,
     /* 实体投射的长影。抽出来是为了让单测能直接画一笔、量像素，
@@ -1403,7 +1455,7 @@
     /* 暗角参数：氛围强度的唯一真源，测试直接读它 */
     vignetteInfo: vignetteInfo,
     stats: function () {
-      return { tris: statTris, quads: statQuads, cull: statCull };
+      return { tris: statTris, quads: statQuads, cull: statCull, shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY };
     },
     /* 掩体透视开关与自检接口。enabled=false 时走完全旧的绘制路径，
        静态像素基线页会用这个开关冻结渲染，避免把过渡帧写进基线。 */
@@ -1451,6 +1503,7 @@
 
       ok('像素缓冲初始化', ensure(), ready ? SW + 'x' + SH : 'canvas 不可用');
       if (!ready) return { cases: out };
+      deferShadows = false; groundShadowCount = 0; groundWorld = null;
 
       /* 光照层先关掉。下面这一大段量的是投影、深度、量化这些几何与管线的事，
          留着上一次渲染残留的光源表，会让它们的颜色随"跑到哪一步"而变。 */

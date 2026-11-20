@@ -51,9 +51,6 @@
     el = {
       canvas: $('stage'),
       hud: $('hud'),
-      hpText: $('hp-text'),
-      hpFill: $('hp-fill'),
-      dashFill: $('dash-fill'),
       floorText: $('floor-text'),
       coinText: $('coin-text'),
       killText: $('kill-text'),
@@ -86,6 +83,8 @@
 
     this.canvas = el.canvas;
     this.ctx = this.canvas.getContext('2d', { alpha: false });
+    if (G.StaminaRing) G.StaminaRing.init($('stamina-ring'), $('stamina-fill'));
+    if (G.HealthBar) G.HealthBar.init($('hp-bar'), $('hp-fill'));
     this.save = G.Save.read();
 
     // 剧情层接管存档：进度（flags / seen）随存档走，跨局保留
@@ -316,7 +315,7 @@
   };
 
   // hpOverride：本层起始血量。跨层由 nextFloor 传入，重开本层沿用进入时的血量。
-  Game.loadFloor = function (floor, hpOverride) {
+  Game.loadFloor = function (floor, hpOverride, movement) {
     this.floor = floor;
     var seed = (this.seedBase + floor * 7919) >>> 0;
 
@@ -324,6 +323,7 @@
     this.currentMap = null;
     if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(null);
     this.player = G.createPlayer(this.world.spawn.x, this.world.spawn.y);
+    G.Movement.restore(this.player, movement);
 
     var startHp = hpOverride;
     if (startHp === undefined && this.carryHp !== undefined) startHp = this.carryHp;
@@ -346,12 +346,14 @@
     if (startHp !== undefined) {
       this.player.hp = G.clamp(Math.round(startHp), 1, this.player.maxHp);
     }
-    this.player.speed = 190;
 
     // 记录本层起始血量，供"重开本层"精确还原
     this.layerStartHp = this.player.hp;
+    this.layerStartMovement = G.Movement.capture(this.player);
 
     this.syncHudMode();
+    this.updateHealthHud();
+    this.updateStaminaHud();
   };
 
   Game.spawnEnemies = function (floor) {
@@ -412,6 +414,7 @@
     }
 
     var prevHp = this.player ? this.player.hp : undefined;
+    var prevMovement = G.Movement.capture(this.player);
     var w = G.Map.build(id);
     if (!w) {
       showRuntimeError('地图 "' + id + '" 载入失败：' + G.Map.errors().join('；'));
@@ -433,7 +436,7 @@
     this.player = G.createPlayer(start.x, start.y);
     var d = DIFF[this.save.difficulty] || DIFF.normal;
     this.player.maxHp = Math.round(100 + (d.hp < 1 ? 20 : 0));
-    this.player.speed = 190;
+    G.Movement.restore(this.player, opts.movement !== undefined ? opts.movement : opts.fullHp ? null : prevMovement);
 
     /* 血量三种来源，优先级从高到低：
          fullHp  满血（从菜单进本章、或者死在本章里重来）
@@ -457,9 +460,12 @@
     if (G.Story) G.Story.queueAuto(this);
 
     this.layerStartHp = this.player.hp;
+    this.layerStartMovement = G.Movement.capture(this.player);
     this.currentMap = id;
     if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(id);
     this.syncHudMode();
+    this.updateHealthHud();
+    this.updateStaminaHud();
     if (G.EditorRuntime) G.EditorRuntime.onMapLoaded(id);
     return true;
   };
@@ -572,7 +578,7 @@
     G.Audio.play('portal');
     var hp2 = this.player.hp + 26; // 每层补一点，保持推进节奏
     G.FX.reset();
-    this.loadFloor(this.floor + 1, hp2);
+    this.loadFloor(this.floor + 1, hp2, G.Movement.capture(this.player));
     this.carryHp = this.player.hp;
     this.toast('第 ' + this.floor + ' 层 · 敌人 ' + this.enemies.length);
   };
@@ -583,12 +589,12 @@
     var w = this.world;
     if (w && w.handmade) {
       var id = w.mapId;
-      if (this.loadMap(id, { hp: this.layerStartHp, via: 'restart' })) {
+      if (this.loadMap(id, { hp: this.layerStartHp, movement: this.layerStartMovement, via: 'restart' })) {
         this.toast('重开 ' + (this.world.mapName || id));
       }
       return;
     }
-    this.loadFloor(this.floor, this.layerStartHp);
+    this.loadFloor(this.floor, this.layerStartHp, this.layerStartMovement);
     this.toast('重开第 ' + this.floor + ' 层');
   };
 
@@ -725,10 +731,8 @@
   };
 
   Game.updateHud = function () {
-    var p = this.player;
-    el.hpText.textContent = Math.max(0, Math.round(p.hp)) + ' / ' + p.maxHp;
-    el.hpFill.style.width = G.clamp(p.hp / p.maxHp, 0, 1) * 100 + '%';
-    el.dashFill.style.width = G.clamp(1 - p.dashCd / 0.85, 0, 1) * 100 + '%';
+    this.updateHealthHud();
+    this.updateStaminaHud();
 
     this.syncHudMode();
     if (!(this.world && this.world.handmade)) {
@@ -737,6 +741,14 @@
       el.killText.textContent = this.stats.kills;
       el.timeText.textContent = fmtTime(this.elapsed);
     }
+  };
+
+  Game.updateHealthHud = function () {
+    if (G.HealthBar) G.HealthBar.sync(this.player);
+  };
+
+  Game.updateStaminaHud = function () {
+    if (G.StaminaRing) G.StaminaRing.sync(this.player);
   };
 
   /* 手工地图换成剧情口径。地牢那排（层 / 金币 / 击杀 / 用时）是给"一局一局往下刷"
@@ -778,6 +790,10 @@
     this.drawVignette(ctx);
     this.drawFloorBadge(ctx);
     this.drawStoryFx(ctx);
+    // 对白中的治疗和死亡帧也要刷新血量，即使 playing 状态的 updateHud 没有执行。
+    this.updateHealthHud();
+    // 使用本帧已求解的 3D 相机与角色骨架，不能在 updateHud 中投影上一帧的位置。
+    if (G.StaminaRing) G.StaminaRing.render(this, dt);
   };
 
   /* 剧情演出：目前只有闪屏。放屏幕空间是因为它必须盖住 HUD 之外的一切，

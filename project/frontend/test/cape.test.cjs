@@ -83,20 +83,20 @@ test('fixed-step cloth agrees at 30, 60, 120 and 144 FPS', () => {
 
 test('running produces more trailing than walking without changing player movement', () => {
   const walk = runtime(), run = runtime();
-  walk.advance(3, 190); run.advance(3, 190 * 1.45);
+  walk.advance(3, 190); run.advance(3, 285);
   assert.ok(hemX(run) < hemX(walk) - .5, `${hemX(run)} vs ${hemX(walk)}`);
   assert.ok(Math.abs(walk.player.x - 570) < 1e-8);
-  assert.ok(Math.abs(run.player.x - 826.5) < 1e-8);
+  assert.ok(Math.abs(run.player.x - 855) < 1e-8);
   bounds(walk, walk.mesh()); bounds(run, run.mesh());
 });
 
 test('abrupt stops preserve momentum before gravity and damping settle the cloth', () => {
   const idle = runtime(), r = runtime(); idle.advance(5);
-  r.advance(3, 275.5);
+  r.advance(3, 285);
   const moving = hemX(r);
   r.step();
   // 急停首帧允许沿原速度继续运动，而不是强行把有惯性的下摆锁住。
-  assert.ok(Math.abs(hemX(r) - moving) < 275.5 / 60 + .25);
+  assert.ok(Math.abs(hemX(r) - moving) < 285 / 60 + .25);
   assert.ok(Math.abs(hemX(r) - hemX(idle)) > 1);
   r.advance(5);
   assert.ok(Math.abs(hemX(r) - hemX(idle)) < .6, `${hemX(r)} vs ${hemX(idle)}`);
@@ -118,14 +118,14 @@ test('turns keep shoulders attached while the hem lags rather than rigidly rotat
   bounds(r, r.mesh());
 });
 
-test('dash, reversals, jumps and landings remain finite, behind the torso and inside the tilt limit', () => {
+test('running, reversals, jumps and landings remain finite, behind the torso and inside the tilt limit', () => {
   const r = runtime();
   for (let frame = 0; frame < 480; frame++) {
     const yaw = Math.floor(frame / 35) * Math.PI / 4;
     r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
     r.player.grounded = frame % 70 < 35;
     r.player.z = r.player.grounded ? 0 : Math.sin((frame % 70 - 35) / 35 * Math.PI) * 22;
-    bounds(r, r.step(1 / 60, Math.cos(yaw) * 560, Math.sin(yaw) * 560));
+    bounds(r, r.step(1 / 60, Math.cos(yaw) * 285, Math.sin(yaw) * 285));
   }
 });
 
@@ -155,7 +155,7 @@ test('long frames have at most six substeps and never accumulate catch-up work',
 });
 
 test('map changes, player changes, teleports and time rewinds reset stale cloth energy', () => {
-  const r = runtime(); r.advance(2, 275.5);
+  const r = runtime(); r.advance(2, 285);
   r.player.x += 1000; r.player.z = 12; r.cape.update(r.game, 1 / 60);
   assert.equal(r.cape.stats().substeps, 0); bounds(r, r.mesh());
   r.game.world = {}; r.cape.update(r.game, 1 / 60);

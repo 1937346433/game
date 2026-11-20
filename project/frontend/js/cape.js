@@ -132,7 +132,8 @@
   }
   function simulate(s, pose, vx, vy, vz) {
     var a = s.points, prev = s.previous, h2 = STEP * STEP, basis = basisOf(pose);
-    var speed = Math.sqrt(vx * vx + vy * vy + vz * vz), airflow = Math.min(1, speed / 275);
+    var speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    var airflow = Math.min(1, speed / (G.Movement ? G.Movement.walkSpeed * G.Movement.runMultiplier : 285));
     var dragX = -vx * speed * .0022, dragY = -vy * speed * .0022, dragZ = -vz * speed * .0022;
     s.renderPrevious.set(a); s.clock += STEP;
     for (var i = COLS; i < COUNT; i++) {

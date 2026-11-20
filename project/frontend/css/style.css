@@ -119,59 +119,49 @@ body {
 }
 
 .hp-wrap {
-  width: min(38%, 300px);
-  padding: 10px 12px 11px;
-  border-radius: var(--radius-m);
-  background: linear-gradient(180deg, rgba(16, 22, 34, 0.86), rgba(10, 14, 22, 0.72));
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-m);
-  backdrop-filter: blur(8px);
+  width: min(48%, 560px);
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
-.hp-label {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 6px;
-  color: var(--text-dim);
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+/* 仅素材边框与槽内血量，透明区域直接透出游戏场景。 */
+.health-bar { width: 100%; line-height: 0; }
+.health-art { display: block; width: 100%; height: auto; }
+.health-art image { image-rendering: pixelated; }
+.health-empty { fill: #180b0c; }
+.health-fill { transition: width .16s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .health-fill { transition: none; }
 }
 
-.hp-label b {
-  color: var(--text);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.bar {
-  position: relative;
-  height: 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  overflow: hidden;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
-}
-
-.bar + .bar { margin-top: 5px; height: 5px; }
-
-.bar > i {
+/* 角色旁的体力圆环：位置和透明度由同一渲染帧更新，避免镜头跟随时拖影。 */
+.stamina-ring {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #d8514a, #f08a6a);
-  box-shadow: 0 0 12px rgba(232, 96, 80, 0.6);
-  transition: width 0.16s ease-out;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: #ffe39b;
+  filter: drop-shadow(0 1px 2px #0009);
 }
-
-.bar.small > i {
-  background: linear-gradient(90deg, #3f8fb8, #6fd8de);
-  box-shadow: 0 0 10px rgba(90, 200, 220, 0.45);
-  transition: width 0.08s linear;
-}
+.stamina-ring svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.stamina-ring circle { fill: none; }
+.stamina-ring-outline { stroke: #171d18b8; stroke-width: 6; }
+.stamina-ring-track { stroke: #ffe39b38; stroke-width: 3.5; }
+.stamina-ring-fill { stroke: currentColor; stroke-width: 3.5; stroke-linecap: round; }
+.stamina-ring.low { color: #ffb461; }
+.stamina-ring.exhausted { color: #ed8865; }
+.stamina-ring.exhausted .stamina-ring-track { stroke: #ed886580; }
 
 .hud-right {
   display: flex;

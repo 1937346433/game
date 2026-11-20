@@ -161,7 +161,7 @@
     /* 高度分型决定影长：软泥贴地、爬虫更矮、悬浮的射手最高。
        玩家因此能从"影子比身体先到"的长短上读出击来的是哪一种。 */
     var shadowH = e.type === 'slime' ? 22 : (e.type === 'crawler' ? 16 : 32);
-    P.castShadow(e.x, e.y, e.r * 1.0, shadowH, 0.42);
+    P.castShadow(e.x, e.y, e.r * 1.0, shadowH, 0.24, e);
     P.shadowDisc(e.x, e.y, e.r * 1.05, 0.34);
 
     if (e.type === 'slime') {

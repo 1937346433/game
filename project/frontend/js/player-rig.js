@@ -222,7 +222,7 @@
       }
       var speed = Math.hypot(p.vx || 0, p.vy || 0), response = 1 - Math.exp(-14 * frame);
       s.move += ((speed > 1 ? 1 : 0) - s.move) * response;
-      s.run += (clamp((speed / (p.speed || 190) - 1) / .45, 0, 1) - s.run) * response;
+      s.run += (clamp((speed / (p.speed || 190) - 1) / (G.Movement ? G.Movement.runMultiplier - 1 : .5), 0, 1) - s.run) * response;
       s.air += ((p.grounded === false ? 1 : 0) - s.air) * response;
       s.turn += (clamp(angleDelta(s.yaw, yaw) / frame / 12, -1, 1) - s.turn) * (1 - Math.exp(-10 * frame));
       s.attack += ((p.attacking > 0 ? 1 : 0) - s.attack) * (1 - Math.exp(-28 * frame));

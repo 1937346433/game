@@ -64,7 +64,7 @@
     KeyA: 'left', ArrowLeft: 'left',
     KeyD: 'right', ArrowRight: 'right',
     KeyJ: 'attack', KeyK: 'attack', Space: 'attack',
-    ShiftLeft: 'dash', ShiftRight: 'dash',
+    ShiftLeft: 'run', ShiftRight: 'run',
     KeyL: 'jump',
     KeyE: 'interact', KeyB: 'inventory',
     KeyN: 'journal',
@@ -72,10 +72,11 @@
     Escape: 'pause', KeyP: 'pause',
     KeyR: 'restart'
   };
-  var PREVENT = { up: 1, down: 1, left: 1, right: 1, attack: 1, dash: 1, jump: 1 };
+  var PREVENT = { up: 1, down: 1, left: 1, right: 1, attack: 1, run: 1, jump: 1 };
 
   var held = Object.create(null);
   var fresh = Object.create(null);
+  var physical = Object.create(null);
 
   G.Input = {
     init: function () {
@@ -84,18 +85,21 @@
         if (!act) return;
         if (PREVENT[act]) e.preventDefault();
         if (!held[act]) fresh[act] = true;
+        physical[e.code || e.key] = act;
         held[act] = true;
       }, { passive: false });
 
       window.addEventListener('keyup', function (e) {
         var act = KEYMAP[e.code] || KEYMAP[e.key];
         if (!act) return;
-        held[act] = false;
+        delete physical[e.code || e.key];
+        held[act] = Object.keys(physical).some(function (code) { return physical[code] === act; });
       });
 
       window.addEventListener('blur', function () {
         held = Object.create(null);
         fresh = Object.create(null);
+        physical = Object.create(null);
       });
     },
     down: function (a) { return !!held[a]; },
@@ -105,7 +109,7 @@
        变成按住不放就连续触发。剧情层用它防止同一次按键被两处逻辑各吃一遍。 */
     consume: function (a) { fresh[a] = false; },
     endFrame: function () { fresh = Object.create(null); },
-    clear: function () { held = Object.create(null); fresh = Object.create(null); },
+    clear: function () { held = Object.create(null); fresh = Object.create(null); physical = Object.create(null); },
     axis: function () {
       return {
         x: (held.right ? 1 : 0) - (held.left ? 1 : 0),
@@ -167,7 +171,6 @@
         case 'hit': this.blip(210, 0.1, 'square', 0.12, 90); break;
         case 'crit': this.blip(520, 0.14, 'square', 0.14, 140); break;
         case 'hurt': this.blip(150, 0.22, 'sawtooth', 0.16, 60); break;
-        case 'dash': this.blip(420, 0.13, 'sine', 0.08, 760); break;
         case 'kill': this.blip(300, 0.18, 'triangle', 0.1, 120); break;
         case 'coin': this.blip(880, 0.09, 'triangle', 0.1, 1320); break;
         case 'heal': this.blip(620, 0.22, 'sine', 0.11, 940); break;

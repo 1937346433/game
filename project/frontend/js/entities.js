@@ -45,63 +45,70 @@
   /* ============================================================
      玩家
      ============================================================ */
+  function recoverStamina(p, dt) {
+    var recovering = Math.max(0, dt - p.staminaDelay);
+    p.staminaDelay = Math.max(0, p.staminaDelay - dt);
+    p.stamina = Math.min(p.maxStamina, p.stamina + G.Movement.recoverPerSecond * recovering);
+  }
+
+  function movePlayerSegment(g, dir, dt, run) {
+    var p = g.player, config = G.Movement, beforeX = p.x, beforeY = p.y;
+    var target = run ? 1 : 0, before = p.runBlend;
+    var changeTime = Math.min(dt, Math.abs(target - before) / config.blendPerSecond);
+    var after = before + Math.sign(target - before) * config.blendPerSecond * changeTime;
+    // 对切换区间积分，30/60/120 FPS 下的总位移一致；没有瞬时加速或向前弹射。
+    var average = ((before + after) * .5 * changeTime + after * (dt - changeTime)) / dt;
+    p.runBlend = after;
+    var speed = p.speed * (1 + (config.runMultiplier - 1) * average);
+    if (p.attacking > 0) speed *= .58;
+    moveWithCollision(p, dir.x * speed * dt, dir.y * speed * dt, g.world, g);
+    var distance = G.dist(beforeX, beforeY, p.x, p.y);
+    p.running = run && distance > .000001;
+    if (distance <= .000001) p.runBlend = 0;
+    if (p.running) {
+      p.stamina = Math.max(0, p.stamina - config.drainPerSecond * dt);
+      p.staminaDelay = config.recoveryDelay;
+      if (p.stamina < .0000001) { p.stamina = 0; p.runExhausted = true; p.running = false; }
+    } else recoverStamina(p, dt);
+  }
+
   function updatePlayer(g, dt) {
     var p = g.player;
     var input = g.input;
-    var world = g.world;
-    if (!(dt > 0) || !isFinite(dt)) return;
+    if (!(dt > 0) || !isFinite(dt) || (g.state && g.state !== 'playing') || p.hp <= 0) return;
+    dt = Math.min(dt, .05);
     var oldX = p.x, oldY = p.y;
-    var dashing = p.dashTime > 0;
-    var running = !!(input.down && input.down('dash'));
+    var config = G.Movement, runHeld = !!(input.down && input.down('run'));
     p.justLanded = false;
     p.landImpact = 0;
 
     p.attackCd = Math.max(0, p.attackCd - dt);
-    p.dashCd = Math.max(0, p.dashCd - dt);
     p.invuln = Math.max(0, p.invuln - dt);
     p.hurtFlash = Math.max(0, p.hurtFlash - dt);
     p.attacking = Math.max(0, p.attacking - dt);
 
-    if (dashing) {
-      p.dashTime = Math.max(0, p.dashTime - dt);
-      moveWithCollision(p, p.dashX * 560 * dt, p.dashY * 560 * dt, world, g);
-      G.FX.burst(p.x, p.y, 1, 'rgba(120, 200, 255, 0.85)', 40, 2.2);
+    var ax = input.axis(), dir = G.norm(ax.x, ax.y), isMoving = !!(ax.x || ax.y);
+    if (p.stamina < .0000001) { p.stamina = 0; p.runExhausted = true; }
+    // 耗尽锁存：恢复到阈值且松开 Shift 才解锁，持续按住不会周期性跑停。
+    if (p.runExhausted && !runHeld && p.stamina >= config.resumeStamina) p.runExhausted = false;
+    if (isMoving) {
+      p.dirX = dir.x; p.dirY = dir.y; p.facing = Math.atan2(dir.y, dir.x);
+      var runTime = runHeld && !p.runExhausted ? Math.min(dt, p.stamina / config.drainPerSecond) : 0;
+      if (runTime > 0 && dt - runTime < .000000001) runTime = dt;
+      if (runTime > 0) movePlayerSegment(g, dir, runTime, true);
+      if (dt > runTime) movePlayerSegment(g, dir, dt - runTime, false);
     } else {
-      var ax = input.axis();
-      var dir = G.norm(ax.x, ax.y);
-      var isMoving = !!(ax.x || ax.y);
-
-      // Shift 的按下边沿仍是原冲刺；持续按住则在冲刺结束后奔跑。
-      var speed = p.speed * (running ? 1.45 : 1);
-      if (p.attacking > 0) speed *= 0.58; // 挥砍时脚步变沉，形成打击重量感
-
-      if (isMoving) {
-        p.dirX = dir.x;
-        p.dirY = dir.y;
-        p.facing = Math.atan2(dir.y, dir.x);
-      }
-
-      moveWithCollision(p, dir.x * speed * dt, dir.y * speed * dt, world, g);
-
-      if (input.pressed('dash') && p.dashCd <= 0) {
-        var dd = isMoving ? dir : { x: p.dirX, y: p.dirY };
-        p.dashX = dd.x;
-        p.dashY = dd.y;
-        p.dashTime = 0.15;
-        p.dashCd = 0.85;
-        p.invuln = Math.max(p.invuln, 0.22);
-        p.facing = Math.atan2(dd.y, dd.x);
-        G.Audio.play('dash');
-        G.FX.burst(p.x, p.y, 7, 'rgba(140, 215, 255, 0.8)', 130, 2.4);
-      }
+      p.running = false; p.runBlend = 0;
+      recoverStamina(p, dt);
     }
+    if (p.runExhausted && !runHeld && p.stamina >= config.resumeStamina) p.runExhausted = false;
 
     // 实际受控位移而非按键意图：顶墙不扬尘，被敌人挤开也不算脚步。
     p.vx = (p.x - oldX) / dt;
     p.vy = (p.y - oldY) / dt;
     var distance = G.dist(oldX, oldY, p.x, p.y);
     var moving = distance > 0.01;
-    p.movementState = moving ? (dashing ? 'dash' : (running ? 'run' : 'walk')) : 'idle';
+    p.movementState = moving ? (p.running ? 'run' : 'walk') : 'idle';
     if (p.grounded !== false && input.pressed('jump')) {
       p.grounded = false;
       p.vz = 180;
@@ -122,7 +129,7 @@
     }
     if (p.grounded !== false && moving) p.walkPhase += distance * 11 / Math.max(1, p.speed);
 
-    if (input.pressed('attack') && p.attackCd <= 0 && p.dashTime <= 0) {
+    if (input.pressed('attack') && p.attackCd <= 0) {
       p.attackCd = PLAYER_ATK.cd;
       p.attacking = 0.19;
       p.swing = 0;

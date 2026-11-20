@@ -77,12 +77,11 @@
     /* 贴地阴影：有高度的东西不给影子就会"浮"在地砖上。
        书架和祭坛这类高家具也会根据附近场景灯具投出长影，
        方向取决于实际灯光位置，不随玩家位置旋转。 */
-    /* 半透明回绘只重画物体本身。影子是乘性/覆盖几何，回绘时再画一遍会
-       把已经淡出的影子加倍压暗，而且 castShadow 会占 z。 */
+    /* 半透明回绘只重画物体本身，避免重复提交同一物体的接触影和长影。 */
     var ghost = P.coverDrawing && P.coverDrawing();
     if (!open && s.h > 6 && !ghost) {
       var pr = Math.max(s.sx, s.sy) * 0.5;
-      P.castShadow(p.x, p.y, pr, s.h, 0.34);
+      P.castShadow(p.x, p.y, pr, s.h, 0.20, p);
       P.shadowDisc(p.x, p.y, pr, 0.3);
     }
 

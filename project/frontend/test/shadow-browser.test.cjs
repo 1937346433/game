@@ -1,0 +1,87 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const http = require('node:http');
+const {spawn} = require('node:child_process');
+const {createServer} = require('./serve-editor.cjs');
+const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const output = path.resolve(__dirname,'../../../.tmp-verify/shadow-quality');
+const baseline = process.argv.includes('--baseline');
+async function main() {
+  const edge=process.env.EDGE_PATH||['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(fs.existsSync);
+  assert.ok(edge);
+  const temp=fs.realpathSync(os.tmpdir()),profile=fs.mkdtempSync(path.join(temp,'abyss-shadow-test-'));
+  const fallback=createServer();
+  const server=http.createServer((req,res)=>{
+    const pathname=new URL(req.url,'http://localhost').pathname;
+    const files=['lights.js','render3d.js','map.js','views/scene.js','views/props.js','views/entities.js'];
+    const name=files.find(name=>pathname==='/js/'+name);
+    if(baseline&&name){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});res.end(fs.readFileSync(path.join(output,'baseline-code',name)));}
+    else fallback.emit('request',req,res);
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const child=spawn(edge,['--headless=new','--disable-gpu','--no-first-run','--disable-extensions','--no-default-browser-check',
+    '--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+  const exited=new Promise(resolve=>{child.once('exit',resolve);child.once('error',resolve);});
+  let ws,sequence=0;const pending=new Map(),errors=[];
+  function command(method,params={}){return new Promise((resolve,reject)=>{
+    const id=++sequence,timer=setTimeout(()=>{pending.delete(id);reject(new Error('Timeout '+method));},20000);
+    pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+  });}
+  async function evaluate(expression){const r=await command('Runtime.evaluate',{expression,returnByValue:true});
+    if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
+  async function wait(expression){for(let i=0;i<100;i++){if(await evaluate(expression))return;await delay(50);}throw new Error('Timed out: '+expression);}
+  try {
+    const portFile=path.join(profile,'DevToolsActivePort');
+    for(let i=0;i<100&&!fs.existsSync(portFile);i++)await delay(100);
+    const port=Number(fs.readFileSync(portFile,'utf8').split('\n')[0]);
+    const targets=await(await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+    ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
+    await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
+    ws.addEventListener('message',event=>{const data=JSON.parse(event.data);
+      if(data.method==='Runtime.exceptionThrown')errors.push(data.params.exceptionDetails.text);
+      const p=pending.get(data.id);if(!p)return;pending.delete(data.id);clearTimeout(p.timer);
+      if(data.error)p.reject(new Error(data.error.message));else p.resolve(data.result);
+    });
+    await command('Page.enable');await command('Runtime.enable');
+    await command('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
+    await command('Page.addScriptToEvaluateOnNewDocument',{source:'window.requestAnimationFrame=()=>0;'});
+    await command('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/index.html'});
+    await wait('window.G&&G.Game&&G.Game.canvas');
+    await evaluate(`G.Story.clear();
+      G.Map.define('shadow.study',{name:'光影验证',spawn:[7,8],showExit:false,light:.65,
+        tiles:Array.from({length:12},(_,y)=>y===0||y===11?'################':'#AAAAAAAAAAAAAA#'),
+        props:[{kind:'lamp',at:[4,4]},{kind:'shelf',at:[6,6],tw:1.2},{kind:'crate',at:[9,6]},
+          {kind:'desk',at:[4,8]},{kind:'pillar',at:[11,4]}]});
+      G.Game.startStory('shadow.study');G.Game.time=3;G.Game.enemies=[];G.Game.resize();
+      window.renderFrames=(n)=>{for(let i=0;i<n;i++)G.Game.render(1/60);}; renderFrames(30);`);
+    fs.mkdirSync(output,{recursive:true});
+    const results={version:baseline?'baseline':'current',scenes:[]};
+    for(const scene of ['normal','low-light','multiple-lights','hall']) {
+      await evaluate(scene==='hall'?`G.Game.startStory('ch1.hall');G.Story.clear();G.Game.enemies=[];const desk=G.Game.world.markers['书桌'];G.Game.player.x=desk.x;G.Game.player.y=desk.y+40;G.Render3D.snap(desk.x,desk.y+40);`:
+        `G.Game.startStory('shadow.study');G.Game.enemies=[];`);
+      if(scene==='low-light')await evaluate('G.Game.world.light=.18');
+      if(scene==='multiple-lights')await evaluate(`for(let i=0;i<12;i++)G.Game.world.props.push({kind:'lamp',x:48+(i%6)*64,y:48+Math.floor(i/6)*256,tw:.5,th:.5,solid:false,lit:true});G.Lights.reset();`);
+      const firstFrameMs=await evaluate('G.Game.time=3;(()=>{const t=performance.now();G.Game.render(1/60);return +(performance.now()-t).toFixed(2)})()');
+      await evaluate('renderFrames(30)');
+      assert.deepEqual(await evaluate('G.Map.errors()'),[]);
+      assert.equal(await evaluate('G.Lights.playerLight()===null&&!G.Lights.gloomOn()'),true);
+      const metrics=await evaluate(`(()=>{const times=[];for(let i=0;i<120;i++){const t=performance.now();G.Game.render(1/60);times.push(performance.now()-t);}times.sort((a,b)=>a-b);
+        return {medianMs:+times[60].toFixed(2),p95Ms:+times[114].toFixed(2),triangles:G.Render3D.stats().tris,lights:G.Lights.activeCount(),shadowStats:G.Lights.shadowStats?G.Lights.shadowStats():null};})()`);
+      const shot=await command('Page.captureScreenshot',{format:'png'});
+      fs.writeFileSync(path.join(output,results.version+'-'+scene+'.png'),Buffer.from(shot.data,'base64'));
+      results.scenes.push({scene,firstFrameMs,...metrics});console.log(scene+': '+JSON.stringify({firstFrameMs,...metrics}));
+    }
+    assert.deepEqual(errors,[]);
+    fs.writeFileSync(path.join(output,results.version+'.json'),JSON.stringify(results,null,2));
+  } finally {
+    if(ws?.readyState===WebSocket.OPEN){await command('Browser.close').catch(()=>{});ws.close();}
+    if(child.exitCode===null)child.kill();await Promise.race([exited,delay(1000)]);
+    await new Promise(resolve=>server.close(resolve));
+    const resolved=fs.realpathSync(profile);assert.equal(path.dirname(resolved).toLowerCase(),temp.toLowerCase());assert.match(path.basename(resolved),/^abyss-shadow-test-/);
+    fs.rmSync(resolved,{recursive:true,force:true,maxRetries:4,retryDelay:150});
+  }
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

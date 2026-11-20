@@ -14,6 +14,7 @@
     var snapshot = state.snapshot(), p = game.player;
     snapshot.room = game.world.mapId;
     snapshot.player = { x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY };
+    snapshot.movement = G.Movement.capture(p);
     snapshot.lowLight = lowLight;
     snapshot.completed = completed;
     return snapshot;
@@ -42,8 +43,9 @@
     G.Lights.reset();
     game.world.light = lowLight ? .18 : rooms[game.world.mapId].light;
   }
-  function enterRoom(id, arrival, pose) {
-    if (!game.loadMap(id, { at: arrival ? 'marker:' + arrival : null, fullHp: true })) return false;
+  function enterRoom(id, arrival, pose, movement) {
+    if (!game.loadMap(id, { at: arrival ? 'marker:' + arrival : null, fullHp: true,
+      movement: movement === undefined ? G.Movement.capture(game.player) : movement })) return false;
     syncWorld();
     var p = game.player, w = game.world;
     if (pose && pose.x >= p.r && pose.y >= p.r && pose.x <= w.pixelW - p.r && pose.y <= w.pixelH - p.r) {
@@ -62,7 +64,8 @@
       var marker = w.markers[target.at];
       return Object.assign({}, target, { markerId: id + ':' + index, x: marker.x, y: marker.y + (target.dy || 0) });
     });
-    lastPose = { x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY };
+    lastPose = { x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY,
+      stamina: p.stamina, delay: p.staminaDelay, exhausted: p.runExhausted };
     game.updateHud();
     return true;
   }
@@ -76,7 +79,7 @@
     G.Input.clear();
     var id = snapshot && snapshot.room, known = typeof id === 'string' && Object.hasOwn(rooms, id);
     game.stats = { kills: 0, coins: 0, dealt: 0, taken: 0 }; game.elapsed = 0;
-    enterRoom(known ? id : data.startRoom, null, known ? snapshot.player : null);
+    enterRoom(known ? id : data.startRoom, null, known ? snapshot.player : null, snapshot && snapshot.movement || null);
     ['menu', 'pause', 'over', 'settings'].forEach(function (id) { $(id).classList.add('hidden'); });
     $('hud').classList.remove('hidden');
     game.state = 'playing';
@@ -176,9 +179,11 @@
   function afterUpdate(dt) {
     var p = game.player;
     var moving = p.x !== lastPose.x || p.y !== lastPose.y;
-    dirty = dirty || moving || p.dirX !== lastPose.dirX || p.dirY !== lastPose.dirY;
+    dirty = dirty || moving || p.dirX !== lastPose.dirX || p.dirY !== lastPose.dirY ||
+      p.stamina !== lastPose.stamina || p.staminaDelay !== lastPose.delay || p.runExhausted !== lastPose.exhausted;
     var stopped = wasMoving && !moving;
-    lastPose = { x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY }; wasMoving = moving;
+    lastPose = { x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY,
+      stamina: p.stamina, delay: p.staminaDelay, exhausted: p.runExhausted }; wasMoving = moving;
     if (game.world.mapId === data.startRoom && !completed && state.isSolved('door') &&
       Math.hypot(p.x - game.world.portal.x, p.y - game.world.portal.y) < 16) {
       completed = true; save('已通过机关门并抵达测试终点。');

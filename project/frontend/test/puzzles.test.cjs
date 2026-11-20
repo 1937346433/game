@@ -152,3 +152,17 @@ test('blocked storage is reported and resetting removes only this game’s saves
   assert.equal(saves.read('manual').status, 'empty');
   assert.equal(values.get('another-game'), 'kept');
 });
+
+test('optional stamina checkpoints round-trip and invalid resource fields preserve the prior save', () => {
+  const {values,saves}=storageFixture();
+  const snapshot={version:2,clues:[],items:[],solved:[],switches:{},
+    movement:{stamina:13,recoveryDelay:.8,exhausted:true}};
+  assert.equal(saves.write('manual',snapshot).status,'ok');
+  assert.deepEqual(copy(saves.read('manual').snapshot.movement),snapshot.movement);
+  const original=values.get('manual');
+  for(const movement of [null,{...snapshot.movement,stamina:NaN},{...snapshot.movement,stamina:-1},
+    {...snapshot.movement,recoveryDelay:Infinity},{...snapshot.movement,exhausted:'yes'}]) {
+    assert.equal(saves.write('manual',{...snapshot,movement}).status,'invalid');
+    assert.equal(values.get('manual'),original);
+  }
+});

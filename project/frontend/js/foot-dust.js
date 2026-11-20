@@ -16,7 +16,6 @@
   var profiles = {
     walk: { spacing: 23, count: 2, life: 0.38, size: 2.2, growth: 3.8, spread: 12, lift: 6, alpha: 0.55 },
     run:  { spacing: 19, count: 3, life: 0.48, size: 2.8, growth: 4.4, spread: 20, lift: 8, alpha: 0.60 },
-    dash: { spacing: 15, count: 4, life: 0.46, size: 3.0, growth: 4.8, spread: 25, lift: 9, alpha: 0.65 },
     land: { count: 14, life: 0.64, size: 3.2, growth: 5.5, spread: 40, lift: 10, alpha: 0.65 }
   };
   for (var i = 0; i < CAPACITY; i++) free.push({});

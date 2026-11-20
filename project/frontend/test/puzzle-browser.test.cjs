@@ -67,6 +67,38 @@ async function main() {
     await evaluate('step(1)');
   }
   const pose = () => evaluate('({x:G.Game.player.x, y:G.Game.player.y, dirX:G.Game.player.dirX, dirY:G.Game.player.dirY})');
+  const staminaRing = () => evaluate(`(() => {
+    const ring=document.querySelector('#stamina-ring'), fill=document.querySelector('#stamina-fill');
+    return {alpha:Number(getComputedStyle(ring).opacity), visibility:getComputedStyle(ring).visibility,
+      hidden:ring.getAttribute('aria-hidden'), offset:parseFloat(getComputedStyle(fill).strokeDashoffset),
+      value:Number(ring.getAttribute('aria-valuenow'))};
+  })()`);
+  async function healthBar(expectedHp, expectedMax, expectedCells) {
+    await delay(190); // Blood fills use the browser's short width transition.
+    const health = await evaluate(`(() => {
+      const bar=document.querySelector('#hp-bar');
+      return {hp:Number(bar.getAttribute('aria-valuenow')),max:Number(bar.getAttribute('aria-valuemax')),
+        cells:Array.from(document.querySelectorAll('#hp-fill g')).map(g=>{
+          const rect=g.firstElementChild;return parseFloat(getComputedStyle(rect).width)/Number(rect.getAttribute('width'));
+        })};
+    })()`);
+    assert.equal(health.hp, expectedHp); assert.equal(health.max, expectedMax);
+    assert.equal(health.cells.length, 8);
+    health.cells.forEach((value,i)=>assert.ok(Math.abs(value-expectedCells[i])<.005,
+      'Health cell '+i+': '+value+' != '+expectedCells[i]));
+  }
+  async function ringFollowsPlayer() {
+    const delta = await evaluate(`(() => {
+      const g=G.Game, p=G.PlayerRig.joint(g.player,'chest'), q=G.Render3D.project(p.x,p.y,p.z);
+      const canvas=g.canvas.getBoundingClientRect(), ring=document.querySelector('#stamina-ring').getBoundingClientRect();
+      const offset=Math.max(52*canvas.width/G.VIEW_W,ring.width/2+18);
+      return {x:ring.left+ring.width/2-canvas.left-q.x/G.Render3D.SW*canvas.width-offset,
+        y:ring.top+ring.height/2-canvas.top-q.y/G.Render3D.SH*canvas.height,
+        width:ring.width,height:ring.height};
+    })()`);
+    assert.ok(Math.abs(delta.x)<.1 && Math.abs(delta.y)<.1, 'Ring must follow this frame’s chest projection: '+JSON.stringify(delta));
+    assert.ok(Math.abs(delta.width-delta.height)<.1, 'Ring stays circular');
+  }
   const lamp = () => evaluate('G.Game.world.props.find(p => p.label === "供电灯").lit');
   const lampBrightness = () => evaluate(`(() => {
     const lamp=G.Game.world.props.find(p=>p.label==="供电灯"), point=G.Render3D.project(lamp.x,lamp.y,45);
@@ -148,7 +180,9 @@ async function main() {
     passed('The test launcher uses the actual Game, HUD, Story typewriter and interaction particles');
 
     await press('Escape'); await click('#lab-tools'); await choice('切换低照明'); await closePanel();
-    await press('Escape'); await click('#save-checkpoint');
+    await press('Escape');
+    await evaluate('G.Game.player.stamina=63;G.Game.player.staminaDelay=1;G.Game.updateStaminaHud()');
+    await click('#save-checkpoint');
     const savedPose = await pose();
     const checkpoint = await evaluate(`localStorage.getItem('${manualKey}')`);
     await includes('#checkpoint-info', '器材间');
@@ -196,6 +230,10 @@ async function main() {
     assert.deepEqual(await pose(), savedPose);
     assert.equal(await lamp(), false);
     assert.equal(await evaluate('G.Game.mode.snapshot().lowLight'), true);
+    assert.equal(await evaluate('G.Game.player.stamina'),63);
+    assert.equal((await staminaRing()).visibility, 'visible');
+    assert.ok(Math.abs((await staminaRing()).offset-37)<.01);
+    await ringFollowsPlayer();
     assert.equal(await evaluate('G.Lights.playerLight() === null && !G.Lights.gloomOn()'), true);
     await press('KeyB'); await includes('#inventory-name', '还没有物品'); await closePanel();
     await press('KeyN'); await choice('桌上的便签'); await evaluate('step(180)');
@@ -232,19 +270,20 @@ async function main() {
     await evaluate('step(30)');
     await press('KeyS', 10);
     assert.ok(await evaluate('G.FootDust.items().length') > 0);
-    await press('ShiftLeft', 1);
-    assert.ok(await evaluate('G.Game.player.dashTime') > 0);
-    await evaluate('step(15)');
-    passed('Native attacks, jumps, dash motion and foot dust all run in the lab');
+    const stationaryPose = await pose();
+    await press('ShiftLeft', 15);
+    assert.deepEqual(await pose(), stationaryPose, 'Shift without movement cannot propel the player');
+    assert.equal(await evaluate('G.Game.player.running'), false);
+    passed('Native attacks, jumps and foot dust run in the lab; Shift alone causes no movement');
 
-    await evaluate(`localStorage.setItem('${autoKey}', JSON.stringify({version:1, clues:['note'], items:['key'], solved:['door'], room:'puzzle.lab'}))`);
+    await evaluate(`G.Game.mode.persist();localStorage.setItem('${autoKey}', JSON.stringify({version:1, clues:['note'], items:['key'], solved:['door'], room:'puzzle.lab'}))`);
     await load('Page.reload');
     assert.equal(await lamp(), false);
     await press('KeyW', 50); await includes('#toast', '抵达测试终点');
     const upgraded = await evaluate(`JSON.parse(localStorage.getItem('${autoKey}'))`);
     assert.equal(upgraded.snapshot.version, 2);
     assert.deepEqual(upgraded.snapshot.solved, ['door']);
-    await evaluate(`let saved=JSON.parse(localStorage.getItem('${autoKey}')); saved.snapshot.solved=[]; saved.snapshot.completed=false; saved.snapshot.player={x:144,y:144,dirX:1,dirY:0}; localStorage.setItem('${autoKey}',JSON.stringify(saved))`);
+    await evaluate(`G.Game.mode.persist();let saved=JSON.parse(localStorage.getItem('${autoKey}')); saved.snapshot.solved=[]; saved.snapshot.completed=false; saved.snapshot.player={x:144,y:144,dirX:1,dirY:0}; localStorage.setItem('${autoKey}',JSON.stringify(saved))`);
     await load('Page.reload');
     assert.deepEqual(await pose(), { x: 144, y: 240, dirX: 1, dirY: 0 });
     passed('Legacy saves upgrade and unsafe restored positions fall back to the room spawn');
@@ -339,6 +378,140 @@ async function main() {
     assert.equal(await evaluate('document.querySelector("#interaction-hints").classList.contains("hidden") && document.querySelector("#prompt").classList.contains("hidden")'), true);
     passed('Interaction hints select one actual target, retire consumed events, remain legible at DPR 2, respect reduced motion and hide with modal UI');
 
+    // Exercise held-key movement, resource/HUD updates and suspension through the actual game loop.
+    await click('#btn-resume');
+    await command('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+    await evaluate(`G.Story.clear();G.Map.define('movement.verify',{name:'移动验证',spawn:[2,3],showExit:false,
+      tiles:Array.from({length:7},(_,y)=>y===0||y===6?'#'.repeat(128):'#'+'A'.repeat(126)+'#')});
+      G.Game.loadMap('movement.verify',{fullHp:true});G.Game.state='playing';G.Input.clear();step(2)`);
+    assert.equal(await evaluate('document.querySelector("#errlog").hidden'), true);
+    assert.equal((await staminaRing()).hidden, 'true');
+    assert.equal(await evaluate('document.querySelector("#hud-health #stamina-ring") === null && document.querySelector("#stamina-bar") === null'), true);
+    await press('ShiftLeft', 10);
+    assert.equal((await staminaRing()).visibility, 'hidden', 'Idle Shift does not display a full ring');
+    const startMove = await pose();
+    await press('KeyD', 60);
+    assert.ok(Math.abs((await pose()).x-startMove.x-190)<.01);
+    await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'KeyD',key:'d',windowsVirtualKeyCode:68});
+    await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
+    await evaluate('step(60)');
+    assert.ok(Math.abs(await evaluate('G.Game.player.vx')-285)<.01);
+    assert.ok(Math.abs(await evaluate('G.Game.player.stamina')-80)<.01);
+    assert.equal(await evaluate('G.Game.player.invuln'),0);
+    assert.equal(await evaluate('document.querySelector("#hud-health").textContent.trim()'), '');
+    assert.ok(Math.abs((await staminaRing()).value-80)<=1);
+    assert.equal((await staminaRing()).alpha, 1);
+    assert.equal((await staminaRing()).hidden, 'false');
+    assert.ok(Math.abs((await staminaRing()).offset-20)<.01);
+    await ringFollowsPlayer(); await screenshot('stamina-running');
+    await evaluate('step(240)');
+    assert.equal(await evaluate('G.Game.player.stamina'),0);
+    assert.equal(await evaluate('G.Game.player.running'),false);
+    assert.equal(await evaluate('document.querySelector("#stamina-ring").classList.contains("exhausted")'), true);
+    assert.equal((await staminaRing()).offset, 100);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("#stamina-fill")).opacity'), '0');
+    await screenshot('stamina-empty');
+    await evaluate('step(120)');
+    assert.ok(Math.abs(await evaluate('G.Game.player.vx')-190)<.01);
+    assert.ok(Math.abs(await evaluate('G.Game.player.stamina')-25)<.01);
+    assert.equal(await evaluate('document.querySelector("#stamina-ring").classList.contains("exhausted")'), true);
+    await command('Input.dispatchKeyEvent',{type:'keyUp',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
+    await evaluate('step(1)');
+    await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
+    await evaluate('step(12)');
+    assert.equal(await evaluate('G.Game.player.running'),true);
+    await command('Input.dispatchKeyEvent',{type:'keyUp',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
+    await command('Input.dispatchKeyEvent',{type:'keyUp',code:'KeyD',key:'d',windowsVirtualKeyCode:68});
+    await evaluate('step(1)');
+    const beforePauseStamina = await evaluate('G.Game.player.stamina');
+    await press('Escape'); await evaluate('step(180)');
+    assert.equal(await evaluate('G.Game.player.stamina'),beforePauseStamina);
+    assert.equal((await staminaRing()).visibility, 'hidden');
+    await click('#btn-resume'); await press('KeyB');
+    const beforeInventoryStamina = await evaluate('G.Game.player.stamina');
+    await evaluate('step(180)');assert.equal(await evaluate('G.Game.player.stamina'),beforeInventoryStamina);
+    assert.equal((await staminaRing()).visibility, 'hidden');
+    await closePanel();
+    await evaluate(`G.Story.start({id:'movement.pause',once:false,cmds:[{t:'say',text:'暂停体力计时'}]},G.Game)`);
+    const beforeDialogueStamina = await evaluate('G.Game.player.stamina');
+    await evaluate('step(180)');assert.equal(await evaluate('G.Game.player.stamina'),beforeDialogueStamina);
+    assert.equal((await staminaRing()).visibility, 'hidden');
+    await evaluate('G.Story.stop(G.Game);G.Input.clear();G.Game.loadMap("ch1.hall")');
+    assert.equal(await evaluate('G.Game.player.stamina'),beforeDialogueStamina);
+    assert.equal(await evaluate('G.Game.player.running'),false);
+    passed('Held Shift runs at 1.5x speed, stamina exhausts and recovers without auto-restarting, and modal UI freezes resources');
+
+    await evaluate('G.Story.clear();G.Game.enemies=[];step(1)');
+    assert.equal((await staminaRing()).visibility, 'visible');
+    await ringFollowsPlayer(); await screenshot('stamina-recovering');
+    await press('KeyL', 4);
+    assert.ok(await evaluate('G.Game.player.z') > 0);
+    await ringFollowsPlayer(); await screenshot('stamina-jumping');
+    for (const viewport of [{width:1280,height:800,deviceScaleFactor:1,mobile:false},
+      {width:800,height:450,deviceScaleFactor:2,mobile:false}]) {
+      await command('Emulation.setDeviceMetricsOverride', viewport); await delay(80);
+      await evaluate('G.Game.resize();G.Game.render(0)');
+      await ringFollowsPlayer();
+    }
+    await evaluate('for(let i=0;i<600 && G.Game.player.stamina<G.Game.player.maxStamina;i++)step(1)');
+    assert.equal(await evaluate('G.Game.player.stamina'),100);
+    assert.equal((await staminaRing()).offset,0);
+    assert.equal((await staminaRing()).alpha,1);
+    await evaluate('step(14)'); assert.ok((await staminaRing()).alpha>.99);
+    await evaluate('step(20)');
+    const fading = await staminaRing();
+    assert.ok(fading.alpha>0 && fading.alpha<.9);
+    assert.equal(fading.visibility,'visible');
+    await screenshot('stamina-fading');
+    await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'KeyS',key:'s',windowsVirtualKeyCode:83});
+    await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
+    await evaluate('step(1)');
+    assert.ok(await evaluate('G.Game.player.stamina')<100);
+    assert.equal((await staminaRing()).alpha,1,'New consumption cancels the fade in the same frame');
+    await command('Input.dispatchKeyEvent',{type:'keyUp',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
+    await command('Input.dispatchKeyEvent',{type:'keyUp',code:'KeyS',key:'s',windowsVirtualKeyCode:83});
+    await evaluate('step(150)');
+    assert.equal((await staminaRing()).alpha,0);
+    assert.equal((await staminaRing()).visibility,'hidden');
+    assert.equal((await staminaRing()).hidden,'true');
+    await screenshot('stamina-full-hidden');
+
+    // The approved frame sits directly on the world, and follows real health data in every state.
+    await command('Emulation.setDeviceMetricsOverride', {width:1280,height:720,deviceScaleFactor:1,mobile:false});
+    await delay(80);
+    await evaluate('G.Game.resize();G.Game.player.maxHp=100;G.Game.player.hp=100;G.Game.render(0)');
+    await healthBar(100,100,[1,1,1,1,1,1,1,1]);
+    const healthBackdrop = await evaluate(`['#hud-health','#hp-bar'].map(s=>{
+      const css=getComputedStyle(document.querySelector(s));return [css.backgroundColor,css.backgroundImage,css.borderTopWidth,css.boxShadow,css.backdropFilter];
+    })`);
+    assert.deepEqual(healthBackdrop,Array.from({length:2},()=>['rgba(0, 0, 0, 0)','none','0px','none','none']));
+    assert.equal(await evaluate(`(() => {const s=document.querySelector('.health-art').getBoundingClientRect();return Math.abs(s.width/s.height-1248/91)<.1;})()`),true);
+    await screenshot('health-full-no-panel');
+    for (const [hp,max,cells] of [[70,100,[1,1,1,1,1,.6,0,0]],[50,100,[1,1,1,1,0,0,0,0]],
+      [15,100,[1,.2,0,0,0,0,0,0]],[0,100,[0,0,0,0,0,0,0,0]],[60,120,[1,1,1,1,0,0,0,0]]]) {
+      await evaluate(`G.Game.player.hp=${hp};G.Game.player.maxHp=${max};G.Game.render(0)`);
+      await healthBar(hp,max,cells);
+      if(hp===70)await screenshot('health-partial-no-panel');
+    }
+    await evaluate('G.Game.player.maxHp=100;G.Game.player.hp=80;G.Game.player.invuln=0;G.Ent.hurtPlayer(G.Game,30,1,0);G.Game.render(0)');
+    await healthBar(50,100,[1,1,1,1,0,0,0,0]);
+    await evaluate('G.Game.pickups.push({type:"heart",x:G.Game.player.x,y:G.Game.player.y,life:10});step(1)');
+    await healthBar(72,100,[1,1,1,1,1,.76,0,0]);
+    await evaluate('G.Game.loadMap("ch1.hall",{hp:25});G.Game.render(0)');
+    await healthBar(25,100,[1,1,0,0,0,0,0,0]);
+    await command('Emulation.setDeviceMetricsOverride', {width:640,height:360,deviceScaleFactor:2,mobile:false});
+    await delay(80);await evaluate('G.Game.resize();G.Game.render(0)');
+    assert.equal(await evaluate(`(() => {const h=document.querySelector('#hud-health').getBoundingClientRect(),a=document.querySelector('#app').getBoundingClientRect();return h.left>=a.left&&h.right<=a.right;})()`),true);
+    await healthBar(25,100,[1,1,0,0,0,0,0,0]);
+    await screenshot('health-small-no-panel');
+    await evaluate('G.Game.player.invuln=0;G.Ent.hurtPlayer(G.Game,200,1,0);G.Game.render(0)');
+    assert.equal(await evaluate('G.Game.state'),'over');
+    await healthBar(0,100,[0,0,0,0,0,0,0,0]);
+    passed('Eight health cells use the supplied transparent frame without a background panel, reflect damage/healing/death and handle changed health caps and viewport sizes');
+    await evaluate('G.Game.toMenu();G.Game.render(0)');
+    assert.equal((await staminaRing()).visibility,'hidden');
+    passed('Character stamina ring tracks the animated chest, jump, camera and viewport; recovery holds then fades and renewed consumption cancels fading');
+
     await command('Page.removeScriptToEvaluateOnNewDocument', {identifier:frames.identifier});
     await command('Page.navigate', {url});
     await wait('window.G && G.Game && G.Game.mode && G.Game.player && G.Render3D.stats().tris>0');
@@ -346,7 +519,7 @@ async function main() {
     assert.equal(await evaluate('document.getElementById("errlog").hidden'), true);
     passed('Production animation loop runs without browser exceptions');
     if (process.argv.includes('--regression')) {
-      for (const name of ['story', 'map']) {
+      for (const name of ['story', 'map', 'flow']) {
         // Legacy regression pages access an iframe, which requires an HTTP origin.
         await command('Page.navigate', {url:'http://127.0.0.1:' + server.address().port + '/test/' + name + '.html'});
         await wait('/^(PASS|FAIL) /.test(document.title)');

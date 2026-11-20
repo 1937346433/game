@@ -22,15 +22,12 @@ body {
 }
 #app, #stage { background: #0a1112; }
 .scanlines { opacity: .06; }
-.hp-wrap, .chip {
+.chip {
   background: linear-gradient(135deg, #29392fed, #172824e8);
   border-color: #abb89560;
   box-shadow: inset 0 1px #e7dfbd1a, 0 5px 18px #0004;
   border-radius: 5px 10px 5px 8px;
 }
-.bar { background: #0c1815a6; height: 7px; }
-.bar > i { background: linear-gradient(90deg, #b96e57, #dba17b); box-shadow: none; }
-.bar.small > i { background: linear-gradient(90deg, #739a89, #b6c99c); box-shadow: none; }
 .hud-hint { color: #d7ddc8; background: #14251fd9; border-color: #9dae8f45; border-radius: 5px; }
 .toast { color: #f0dfb9; background: #293629ed; border-color: #adbd885e; border-radius: 5px 10px 6px 9px; }
 

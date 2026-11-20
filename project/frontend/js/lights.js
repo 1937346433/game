@@ -12,21 +12,19 @@
      · 每个面按自己的法线和到光源的距离算受光（朗伯 + 距离衰减）；
      · 中间的墙和会走动的实体都会把光挡住，于是地上和墙上出现真正的阴影。
 
-   四条设计取舍：
+   设计取舍：
      1) 逐面着色，不做逐像素光照。内部缓冲只有 320x180，逐像素意味着
         每帧五万多次光照累乘 —— 在 JS 里是十几毫秒的量级，60fps 直接
         就没了。逐面和现有的平面着色是同一个粒度，观感是自洽的。
-     2) 遮挡是格与格之间的是非题，不是面的几何题。墙按格存在，格子里
-        没有半堵墙，所以"这条线挡没挡住"可以按采样格缓存：同一格里几十
-        个面只算一次。这是整套东西能跑进预算的关键。
-     3) 静态光源的遮挡在换层时烘焙一次（每层几毫秒），之后每帧只是查表。
-        子弹、拾取物、交互提示等动态光源每帧重算；玩家本身不发光。
+     2) 静态墙影使用 16 单位的局部采样表，边缘双线性插值且不跨实心墙混色。
+        家具用有高度、旋转和空隙的包围体挡光，静态地面遮挡一起缓存。
+     3) 换图、门/家具状态或灯具变化时重建缓存；稳定帧只查表。总缓存上限 8 MiB，
+        超限光源回退原粗格路径。子弹等动态光源按原粗格重算，玩家本身不发光。
      4) 采样点沿法线挪出去两格像素再落格。墙面正好压在两格的缝上，
         拿面心所在的格去查，会问到"墙里面"那一格，于是每一面墙都把自己
         挡得死死的，全场景只剩环境光。
-     5) 实体不进格子可见性表。它们每帧都在动，写进表就得把附近所有静态光
-        重烘焙一遍；改成着色时按面做"线段 vs 竖直圆柱"测试，静态火把也能
-        实时投影，代价只是每个受光面几次乘加，且阴影边缘能落在半格砖上。
+     5) 移动实体使用带底部高度的圆柱近似，半影宽度随光源尺寸与距离变化。
+        先做包围盒剔除，核心区域保持实影，边缘与远端用连续函数过渡。
    ============================================================ */
 (function (window) {
   'use strict';
@@ -102,6 +100,10 @@
      写进表就要把附近所有光源重烘焙；按面做线段测试没有这个问题。 */
   var blockerPool = [];
   var blockerN = 0;
+  var propBlockers = [], shadowBuilds = 0, fineBytes = 0;
+  var SHADOW_STEP = T / 2;
+  var SHADOW_CACHE_BUDGET = 8 * 1024 * 1024;
+  var shadowSources = new WeakMap();
 
   /* ---------------- 工具 ---------------- */
   /* 火光抖动。render3d 画火焰时用的是同一条公式 —— 光斑和火苗必须
@@ -139,10 +141,13 @@
        · 墙顶面的采样点也在墙格里，终点格是墙。
      两头都不排除的话，火把会把自己挡掉，墙顶永远收不到光。 */
   function rayClear(world, x0, y0, gx, gy) {
+    return rayClearPoint(world, x0, y0, (gx + .5) * T, (gy + .5) * T);
+  }
+  function rayClearPoint(world, x0, y0, cx, cy) {
     var tx = Math.floor(x0 / T), ty = Math.floor(y0 / T);
+    var gx = Math.floor(cx / T), gy = Math.floor(cy / T);
     if (tx === gx && ty === gy) return true;
 
-    var cx = gx * T + T * 0.5, cy = gy * T + T * 0.5;
     var dx = cx - x0, dy = cy - y0;
     var adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
     var sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
@@ -154,12 +159,75 @@
 
     var guard = 0;
     while (guard++ < 512) {
-      if (tmx < tmy) { tmx += ddx; tx += sx; }
+      if (Math.abs(tmx - tmy) < 1e-9) {
+        // 同时越过格角：两侧都检查，不能从斜接的实心墙之间漏光。
+        if ((tx + sx !== gx || ty !== gy) && (tx !== gx || ty + sy !== gy) &&
+            world.isWall(tx + sx, ty) && world.isWall(tx, ty + sy)) return false;
+        tmx += ddx; tmy += ddy; tx += sx; ty += sy;
+      } else if (tmx < tmy) { tmx += ddx; tx += sx; }
       else { tmy += ddy; ty += sy; }
       if (tx === gx && ty === gy) return true;   // 到终点了，终点格不判
       if (world.isWall(tx, ty)) return false;
     }
     return true;
+  }
+
+  function bakeFine(world, L) {
+    var step = SHADOW_STEP;
+    L.sx = Math.max(0, Math.floor((L.x - L.R) / step) - 1);
+    L.sy = Math.max(0, Math.floor((L.y - L.R) / step) - 1);
+    L.sw = Math.min(world.W * 2, Math.ceil((L.x + L.R) / step) + 1) - L.sx;
+    L.sh = Math.min(world.H * 2, Math.ceil((L.y + L.R) / step) + 1) - L.sy;
+    if (L.sw <= 0 || L.sh <= 0) return;
+    if (fineBytes + L.sw * L.sh * 2 + world.W * world.H * 4 > SHADOW_CACHE_BUDGET) return;
+    L.fine = new Uint8Array(L.sw * L.sh);
+    L.floorFine = new Uint8Array(L.sw * L.sh);
+    fineBytes += L.fine.byteLength + L.floorFine.byteLength;
+    for (var y = 0; y < L.sh; y++) for (var x = 0; x < L.sw; x++) {
+      var wx = (L.sx + x + .5) * step, wy = (L.sy + y + .5) * step;
+      var index = y * L.sw + x;
+      L.fine[index] = rayClearPoint(world, L.x, L.y, wx, wy) ? 1 : 0;
+      L.floorFine[index] = L.fine[index] ? Math.round(propVisibility(L, wx, wy, .6) * 255) : 0;
+    }
+    // 完全亮/暗的格直接读取常数，只有真正的边界做四点插值。
+    L.uniform = new Int16Array(world.W * world.H); L.floorUniform = new Int16Array(world.W * world.H);
+    L.uniform.fill(-1); L.floorUniform.fill(-1);
+    fineBytes += L.uniform.byteLength + L.floorUniform.byteLength;
+    for (var ty = Math.max(0, Math.floor(L.sy / 2)); ty < Math.min(world.H, Math.ceil((L.sy + L.sh) / 2)); ty++)
+      for (var tx = Math.max(0, Math.floor(L.sx / 2)); tx < Math.min(world.W, Math.ceil((L.sx + L.sw) / 2)); tx++) {
+      var wallValue = -2, floorValue = -2, valid = true;
+      for (var yy = ty * 2 - 1; yy <= ty * 2 + 2; yy++) for (var xx = tx * 2 - 1; xx <= tx * 2 + 2; xx++) {
+        var cx = xx - L.sx, cy = yy - L.sy;
+        if (cx < 0 || cy < 0 || cx >= L.sw || cy >= L.sh) { valid = false; continue; }
+        var sample = cy * L.sw + cx;
+        wallValue = wallValue === -2 ? L.fine[sample] : wallValue === L.fine[sample] ? wallValue : -1;
+        floorValue = floorValue === -2 ? L.floorFine[sample] : floorValue === L.floorFine[sample] ? floorValue : -1;
+      }
+      if (valid) { L.uniform[ty * world.W + tx] = wallValue; L.floorUniform[ty * world.W + tx] = floorValue; }
+    }
+  }
+
+  function wallVisibility(L, x, y, floor) {
+    var tx = Math.floor(x / T), ty = Math.floor(y / T);
+    if (tx < 0 || ty < 0 || tx >= curWorld.W || ty >= curWorld.H) return 0;
+    if (!L.fine) return L.vis[ty * curWorld.W + tx];
+    var flat = (floor ? L.floorUniform : L.uniform)[ty * curWorld.W + tx];
+    if (flat >= 0) return flat / (floor ? 255 : 1);
+    var u = x / SHADOW_STEP - .5, v = y / SHADOW_STEP - .5;
+    var ix = Math.floor(u), iy = Math.floor(v), fx = u - ix, fy = v - iy;
+    var solid = curWorld.isWall(tx, ty), weight = 0, light = 0;
+    var samples = floor ? L.floorFine : L.fine;
+    for (var j = 0; j < 2; j++) for (var i = 0; i < 2; i++) {
+      var w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+      if (w < .000001) continue;
+      var px = ix + i, py = iy + j, cx = px - L.sx, cy = py - L.sy;
+      if (cx < 0 || cy < 0 || cx >= L.sw || cy >= L.sh) continue;
+      // 不跨实心墙/空地混合，防止柔化把另一侧的光抹进封闭房间。
+      var gx = Math.floor(px / 2), gy = Math.floor(py / 2);
+      if ((gx !== tx || gy !== ty) && curWorld.isWall(gx, gy) !== solid) continue;
+      weight += w; light += samples[cy * L.sw + cx] * w;
+    }
+    return weight > .00001 ? light / weight / (floor ? 255 : 1) : L.vis[ty * curWorld.W + tx];
   }
 
   /* 半径内的格逐个求可见性。装的表按格索引，帧内所有面共用。 */
@@ -186,7 +254,8 @@
       g: e.g === undefined ? 1 : e.g,
       b: e.b === undefined ? 1 : e.b,
       R: e.R, k: e.k === undefined ? 1 : e.k, kf: e.k === undefined ? 1 : e.k,
-      ph: e.ph || 0, dyn: !!e.dyn, vis: null,
+      ph: e.ph || 0, dyn: !!e.dyn, vis: null, fine: null,
+      size: e.size === undefined ? 4 : e.size,
       /* 显式光源可指定主人，避免被所属实体的圆柱完全遮住。 */
       owner: e.owner || null
     };
@@ -252,19 +321,19 @@
   /* ------------------------------------------------------------
      实体遮挡
      ------------------------------------------------------------
-     把角色近似成一根竖直圆柱：只要光线在圆柱半径内穿过，而且穿过时的
-     高度低于圆柱顶，就判定被挡。用最近点而不是入射点算高度，误差不到
-     一个像素的投影长度，但省掉一次开方 —— accum 每帧要跑几万次。
+     角色近似为随跳跃升降的竖直圆柱，用线段最近点估计遮挡。
+     内核全遮挡、边缘连续过渡；这是低成本近似，不是精确网格阴影。
 
      三条跳过规则：
        · 灯的主人：显式归属某个实体的光不被该实体完全挡住；
        · 目标面自己所在的实体：否则实体的正面会被自己的圆柱挡住；
        · 实体已经站在光源里：光源被身体包住时直接按高度判断，不再算投影。 */
-  function addBlocker(x, y, r, top, owner, max) {
+  function addBlocker(x, y, r, top, owner, max, bottom) {
     var b = blockerPool[blockerN];
     if (!b) { b = {}; blockerPool[blockerN] = b; }
     b.x = x; b.y = y; b.r = r;
     b.top = top === undefined ? 30 : top;
+    b.bottom = bottom || 0;
     b.owner = owner || null;
     /* 影子最远投这么远。人比火把高的时候，几何上影子会一路铺到光照半径，
        整间屋子都会黑掉；截到五格左右，既读得出方向，也留得住可玩性。 */
@@ -281,7 +350,7 @@
   function collectBlockers(game) {
     blockerN = 0;
     var p = game.player;
-    if (p) addBlocker(p.x, p.y, p.r * 0.95, 38, p);
+    if (p) addBlocker(p.x, p.y, p.r * 0.95, 38 + (p.z || 0), p, undefined, p.z || 0);
     var list = game.enemies;
     if (list) {
       for (var i = 0; i < list.length; i++) {
@@ -292,32 +361,96 @@
     }
   }
 
-  function blockedByBlocker(L, wx, wy, wz) {
-    if (!blockerN) return false;
+  function smooth01(t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
+
+  function blockerVisibility(L, wx, wy, wz) {
+    if (!blockerN) return 1;
     var dx = wx - L.x, dy = wy - L.y;
     var len2 = dx * dx + dy * dy;
-    if (len2 < 1e-4) return false;
+    if (len2 < 1e-4) return 1;
+    var visibility = 1, length = 0;
     for (var i = 0; i < blockerN; i++) {
       var b = blockerPool[i];
       if (L.owner && b.owner === L.owner) continue;
+      var reach = b.r + 6;
+      if (b.x < Math.min(L.x, wx) - reach || b.x > Math.max(L.x, wx) + reach ||
+          b.y < Math.min(L.y, wy) - reach || b.y > Math.max(L.y, wy) + reach) continue;
       var fx = wx - b.x, fy = wy - b.y;
-      if (fx * fx + fy * fy <= b.r * b.r) continue;   // 面就在这个实体上
+      if (fx * fx + fy * fy <= b.r * b.r && wz >= b.bottom - 1 && wz <= b.top + 1) continue;
       var lx = L.x - b.x, ly = L.y - b.y;
       if (lx * lx + ly * ly <= b.r * b.r) {           // 光源被实体包住
-        if (L.z <= b.top) return true;
+        if (L.z <= b.top && L.z >= b.bottom) return 0;
         continue;
       }
       var t = (lx * -dx + ly * -dy) / len2;
       if (t <= 0 || t >= 1) continue;
       var px = L.x + dx * t, py = L.y + dy * t;
       var ex = b.x - px, ey = b.y - py;
-      if (ex * ex + ey * ey > b.r * b.r) continue;
+      if (ex * ex + ey * ey > reach * reach) continue;
+      if (!length) length = Math.sqrt(len2);
       var z = L.z + (wz - L.z) * t;
-      if (z > b.top) continue;
-      var back = 1 - t;                         // 离实体越远，影子越淡出
-      if (back * back * len2 <= b.max * b.max) return true;
+      var distance = (1 - t) * length;
+      var soft = Math.min(6, .7 + L.size * (1 - t) / Math.max(.2, t));
+      var edge = Math.sqrt(ex * ex + ey * ey) - b.r;
+      var side = 1 - smooth01((edge + soft) / (2 * soft));
+      var vertical = (1 - smooth01((z - b.top + soft) / (2 * soft))) *
+        smooth01((z - b.bottom + soft) / (2 * soft));
+      var end = 1 - smooth01((distance - b.max * .82) / Math.max(1, b.max * .18));
+      visibility *= 1 - side * vertical * end;
+      if (visibility < .001) return 0;
     }
-    return false;
+    return visibility;
+  }
+
+  function collectProps(world) {
+    propBlockers.length = 0;
+    if (!G.Render3D || !G.Render3D.propOccluder) return;
+    var props = world.props || [];
+    for (var i = 0; i < props.length; i++) {
+      var shape = G.Render3D.propOccluder(props[i]);
+      if (shape) propBlockers.push(shape);
+    }
+  }
+
+  function propVisibility(L, wx, wy, wz) {
+    var result = 1;
+    for (var i = 0; i < propBlockers.length; i++) {
+      var b = propBlockers[i];
+      if (L.owner === b.owner) continue;
+      var px = wx - b.x, py = wy - b.y;
+      var ex = px * b.c + py * b.s, ey = -px * b.s + py * b.c;
+      if (Math.abs(ex) <= b.hw + .8 && Math.abs(ey) <= b.hh + .8 && wz >= b.bottom - .8 && wz <= b.top + .8) continue;
+      var lx = L.x - b.x, ly = L.y - b.y;
+      var ox = lx * b.c + ly * b.s, oy = -lx * b.s + ly * b.c;
+      // 大多数面与此道具根本不相交：先做宽相位剔除，再算半影和三维交点。
+      if (Math.min(ox, ex) > b.hw + 5 || Math.max(ox, ex) < -b.hw - 5 ||
+          Math.min(oy, ey) > b.hh + 5 || Math.max(oy, ey) < -b.hh - 5 ||
+          Math.min(L.z, wz) > b.top + 5 || Math.max(L.z, wz) < b.bottom - 5) continue;
+      if (Math.abs(ox) < b.hw && Math.abs(oy) < b.hh && L.z >= b.bottom && L.z <= b.top) continue;
+      var dx = ex - ox, dy = ey - oy, dz = wz - L.z;
+      var soft = Math.min(5, .6 + L.size * Math.sqrt(px * px + py * py) / Math.max(24, Math.sqrt(lx * lx + ly * ly)));
+      var enter = 0, leave = 1, miss = false;
+      for (var axis = 0; axis < 3; axis++) {
+        var o = axis === 0 ? ox : axis === 1 ? oy : L.z;
+        var d = axis === 0 ? dx : axis === 1 ? dy : dz;
+        var lo = axis === 0 ? -b.hw - soft : axis === 1 ? -b.hh - soft : b.bottom - soft;
+        var hi = axis === 0 ? b.hw + soft : axis === 1 ? b.hh + soft : b.top + soft;
+        if (Math.abs(d) < .000001) { if (o < lo || o > hi) { miss = true; break; } }
+        else {
+          var a = (lo - o) / d, z = (hi - o) / d;
+          if (a > z) { var swap = a; a = z; z = swap; }
+          enter = Math.max(enter, a); leave = Math.min(leave, z);
+          if (enter >= leave) { miss = true; break; }
+        }
+      }
+      if (miss || leave <= 0 || enter >= .995) continue;
+      var t = (enter + leave) * .5;
+      var edge = Math.max(Math.abs(ox + dx * t) - b.hw, Math.abs(oy + dy * t) - b.hh,
+        b.bottom - (L.z + dz * t), L.z + dz * t - b.top);
+      result *= smooth01((edge + soft) / (2 * soft));
+      if (result < .001) return 0;
+    }
+    return result;
   }
 
   /* ------------------------------------------------------------
@@ -335,7 +468,6 @@
     var c = ty * curWorld.W + tx;
     for (var e = cellHead[c]; e >= 0; e = cellNext[e]) {
       var L = active[cellLight[e]];
-      if (!L.vis[c]) continue;                     // 被墙挡住
 
       var dx = L.x - wx, dy = L.y - wy, dz = L.z - wz;
       var d2 = dx * dx + dy * dy + dz * dz;
@@ -344,21 +476,26 @@
 
       var ndl = nx * dx + ny * dy + nz * dz;
       if (ndl <= 0) continue;                      // 背光的面对这盏灯不感光
+      var d = d2 > 1 ? Math.sqrt(d2) : 1;
+      var att = 1 - d2 / (R * R);
+      att *= att;
+      var direct = L.kf * att * (ndl / d);
+      if (direct < .004) continue; // 贡献不足一个颜色级的远灯不做额外遮挡运算。
 
       /* 墙的阴影已经由格子表挡掉了；这里补上会走动的实体。
          放在 ndl 之后：背光面本来就不收光，不必再算一次圆柱。 */
-      if (blockerN && blockedByBlocker(L, wx, wy, wz)) continue;
+      var cachedFloor = !!L.fine && wz <= 1 && nz > .9;
+      var visible = wallVisibility(L, wx + nx * 2, wy + ny * 2, cachedFloor);
+      if (visible <= .001) continue;
+      visible *= blockerVisibility(L, wx, wy, wz);
+      if (!cachedFloor) visible *= propVisibility(L, wx, wy, wz);
+      if (visible <= .001) continue;
 
-      var d = d2 > 1 ? Math.sqrt(d2) : 1;
       /* 衰减：(1-q²)²。q=0.5 时还剩 0.56、q=0.8 时剩 0.13。
          不用 1/d²：那是一条近处过曝、中段陡掉、远处几乎不动的高曲线，
          火把周围会烤成一片白，两格之外又什么都不剩。平方衰减再乘一个
          射程窗口，近处留得住细节，边界也没有硬边。 */
-      var q = d / R;
-      var att = 1 - q * q;
-      att *= att;
-
-      var k = L.kf * att * (ndl / d);
+      var k = direct * visible;
       outR += L.r * k; outG += L.g * k; outB += L.b * k;
     }
   }
@@ -372,7 +509,13 @@
      seed + floor + 尺寸 合起来唯一确定一张程序化地图，而手工地图每次 build
      都是新对象，身份这一关就会先判出来。 */
   function stamp(world) {
-    return world.seed + ':' + world.floor + ':' + world.W + 'x' + world.H;
+    var value = world.seed + ':' + world.floor + ':' + world.W + 'x' + world.H + ':' + (world.lightingRevision || 0);
+    var props = world.props || [];
+    for (var i = 0; i < props.length; i++) {
+      var p = props[i];
+      value += '|' + [p.kind, p.x, p.y, p.rot, p.tw, p.th, p.h, p.solidNow, p.lit].join(',');
+    }
+    return value;
   }
 
   function frame(game, camX, camY) {
@@ -457,23 +600,40 @@
 
   /* 长影取物体附近最强的可见固定灯具，与地面受光使用同一份光源表。
      不以玩家/交互目标作为投影中心，也不让墙后的灯跨房间投影。 */
-  function shadowLight(x, y, z) {
+  function shadowLight(x, y, z, owner) {
     if (playerLampR) return { x: playerLampX, y: playerLampY, z: playerLampZ, R: playerLampR };
     if (!api.enabled || !curWorld) return null;
     var tx = Math.floor(x / T), ty = Math.floor(y / T);
     if (tx < 0 || ty < 0 || tx >= curWorld.W || ty >= curWorld.H) return null;
-    var best = null, bestStrength = .015, cell = ty * curWorld.W + tx;
+    var best = null, bestStrength = .015, previous = owner && shadowSources.get(owner), previousStrength = 0;
     for (var i = 0; i < activeN; i++) {
       var L = active[i];
-      if (L.dyn || !L.vis[cell]) continue;
+      if (L.dyn) continue;
       var dx = L.x - x, dy = L.y - y, dz = L.z - z;
       var d2 = dx * dx + dy * dy + dz * dz;
       if (dz <= 0 || d2 >= L.R * L.R) continue;
       var att = 1 - d2 / (L.R * L.R);
-      var strength = L.kf * att * att * dz / Math.sqrt(Math.max(1, d2));
+      // 选主光源时忽略火焰的小幅闪烁，并保留 18% 切换余量，避免影子左右跳。
+      var visibility = wallVisibility(L, x, y) * propVisibility(L, x, y, z);
+      var strength = L.k * att * att * dz / Math.sqrt(Math.max(1, d2)) * visibility;
+      if (L === previous) previousStrength = strength;
       if (strength > bestStrength) { best = L; bestStrength = strength; }
     }
+    if (previous && previousStrength > .015 && previousStrength * 1.18 >= bestStrength) {
+      best = previous; bestStrength = previousStrength;
+    }
+    if (owner) { if (best) shadowSources.set(owner, best); else shadowSources.delete(owner); }
+    if (best) best.shadowGain = Math.min(1, bestStrength * 2.5);
     return best;
+  }
+
+  function shadowReach(x, y, ux, uy, length) {
+    if (!curWorld) return length;
+    for (var d = 4; d < length; d += 4) {
+      var wx = x + ux * d, wy = y + uy * d;
+      if (curWorld.isWall(Math.floor(wx / T), Math.floor(wy / T))) return Math.max(0, d - 4);
+    }
+    return length;
   }
 
   function pushDyn(x, y, z, r, g, b, R, k, owner) {
@@ -488,6 +648,9 @@
      ------------------------------------------------------------ */
   function build(world) {
     statics.length = 0;
+    fineBytes = 0; shadowBuilds++;
+    shadowSources = new WeakMap();
+    collectProps(world);
     poolUsed = 0;
     var src = (G.Render3D && G.Render3D.emitters) ? G.Render3D.emitters(world) : [];
     var n = world.W * world.H;
@@ -495,6 +658,7 @@
       var L = makeLight(src[i]);
       L.vis = new Uint8Array(n);
       bake(world, L, false);
+      bakeFine(world, L);
       statics.push(L);
     }
     builtStamp = stamp(world);
@@ -510,13 +674,15 @@
     /* 预览仅使用传入的灯，清除之前手动测试留下的距离遮罩与投影灯。 */
     gloomOn = false;
     playerLampX = playerLampY = playerLampZ = playerLampR = 0;
+    fineBytes = 0; shadowSources = new WeakMap(); propBlockers.length = 0;
+    if (world) collectProps(world);
     /* 预览默认从"没有实体"开始；测试要验实体阴影时再显式传第三段。
        不这样做的话，上一次 frame() 留下的玩家/敌人会污染后续的 preview。 */
     blockerN = 0;
     if (blockList) {
       for (var bi = 0; bi < blockList.length; bi++) {
         var bb = blockList[bi];
-        addBlocker(bb.x, bb.y, bb.r, bb.top, bb.owner, bb.max);
+        addBlocker(bb.x, bb.y, bb.r, bb.top, bb.owner, bb.max, bb.bottom);
       }
     }
     var mul = (world && world.light !== null && world.light !== undefined) ? world.light : 1;
@@ -530,7 +696,7 @@
       var L = makeLight(list[i]);
       L.dyn = false;
       L.vis = new Uint8Array(n);
-      if (world) bake(world, L, false);
+      if (world) { bake(world, L, false); bakeFine(world, L); }
       active[activeN++] = L;
     }
     if (world) commit(world);
@@ -547,6 +713,7 @@
     outR = outG = outB = 0;
     gloomOn = false;
     playerLampR = 0;
+    propBlockers.length = 0; fineBytes = 0; shadowSources = new WeakMap();
   }
 
   /* ---------------- 对外 ----------------
@@ -564,6 +731,8 @@
     reset: reset,
     flicker: flicker,
     rayClear: rayClear,
+    shadowStats: function () { return { step: SHADOW_STEP, staticCacheBytes: fineBytes, cacheBudget: SHADOW_CACHE_BUDGET,
+      builds: shadowBuilds, props: propBlockers.length, dynamicBlockers: blockerN, activeLights: activeN }; },
 
     /* 黑暗梯度：着色器逐面调用，测试也直接调这个函数验单调性 */
     gloomAt: gloomAt,
@@ -577,6 +746,7 @@
     },
     gloomConfig: { inner: GLOOM_IN, outer: GLOOM_OUT, min: GLOOM_MIN },
     shadowLight: shadowLight,
+    shadowReach: shadowReach,
     /* 兼容旧调试 API；正常游戏返回 null。 */
     playerLight: function () {
       if (!playerLampR) return null;

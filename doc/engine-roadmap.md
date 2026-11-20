@@ -188,7 +188,7 @@
 
 - [ ] `G.Test` 中依赖游戏内容的断言（`G.createEnemy('slime', …)`、`G.createPlayer`，`core.js:438-439 / 443`）移出到游戏侧测试。
 - [ ] `G.Camera.snapTo` 中对 `G.Render3D.snap` 的直调（`core.js:201–206`）改为注入回调。
-- [ ] `KEYMAP`（`core.js:61`）里硬编码的玩法动作（attack / dash / interact / inventory / restart）改为可注册的动作表。
+- [ ] `KEYMAP`（`core.js:61`）里硬编码的玩法动作（attack / run / interact / inventory / restart）改为可注册的动作表。
 - [ ] `G.Audio.play` 的 `switch` 音效名表改为注册式，引擎层不内置 `coin / kill / portal` 等玩法语义。
 - [ ] `G.TILE / G.VIEW_W / G.VIEW_H`（`core.js:12-13`）从全局常量改为 context 字段。
 

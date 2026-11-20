@@ -446,6 +446,28 @@
 
   G.World = World;
 
+  /* 基础移动与体力的唯一参数源；地图切换/检查点只保存资源状态，不保存按键或速度。 */
+  G.Movement = Object.freeze({
+    walkSpeed: 190,
+    runMultiplier: 1.5,
+    maxStamina: 100,
+    drainPerSecond: 20,
+    recoverPerSecond: 25,
+    recoveryDelay: 1,
+    resumeStamina: 20,
+    blendPerSecond: 6,
+    capture: function (p) {
+      return p ? { stamina: p.stamina, recoveryDelay: p.staminaDelay, exhausted: p.runExhausted } : null;
+    },
+    restore: function (p, saved) {
+      p.stamina = saved && Number.isFinite(saved.stamina) ? G.clamp(saved.stamina, 0, p.maxStamina) : p.maxStamina;
+      p.staminaDelay = saved && Number.isFinite(saved.recoveryDelay) ? G.clamp(saved.recoveryDelay, 0, this.recoveryDelay) : 0;
+      p.runExhausted = p.stamina === 0 || !!(saved && saved.exhausted);
+      p.runBlend = 0;
+      p.running = false;
+    }
+  });
+
   /* ------------------------------------------------------------
      实体工厂（放在 world.js，供测试与游戏共用）
      ------------------------------------------------------------ */
@@ -458,15 +480,14 @@
       justLanded: false, landImpact: 0, movementState: 'idle',
       r: 11,
       hp: 100, maxHp: 100,
-      speed: 190,
+      speed: G.Movement.walkSpeed,
+      stamina: G.Movement.maxStamina, maxStamina: G.Movement.maxStamina,
+      staminaDelay: 0, runExhausted: false, running: false, runBlend: 0,
       facing: 0,
       dirX: 1, dirY: 0,
       attackCd: 0,
       attacking: 0,
       swing: 0,
-      dashCd: 0,
-      dashTime: 0,
-      dashX: 0, dashY: 0,
       invuln: 0,
       anim: 0,
       hurtFlash: 0,

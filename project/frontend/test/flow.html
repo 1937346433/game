@@ -173,7 +173,6 @@
       var hpBeforeHit = target.hp;
       Game.player.facing = 0;
       Game.player.attackCd = 0;
-      Game.player.dashTime = 0;
       // 直接调用攻击结算路径
       G.Ent.updatePlayer({
         world: Game.world, player: Game.player, enemies: [target],
@@ -183,11 +182,11 @@
       }, 1 / 60);
       row(target.hp < hpBeforeHit, '面向敌人挥砍造成伤害', hpBeforeHit + ' -> ' + target.hp);
 
-      /* --- 7. 冲刺无敌帧 --- */
+      /* --- 7. 受伤保护帧（与基础移动无关） --- */
       var p = Game.player;
       p.invuln = 0;
       var hpS = p.hp;
-      p.invuln = 0.22;
+      p.invuln = 0.62;
       G.Ent.hurtPlayer({ player: p, stats: Game.stats, onPlayerDeath: function(){}, pickups: [] }, 10, 1, 0);
       row(p.hp === hpS, '无敌帧期间免疫伤害', 'hp=' + p.hp);
       p.invuln = 0;

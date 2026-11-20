@@ -78,10 +78,10 @@ test('parent transforms propagate naturally through gait, run, jump, turn, hit a
   let pose = r.step(1 / 60, 190, 0); finitePose(pose);
   assert.notDeepEqual(Array.from(pose.positions), Array.from(initial));
   const walkingFoot = localJoint(r, 'foot.L');
-  r.player.walkPhase = Math.PI / 2; pose = r.step(1 / 60, 190 * 1.45, 0);
+  r.player.walkPhase = Math.PI / 2; pose = r.step(1 / 60, 285, 0);
   assert.ok(Math.abs(localJoint(r, 'hand.L').y) > .1);
   r.player.dirX = 0; r.player.dirY = 1; r.player.attacking = .12; r.player.hurtFlash = .08;
-  r.player.walkPhase = Math.PI; pose = r.step(1 / 60, 0, 190 * 1.45); finitePose(pose);
+  r.player.walkPhase = Math.PI; pose = r.step(1 / 60, 0, 285); finitePose(pose);
   assert.ok(Math.abs(localJoint(r, 'foot.L').z - walkingFoot.z) > .25);
   assert.ok(Math.abs(localJoint(r, 'weapon').x) + Math.abs(localJoint(r, 'weapon').y) > 0);
   r.player.grounded = false; r.player.z = 10; r.player.justLanded = false;
@@ -95,7 +95,7 @@ test('action transitions are finite and simulation stays isolated from gameplay 
   for (let i = 0; i < 360; i++) {
     const sector = Math.floor(i / 20) % 8, yaw = sector * Math.PI / 4;
     r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
-    r.player.vx = Math.cos(yaw) * (i % 2 ? 275 : -190); r.player.vy = Math.sin(yaw) * (i % 2 ? 275 : -190);
+    r.player.vx = Math.cos(yaw) * (i % 2 ? 285 : -190); r.player.vy = Math.sin(yaw) * (i % 2 ? 285 : -190);
     r.player.walkPhase = i * .17; r.player.attacking = i % 50 < 12 ? .19 - (i % 12) / 100 : 0;
     r.player.grounded = i % 90 < 70; r.player.z = r.player.grounded ? 0 : Math.sin(i * .08) * 18;
     r.player.hurtFlash = i % 43 < 4 ? .1 : 0; r.player.justLanded = i % 90 === 70;

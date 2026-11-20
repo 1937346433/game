@@ -34,7 +34,6 @@ function drive(G, g, frames, state = 'walk', dt = 1 / 60) {
   g.input.axis = () => ({ x: 1, y: 0 });
   g.input.down = () => state === 'run';
   for (let i = 0; i < frames; i++) {
-    if (state === 'dash') { g.player.dashTime = 1; g.player.dashX = 1; }
     advance(G, g, dt);
   }
   return G.FootDust.stats();
@@ -53,20 +52,18 @@ test('idle and blocked input produce no dust or walking animation', () => {
   assert.equal(G.FootDust.stats().emitted, 0);
 });
 
-test('walking, running and dash have increasing rates and amounts', () => {
+test('running emits more foot dust than walking within the same fixed budget', () => {
   const { G } = runtime();
   const walk = drive(G, game(G), 120);
   G.FootDust.reset();
   const run = drive(G, game(G), 120, 'run');
-  G.FootDust.reset();
-  const dash = drive(G, game(G), 120, 'dash');
-  assert.ok(walk.emitted > 0 && run.emitted > walk.emitted && dash.emitted > run.emitted);
-  assert.ok(dash.peak <= dash.capacity);
+  assert.ok(walk.emitted > 0 && run.emitted > walk.emitted);
+  assert.ok(run.peak <= run.capacity);
 });
 
 test('same distance emits the same count at 30, 60 and 120 FPS in every moving state', () => {
   const { G } = runtime();
-  for (const state of ['walk', 'run', 'dash']) {
+  for (const state of ['walk', 'run']) {
     const totals = [30, 60, 120].map(fps => {
       G.FootDust.reset();
       return drive(G, game(G), fps * 2, state, 1 / fps).emitted;
@@ -181,24 +178,20 @@ test('jump keeps horizontal collision and does not add invulnerability', () => {
   assert.equal(G.FootDust.stats().emitted, 0);
 });
 
-test('Shift still starts the original dash then holds a run; release returns to walk', () => {
+test('holding Shift runs with stamina use and release eases back to walking', () => {
   const { G } = runtime(), g = game(G);
   g.input.axis = () => ({ x: 1, y: 0 });
   g.input.down = () => true;
-  g.input.pressed = key => key === 'dash';
-  advance(G, g);
-  assert.equal(g.player.dashTime, 0.15);
-  assert.ok(g.player.invuln > 0);
-  g.input.pressed = () => false;
-  advance(G, g);
-  assert.equal(g.player.movementState, 'dash');
-  assert.ok(Math.abs(g.player.vx - 560) < 1e-6);
   for (let i = 0; i < 12; i++) advance(G, g);
   assert.equal(g.player.movementState, 'run');
-  assert.ok(Math.abs(g.player.vx - 190 * 1.45) < 1e-6);
+  assert.ok(Math.abs(g.player.vx - 285) < 1e-6);
+  assert.ok(g.player.stamina < 100);
+  assert.equal(g.player.invuln, 0);
   g.input.down = () => false;
   advance(G, g);
   assert.equal(g.player.movementState, 'walk');
+  for (let i = 0; i < 12; i++) advance(G, g);
+  assert.ok(Math.abs(g.player.vx - 190) < 1e-6);
 });
 
 test('terrain rejects walls, void, and solid props on emission and drift', () => {
@@ -331,7 +324,7 @@ test('jump offsets the complete model and weapon while the shadow stays on the f
   });
 });
 
-test('input binds L to jump without changing Space attack or Shift dash', () => {
+test('input binds L to jump, Space to attack and either Shift to run', () => {
   const r = runtime();
   vm.runInContext(`G.Input.init();
     function press(code) { listeners.keydown({ code: code, preventDefault: function () {} }); }
@@ -339,6 +332,6 @@ test('input binds L to jump without changing Space attack or Shift dash', () => 
   assert.equal(r.G.Input.pressed('jump'), true);
   vm.runInContext("press('Space'); press('ShiftLeft');", r);
   assert.equal(r.G.Input.pressed('attack'), true);
-  assert.equal(r.G.Input.pressed('dash'), true);
-  assert.equal(r.G.Input.down('dash'), true);
+  assert.equal(r.G.Input.pressed('run'), true);
+  assert.equal(r.G.Input.down('run'), true);
 });

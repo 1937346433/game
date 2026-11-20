@@ -86,7 +86,7 @@
             label: '蹲下来听',
             cmds: [
               { t: 'set', flag: 'ch1_listen', value: 1 },
-              { t: 'play', sfx: 'dash' },
+              { t: 'play', sfx: 'whisper' },
               { t: 'add', flag: '恐惧', value: 1 },
               { t: 'say', who: '旁白', text: '石壁在震。像有什么东西，正贴着墙的另一面爬。' }
             ]
