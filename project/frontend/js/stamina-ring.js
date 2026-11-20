@@ -3,7 +3,7 @@
   'use strict';
   var G = window.G;
   var FULL_HOLD = .25, FADE_TIME = .65;
-  var SIZE = 44, OFFSET_X = 52, CHEST_Z = 20;
+  var SIZE = 22, OFFSET_X = 40, CHEST_Z = 20;
   var root = null, fill = null, player = null, motion = null;
   var ratio = 1, valid = false, alpha = 0, fullTime = 0;
 
@@ -63,7 +63,7 @@
       hide(); return;
     }
     // 使用 CSS 像素而非后备缓冲像素；DPR、窗口缩放和画布留黑边不会造成偏移。
-    var scale = width / G.VIEW_W, size = G.clamp(SIZE * scale, 28, 56), margin = size / 2 + 4;
+    var scale = width / G.VIEW_W, size = G.clamp(SIZE * scale, 14, 28), margin = size / 2 + 4;
     var offset = Math.max(OFFSET_X * scale, size / 2 + 18);
     x += x + offset > width - margin ? -offset : offset;
     x = G.clamp(x, margin, width - margin);

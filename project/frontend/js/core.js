@@ -345,7 +345,7 @@
         var f = floats[i];
         var t = G.clamp(f.life / f.max, 0, 1);
         ctx.globalAlpha = t;
-        ctx.font = '700 14px "Segoe UI", "Microsoft YaHei", sans-serif';
+        ctx.font = '700 14px "GamePixel", "Segoe UI", sans-serif';
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(6,9,14,0.85)';
         ctx.strokeText(f.text, f.x, f.y);

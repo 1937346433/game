@@ -122,7 +122,7 @@
 
   /* canvas 的后备缓冲直接开到元素的真实像素尺寸，而不是固定的 960x540。
      旧做法是后备缓冲恒为 960 宽、再由 CSS 拉满元素 —— 于是每帧都要过两次
-     重采样：320→960（最近邻，可控）和 960→元素宽度（浏览器自己决定，默认
+     重采样：内部缓冲→960（最近邻，可控）和 960→元素宽度（浏览器自己决定，默认
      双线性）。第二次就是"画面发虚"的元凶；只加 image-rendering: pixelated
      能把它从模糊换成"块宽差 1px"，但仍然是我们说了不算的一步。
      把后备缓冲对齐元素之后只剩一次重采样，而且完全捏在自己手里。
@@ -792,6 +792,7 @@
     this.drawStoryFx(ctx);
     // 对白中的治疗和死亡帧也要刷新血量，即使 playing 状态的 updateHud 没有执行。
     this.updateHealthHud();
+    if (G.HealthBar) G.HealthBar.render(dt);
     // 使用本帧已求解的 3D 相机与角色骨架，不能在 updateHud 中投影上一帧的位置。
     if (G.StaminaRing) G.StaminaRing.render(this, dt);
   };
@@ -816,7 +817,7 @@
     ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
     ctx.save();
     ctx.fillStyle = 'rgba(240, 201, 135, 0.75)';
-    ctx.font = '600 14px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = '600 14px "GamePixel", "Segoe UI", sans-serif';
     ctx.fillText('3D 渲染器未就绪', 24, 28);
     ctx.restore();
   };
@@ -862,7 +863,7 @@
     ctx.save();
     ctx.globalAlpha = 0.5;
     ctx.textAlign = 'center';
-    ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = '600 11px "GamePixel", "Segoe UI", sans-serif';
     ctx.fillStyle = '#ced6bc';
     var label = 'FLOOR ' + this.floor + (this.portalReady ? ' · GATE OPEN' : '');
     ctx.fillText(label, G.VIEW_W / 2, G.VIEW_H - 34);

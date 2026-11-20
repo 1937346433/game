@@ -18,7 +18,7 @@ function raster(){
   function reset(){c.G.Render3D.render(game,1/60);c.G.Render3D.setCamera(0,40,0,330,.78);}
   reset();
   return {G:c.G,port,reset,get pixels(){return pixels;},floor(){port.flatQuad(-120,-80,120,160,.5,180,180,180);},
-    point(x,y,z=1){const p=c.G.Render3D.project(x,y,z);return Math.floor(p.y)*320+Math.floor(p.x);}};
+    point(x,y,z=1){const p=c.G.Render3D.project(x,y,z);return Math.floor(p.y)*c.G.Render3D.SW+Math.floor(p.x);}};
 }
 test('contact shadows land on raised floor tiles with many smooth opacity levels',()=>{
   const r=raster();r.floor();const before=new Uint32Array(r.pixels);
@@ -46,5 +46,6 @@ test('subpixel translation changes contact shadows gradually without random flic
     if(previous){let sum=0;r.pixels.forEach((color,j)=>{sum+=Math.abs((color&255)-(previous[j]&255));});maxDelta=Math.max(maxDelta,sum);}
     previous=new Uint32Array(r.pixels);
   }
-  assert.ok(maxDelta>0&&maxDelta<200,'small motion produces small shading changes: '+maxDelta);
+  const pixelArea=r.G.Render3D.SW*r.G.Render3D.SH/(320*180);
+  assert.ok(maxDelta>0&&maxDelta/pixelArea<200,'small motion produces small shading changes per reference pixel: '+maxDelta/pixelArea);
 });

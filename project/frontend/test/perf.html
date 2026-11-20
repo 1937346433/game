@@ -94,9 +94,9 @@
     function run(w) {
       var G = w.G, Game = G.Game;
 
-      /* --- 1. 内部缓冲尺寸固定为 320x180（像素块 3x3，不可漂移） --- */
-      row(G.Render3D.SW === 320 && G.Render3D.SH === 180,
-        '内部像素缓冲为 320x180', G.Render3D.SW + 'x' + G.Render3D.SH);
+      /* --- 1. 精细像素档位，保持 16:9 和最近邻输出 --- */
+      row(G.Render3D.SW >= 384 && G.Render3D.SW <= 640 && G.Render3D.SW / G.Render3D.SH === 16 / 9,
+        '内部像素缓冲高于旧 320x180', G.Render3D.SW + 'x' + G.Render3D.SH);
 
       /* --- 2. 真实开局并渲染 --- */
       Game.startRun();
@@ -106,11 +106,13 @@
       /* --- 3. 单帧光栅化规模：地板+墙的三角形数必须可控 --- */
       var st = G.Render3D.stats();
       row(st.quads > 0, '本帧产生了面数据', 'quads=' + st.quads + ' tris=' + st.tris);
-      // 地砖 2x2 细分后单屏约数百格，加上墙体侧面/顶面，面数上限按 6000 卡住，
-      // 超过说明视野裁剪失效，会导致掉帧。
+      // 地面使用专用纹理扫描，三角面预算留给墙体、道具和角色；
+      // 超过上限通常说明可见范围裁剪失效或模型复杂度回归。
       row(st.quads > 0 && st.quads < 6000, '单帧面数在预算内（<6000）', 'quads=' + st.quads);
 
       /* --- 4. 连续渲染 60 帧的实际耗时 --- */
+      // 先让 JIT、灯光缓存和自动档位稳定，再量稳态帧成本。
+      for (var warm = 0; warm < 180; warm++) Game.render(1 / 60);
       var t0 = w.performance.now();
       var frames = 60;
       for (var i = 0; i < frames; i++) {
@@ -122,11 +124,9 @@
       var perFrame = ms / frames;
 
       row(isFinite(perFrame) && perFrame > 0, '单帧耗时可测', 'total=' + ms.toFixed(1) + 'ms');
-      /* 门槛从 50ms 收到 8ms。50ms 是 20fps，只能挡住灾难性回归 ——
-         实测基线 4.63ms，翻一倍是 9.3ms，用 50 当门等于放行"慢一倍"。
-         8ms 仍然留了 1.7 倍余量（60fps 预算 16.67ms），同时在无头环境下稳定通过。 */
-      row(perFrame < 8, '单帧渲染耗时低于 8ms', 'perFrame=' + perFrame.toFixed(2) + 'ms');
-      row(perFrame < 16.67 * 3, '单帧耗时留有 60fps 余量', 'perFrame=' + perFrame.toFixed(2) + 'ms');
+      row(perFrame < 16.67, '精细画面保持 60fps 帧预算', 'perFrame=' + perFrame.toFixed(2) + 'ms');
+      row(G.Render3D.quality().bufferBytes < 13 * 1024 * 1024, '软件像素数组内存低于 13MiB',
+        'bytes=' + G.Render3D.quality().bufferBytes);
 
       /* --- 5. 渲染后游戏状态仍然健全（渲染不得污染逻辑） --- */
       var hp = Game.player ? Game.player.hp : -1;

@@ -12,20 +12,20 @@ PASS  敌人属性随层数成长  34 -&gt; 101
 PASS  敌人半径为正  
 PASS  玩家初始血量  hp=100
 PASS  存档结构可序列化  
-PASS  [3D] 像素缓冲初始化  320x180
-PASS  [3D] 注视点投影到屏幕中心  x=160.00 y=90.00
-PASS  [3D] +Y 方向（屏幕下方）投影更靠下  near.y=187.5
-PASS  [3D] -Y 方向（屏幕上方）投影更靠上  far.y=30.6
-PASS  [3D] 抬高 Z 后投影更靠上  above.y=74.7
+PASS  [3D] 像素缓冲初始化  640x360
+PASS  [3D] 注视点投影到屏幕中心  x=320.00 y=180.00
+PASS  [3D] +Y 方向（屏幕下方）投影更靠下  near.y=374.9
+PASS  [3D] -Y 方向（屏幕上方）投影更靠上  far.y=61.1
+PASS  [3D] 抬高 Z 后投影更靠上  above.y=149.5
 PASS  [3D] 更远的点深度值更大  745 &gt; 455
 PASS  [3D] 相机前方深度为正  depth=600
-PASS  [3D] +X 投影在屏幕右侧  x=218.0
+PASS  [3D] +X 投影在屏幕右侧  x=436.0
 PASS  [3D] 远处三角形写入像素缓冲  rgb=ff
 PASS  [3D] 近处三角形覆盖远处三角形  far=ff near=ff00
 PASS  [3D] z-buffer 阻止远处面回写  now=ff00
 PASS  [3D] 裁剪到缓冲外不写入  px=0
 PASS  [3D] 背向相机的面被剔除  cull=1
-PASS  [3D] 颜色缓冲 alpha 通道完整  bad=0 / 57600
+PASS  [3D] 颜色缓冲 alpha 通道完整  bad=0 / 230400
 PASS  [3D] 着色函数结果确定  
 PASS  [3D] 颜色按 8 级量化（像素风硬边）  rgb=112,128,152
 PASS  [3D] [掩体] 相机与玩家之间的墙被检测为遮挡  hits=w:0,1
@@ -37,62 +37,62 @@ PASS  [3D] [掩体] 高道具算遮挡，开着的门不算  hits=p:0
 PASS  [3D] [掩体] 检测不修改道具碰撞状态  
 PASS  [3D] [光影] 地牢里收集到火把光源  emitters=11
 PASS  [3D] [光影] 火把全部锚在朝空的墙面上  11/11 在墙格，11/11 朝空地
-PASS  [3D] [光影] 同一状态两次绘制逐字节一致  hash=1130732357
-PASS  [3D] [光影] 光源挪远，地面整体变暗  近=408.0 远=160.0
+PASS  [3D] [光影] 同一状态两次绘制逐字节一致  hash=170494037
+PASS  [3D] [光影] 光源挪远，地面整体变暗  近=440.0 远=184.0
 PASS  [3D] [光影] 关掉光源后画面与开灯不同  
-PASS  [3D] [光影] 没光时靠环境光仍然看得见（不是全黑）  env=112.0
+PASS  [3D] [光影] 没光时靠环境光仍然看得见（不是全黑）  env=136.0
 PASS  [3D] [光影] 自发光的面不受光照影响  开灯=384.0 关灯=384.0（RGB 固有色 130，量化后 128）
-PASS  [3D] [光影] 开灯后颜色仍按 8 级量化  rgb=192,192,208
-PASS  [3D] [光影] 点光源确实照亮了面  有灯=192 无灯=32
-PASS  [3D] [光影] 墙后的面收不到那盏灯的光（阴影）  墙后=32 通透=48
-PASS  [3D] [光影] 实体在地面上投下可见阴影  有实体=112.0 无实体=160.0
-PASS  [3D] [光影] 实体投出有面积的长影  pixels=1254
-PASS  [3D] [光影] 影子朝远离光源的方向倒下  灯在南 comY=126.5 灯在北 comY=60.4
-PASS  [3D] [光影] 越高的实体影子越长  高=1254 矮=212
-PASS  [3D] [光影] 影子远端是渐隐的，没有一刀切的硬边  不同暗度=3 档
-PASS  [3D] 立方体产生可见像素覆盖  pixels=536 cam=330/0.78
-PASS  [3D] 八面体产生可见像素  pixels=174
+PASS  [3D] [光影] 开灯后颜色仍按 8 级量化  rgb=200,208,208
+PASS  [3D] [光影] 点光源确实照亮了面  有灯=200 无灯=40
+PASS  [3D] [光影] 墙后的面收不到那盏灯的光（阴影）  墙后=40 通透=56
+PASS  [3D] [光影] 实体在地面上投下可见阴影  有实体=136.0 无实体=184.0
+PASS  [3D] [光影] 实体投出有面积的长影  pixels=8556
+PASS  [3D] [光影] 影子朝远离光源的方向倒下  灯在南 comY=266.2 灯在北 comY=117.7
+PASS  [3D] [光影] 越高的实体影子越长  高=8556 矮=1760
+PASS  [3D] [光影] 影子远端是渐隐的，没有一刀切的硬边  不同暗度=49 档
+PASS  [3D] 立方体产生可见像素覆盖  pixels=2167 cam=330/0.78
+PASS  [3D] 八面体产生可见像素  pixels=712
 PASS  [3D] 八面体着色未被 clamp 成纯白  maxChannel=248（基色 226）
-PASS  [3D] [实体] slime 半血时出现血条像素  barPixels=55
-PASS  [3D] [实体] slime 血条位于本体上方  barY=73.2 bodyY=85.9
-PASS  [3D] [实体] slime 血条贴在头顶（间距 &lt; 40）  barY=73.2 bodyTop=77
-PASS  [3D] [实体] slime 血条横向不偏离本体  barX=158.4 bodyX=159.8
-PASS  [3D] [实体] crawler 半血时出现血条像素  barPixels=54
-PASS  [3D] [实体] crawler 血条位于本体上方  barY=77.0 bodyY=86.4
-PASS  [3D] [实体] crawler 血条贴在头顶（间距 &lt; 40）  barY=77.0 bodyTop=80
-PASS  [3D] [实体] crawler 血条横向不偏离本体  barX=159.5 bodyX=160.9
-PASS  [3D] [实体] shooter 半血时出现血条像素  barPixels=60
-PASS  [3D] [实体] shooter 血条位于本体上方  barY=66.0 bodyY=80.9
-PASS  [3D] [实体] shooter 血条贴在头顶（间距 &lt; 40）  barY=66.0 bodyTop=73
-PASS  [3D] [实体] shooter 血条横向不偏离本体  barX=159.5 bodyX=159.5
-PASS  [3D] [建模] player 八方向可见且面数受控  minPixels=337 faces=121
+PASS  [3D] [实体] slime 半血时出现血条像素  barPixels=264
+PASS  [3D] [实体] slime 血条位于本体上方  barY=147.5 bodyY=172.6
+PASS  [3D] [实体] slime 血条贴在头顶（间距 &lt; 40）  barY=147.5 bodyTop=155
+PASS  [3D] [实体] slime 血条横向不偏离本体  barX=319.5 bodyX=319.8
+PASS  [3D] [实体] crawler 半血时出现血条像素  barPixels=180
+PASS  [3D] [实体] crawler 血条位于本体上方  barY=154.0 bodyY=173.1
+PASS  [3D] [实体] crawler 血条贴在头顶（间距 &lt; 40）  barY=154.0 bodyTop=161
+PASS  [3D] [实体] crawler 血条横向不偏离本体  barX=319.5 bodyX=322.2
+PASS  [3D] [实体] shooter 半血时出现血条像素  barPixels=223
+PASS  [3D] [实体] shooter 血条位于本体上方  barY=131.8 bodyY=162.4
+PASS  [3D] [实体] shooter 血条贴在头顶（间距 &lt; 40）  barY=131.8 bodyTop=145
+PASS  [3D] [实体] shooter 血条横向不偏离本体  barX=318.5 bodyX=319.5
+FAIL  [3D] [建模] player 八方向可见且面数受控  minPixels=959 faces=412
 PASS  [3D] [建模] player 姿态确定且不修改游戏状态  8 个朝向
-PASS  [3D] [建模] slime 八方向可见且面数受控  minPixels=214 faces=40
+PASS  [3D] [建模] slime 八方向可见且面数受控  minPixels=856 faces=32
 PASS  [3D] [建模] slime 姿态确定且不修改游戏状态  8 个朝向
-PASS  [3D] [建模] crawler 八方向可见且面数受控  minPixels=190 faces=112
+PASS  [3D] [建模] crawler 八方向可见且面数受控  minPixels=773 faces=104
 PASS  [3D] [建模] crawler 姿态确定且不修改游戏状态  8 个朝向
-PASS  [3D] [建模] shooter 八方向可见且面数受控  minPixels=188 faces=41
+PASS  [3D] [建模] shooter 八方向可见且面数受控  minPixels=730 faces=33
 PASS  [3D] [建模] shooter 姿态确定且不修改游戏状态  8 个朝向
-PASS  [3D] [建模] desk 四方向可见且面数受控  minPixels=300 faces=58
-PASS  [3D] [建模] shelf 四方向可见且面数受控  minPixels=390 faces=103
-PASS  [3D] [建模] pillar 四方向可见且面数受控  minPixels=548 faces=34
-PASS  [3D] [建模] barrel 四方向可见且面数受控  minPixels=270 faces=61
-PASS  [3D] [建模] crate 四方向可见且面数受控  minPixels=433 faces=33
-PASS  [3D] [建模] altar 四方向可见且面数受控  minPixels=516 faces=43
-PASS  [3D] [建模] stele 四方向可见且面数受控  minPixels=584 faces=30
-PASS  [3D] [实体] 金币在最差旋转相位仍有可辨识面积  minPixels=52 @bob=3.14
-PASS  [3D] [实体] 心形拾取物有足够覆盖面积  minPixels=88
+PASS  [3D] [建模] desk 四方向可见且面数受控  minPixels=1266 faces=103
+PASS  [3D] [建模] shelf 四方向可见且面数受控  minPixels=1614 faces=95
+PASS  [3D] [建模] pillar 四方向可见且面数受控  minPixels=2250 faces=26
+PASS  [3D] [建模] barrel 四方向可见且面数受控  minPixels=1118 faces=53
+PASS  [3D] [建模] crate 四方向可见且面数受控  minPixels=1724 faces=25
+PASS  [3D] [建模] altar 四方向可见且面数受控  minPixels=2042 faces=35
+PASS  [3D] [建模] stele 四方向可见且面数受控  minPixels=2310 faces=22
+PASS  [3D] [实体] 金币在最差旋转相位仍有可辨识面积  minPixels=196 @bob=0
+PASS  [3D] [实体] 心形拾取物有足够覆盖面积  minPixels=340
 PASS  [3D] [火把] 场景中收集到火把  total=12 maxPerView=4
 PASS  [3D] [火把] 数量不超过上限 24  maxPerView=4
 PASS  [3D] [火把] 全部锚定在实心墙格  12/12
 PASS  [3D] [火把] 全部朝向空地的墙面上  12/12
-PASS  [3D] [3D] 广告牌投影覆盖可见像素  pixels=870
-PASS  [3D] [3D] 广告牌正对相机呈正方形  w=30 h=29 ratio=1.03
+PASS  [3D] [3D] 广告牌投影覆盖可见像素  pixels=3540
+PASS  [3D] [3D] 广告牌正对相机呈正方形  w=60 h=59 ratio=1.02
 PASS  [3D] [3D] 四个视图模块全部接入  props+entities+scene+effects
-PASS  [3D] [氛围] 满血时暗角在位但不过度  strength=0.460
-PASS  [3D] [氛围] 残血时暗角收紧  满血=0.460 残血=0.552
-PASS  [3D] [氛围] 亮区半径小于暗区外沿（否则没有渐变空间）  inner=0.22 outer=0.6
-PASS  [3D] [氛围] 暗角强度有缓慢呼吸（不是死值）  Δ=0.0496
+PASS  [3D] [氛围] 满血时暗角在位但不过度  strength=0.400
+PASS  [3D] [氛围] 残血时暗角收紧  满血=0.400 残血=0.492
+PASS  [3D] [氛围] 亮区半径小于暗区外沿（否则没有渐变空间）  inner=0.25 outer=0.7
+PASS  [3D] [氛围] 暗角强度有缓慢呼吸（不是死值）  Δ=0.0248
 PASS  [剧情] flag 为真  
 PASS  [剧情] flag 为零为假  
 PASS  [剧情] 逻辑非  
@@ -205,20 +205,20 @@ PASS  [单位] 暂停时不做分离
 PASS  [单位] 600 帧模拟无残留重叠  violations=0
 PASS  [单位] 600 帧模拟无单位穿墙  violations=0
 PASS  [单位] 模拟中坐标无 NaN  
-PASS  进关卡后黑暗梯度自动启用  
-PASS  黑暗中心锁定玩家位置  lamp=128.0,528.0
-PASS  玩家脚下是唯一不被压暗的区域  
-PASS  远处压到下限而不是纯黑  deep=0.050
-PASS  黑暗中心随玩家实时移动  Δx=240.0
+PASS  进关卡后不启用玩家距离暗圈  
+PASS  角色没有隐形提灯光源  无提灯
+PASS  场景灯具继续参与照明  lights=12
+PASS  远处不因离开玩家而额外压暗  deep=1.000
+PASS  移动或跳跃后仍没有随身亮圈  无提灯
 PASS  左侧推入墙体后被推出  x=437.0
 PASS  右侧推入墙体后被推出  x=491.0
 PASS  连续 900 帧碰撞推进不穿墙  final=162,953
 PASS  6 个随机地图：出生点到传送门均连通  seed 1000+
 PASS  12 秒战斗模拟完成  frames=720
-PASS  玩家在模拟中真实移动  moved=514px
-PASS  攻击动作被触发  attacks=3
-PASS  伤害结算无异常  dealt=95
-PASS  血量始终在合法区间  hp=100
+PASS  玩家在模拟中真实移动  moved=522px
+PASS  攻击动作被触发  attacks=4
+PASS  伤害结算无异常  dealt=87
+PASS  血量始终在合法区间  hp=82
 PASS  模拟期间玩家从未进入墙体  violations=0
 PASS  模拟期间玩家与怪物从未重叠  violations=0
 PASS  位置与血量无 NaN  

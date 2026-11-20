@@ -20,6 +20,64 @@
   var bandX0 = new Int32Array(64), bandX1 = new Int32Array(64);
   var wallBandY0 = 0, wallBandY1 = 0;
 
+  // 16 种 32×32 索引石材，只生成一次；纹理和 mip 共 21KiB，不读取外部贴图。
+  // 数值代表材质明暗，实际颜色仍由地图色调与场景灯光提供。
+  var stoneTextures = [];
+  function stoneTexture(variant) {
+    if (stoneTextures[variant]) return stoneTextures[variant];
+    var size = 32, pixels = new Uint8Array(size * size);
+    function noise(x, y, salt) { return G.hash2(x + variant * 47, y - variant * 31, 701 + salt); }
+    function cloudy(x, y, step, salt) {
+      var gx = Math.floor(x / step), gy = Math.floor(y / step), fx = x / step - gx, fy = y / step - gy;
+      fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+      var a = noise(gx, gy, salt), b = noise(gx + 1, gy, salt);
+      var c = noise(gx, gy + 1, salt), d = noise(gx + 1, gy + 1, salt);
+      return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+    }
+    for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) {
+      var edge = Math.min(x, y, 31 - x, 31 - y);
+      var value = 16 + (cloudy(x, y, 9, 0) - .5) * 10 + (cloudy(x, y, 3, 13) - .5) * 4;
+      // 矿物细粒成簇而非逐屏幕像素噪点，不随相机或时间重抽样。
+      var grain = noise(x >> 1, y >> 1, 29);
+      if (grain > .92) value += 2;
+      else if (grain < .045) value -= 2;
+      var corner = Math.min(x + y, 31 - x + y, x + 31 - y, 62 - x - y);
+      if (edge === 0 || corner < 3 + variant % 3) value = 1 + Math.round(noise(x >> 2, y >> 2, 41) * 2);
+      else if (edge === 1) value += x === 1 || y === 1 ? 3 : -3;
+      // 不连续的小缺口和磨边打破整齐描线，仍保持每块石板的轮廓。
+      if (edge < 3 && noise(x >> 2, y >> 2, 53) > .84) value -= 4;
+      pixels[y * size + x] = G.clamp(Math.round(value), 0, 31);
+    }
+    // 仅四分之一石板带短裂隙；方向和分支随变体变化，避免满地重复图案。
+    if (variant % 4 === 1) {
+      var cx = 6 + Math.floor(noise(0, 0, 67) * 18), cy = 2;
+      for (var segment = 0; segment < 4; segment++) {
+        var nextX = G.clamp(cx + Math.round((noise(segment, 1, 71) - .5) * 9), 3, 28);
+        var nextY = cy + 3 + Math.floor(noise(segment, 2, 73) * 3);
+        var steps = Math.max(Math.abs(nextX - cx), nextY - cy);
+        for (var n = 0; n <= steps; n++) {
+          var px = Math.round(cx + (nextX - cx) * n / steps), py = Math.round(cy + (nextY - cy) * n / steps);
+          var rx = px, ry = py;
+          for (var turn = 0; turn < (variant >> 2); turn++) { var swap = rx; rx = 31 - ry; ry = swap; }
+          pixels[ry * size + rx] = 6;
+          if (rx < 29 && pixels[ry * size + rx + 1] > 8) pixels[ry * size + rx + 1] += 2;
+        }
+        cx = nextX; cy = nextY;
+      }
+    }
+    var levels = [pixels];
+    for (var level = 0; level < 2; level++) {
+      var previous = levels[level], side = size >> level, half = side >> 1, reduced = new Uint8Array(half * half);
+      for (var my = 0; my < half; my++) for (var mx = 0; mx < half; mx++) {
+        var at = my * 2 * side + mx * 2;
+        reduced[my * half + mx] = Math.round((previous[at] + previous[at + 1] + previous[at + side] + previous[at + side + 1]) / 4);
+      }
+      levels.push(reduced);
+    }
+    stoneTextures[variant] = levels;
+    return levels;
+  }
+
   // 墙面笔触和藤叶都落在真实表面，和墙一起受光、遮挡及淡出。
   function wallPatch(nx, ny, ax, ay, bx, by, u0, u1, z0, z1, r, g, b, offset) {
     var dx = bx - ax, dy = by - ay, ox = nx * offset, oy = ny * offset;
@@ -119,8 +177,7 @@
     }
 
     // ---- 地板 ----
-    // 每个 tile 细分成 2x2 小砖：像素 3D 的"块面密度"靠这个提上来。
-    var HT = T / 2;
+    // 材质使用 32×32 像素纹理；单块地砖不再由四个纯色象限拼成。
     for (ty = ty0; ty <= ty1; ty++) {
       for (tx = bandX0[ty]; tx <= bandX1[ty]; tx++) {
         if (world.isWall(tx, ty)) continue;
@@ -142,31 +199,10 @@
         if (world.isWall(tx + 1, ty)) ao -= 0.13;
         if (ao < 0.52) ao = 0.52;
 
-        for (var sy = 0; sy < 2; sy++) {
-          for (var sx = 0; sx < 2; sx++) {
-            var bx = x + sx * HT, by = y + sy * HT;
-            var sub = tx * 2 + sx, sub2 = ty * 2 + sy;
-            var h = G.hash2(sub, sub2, seed);
-            var grain = G.hash2(sub * 3 + 1, sub2 * 5 + 2, seed + 61);
-            var v = (104 + block * 24 + tile * 10 + h * 4 + grain * 3 + (sy === 0 ? 2 : 0)) * ao;
-
-            var gx0 = bx + (sx === 0 ? .7 : 0);
-            var gy0 = by + (sy === 0 ? .7 : 0);
-            var gx1 = bx + HT - (sx === 1 ? .7 : 0);
-            var gy1 = by + HT - (sy === 1 ? .7 : 0);
-
-            /* 砖面先画，缝底后画 —— 顺序反过来会白写三成像素。 */
-            P.flatQuad(gx0, gy0, gx1, gy1, 0.5,
-              v * 0.94 * kr, v * 0.97 * kg, v * 1.00 * kb);
-            P.flatQuad(bx, by, bx + HT, by + HT, 0, v * .68 * kr, v * .72 * kg, v * .69 * kb);
-
-            if (G.hash2(sub * 7 + 3, sub2 * 11 + 5, seed + 83) > 0.90) {
-              P.face(0, 0, 1, v * .86 * kr, v * .92 * kg, v * .85 * kb,
-                bx + 2, by + 5, .7, bx + HT - 3, by + 3, .7,
-                bx + HT - 5, by + HT - 4, .7, bx + 4, by + HT - 3, .7, .5, 1);
-            }
-          }
-        }
+        var v = (107 + block * 24 + tile * 10) * ao;
+        var texture = stoneTexture(Math.min(15, Math.floor(G.hash2(tx, ty, seed + 61) * 16)));
+        if (P.stoneTile) P.stoneTile(x, y, T, v * .94 * kr, v * .97 * kg, v * kb, texture);
+        else P.flatQuad(x, y, x + T, y + T, .5, v * .94 * kr, v * .97 * kg, v * kb);
         // 苔痕只沿潮湿的墙根生长，走道中央保留干净的读图空间。
         if (tile > .38 && world.isWall(tx - 1, ty)) mossPatch(x + 3, y + T * .58, 6 + tone * 4, tile);
         else if (tile > .52 && world.isWall(tx, ty - 1)) mossPatch(x + T * .62, y + 3, 5 + tone * 5, tile);

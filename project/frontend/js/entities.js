@@ -665,14 +665,14 @@
     if (!active) {
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.font = '600 11px "GamePixel", "Segoe UI", sans-serif';
       ctx.fillStyle = 'rgba(210, 220, 240, 0.72)';
       ctx.fillText('清理全部敌人', p.x, p.y + 40);
       ctx.restore();
     } else {
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.font = '700 11px "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.font = '700 11px "GamePixel", "Segoe UI", sans-serif';
       ctx.globalAlpha = 0.65 + pulse * 0.35;
       ctx.fillStyle = '#9ef0e0';
       ctx.fillText('E 进入下一层', p.x, p.y + 40);

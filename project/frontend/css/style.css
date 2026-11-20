@@ -3,6 +3,14 @@
    纯 CSS：无框架、无图标字体、无外部资源
    ============================================================ */
 
+@font-face {
+  font-family: "GamePixel";
+  src: url("../assets/fonts/game-pixel.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
   --bg-0: #05070b;
   --bg-1: #0a0e16;
@@ -22,7 +30,7 @@
   --radius-s: 10px;
   --shadow-l: 0 30px 80px rgba(0, 0, 0, 0.65), 0 2px 0 rgba(255, 255, 255, 0.04) inset;
   --shadow-m: 0 12px 32px rgba(0, 0, 0, 0.45);
-  --font: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font: "GamePixel", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -73,7 +81,7 @@ body {
   height: 100%;
   background: #070a10;
   /* 现在 Game.resize 会把 canvas 的后备缓冲开到元素的真实像素尺寸，
-     320x180 到屏幕之间只剩一次由我们自己关掉插值的放大，CSS 这一层
+     内部像素缓冲到屏幕之间只剩一次由我们自己关掉插值的放大，CSS 这一层
      不再有任何重采样，所以 pixelated 其实已经不起作用了。
      留着它是为了兜底：万一哪次 resize 没能拿到元素尺寸（后备缓冲退回
      960x540），别让浏览器默认的双线性插值把这帧糊掉。 */
@@ -119,7 +127,7 @@ body {
 }
 
 .hp-wrap {
-  width: min(48%, 560px);
+  width: min(24%, 280px);
   flex-shrink: 0;
   min-width: 0;
   padding: 0;
@@ -135,18 +143,16 @@ body {
 .health-art { display: block; width: 100%; height: auto; }
 .health-art image { image-rendering: pixelated; }
 .health-empty { fill: #180b0c; }
-.health-fill { transition: width .16s ease-out; }
-@media (prefers-reduced-motion: reduce) {
-  .health-fill { transition: none; }
-}
+.health-fill { transition: none; }
+.health-trail-band { opacity: .76; }
 
 /* 角色旁的体力圆环：位置和透明度由同一渲染帧更新，避免镜头跟随时拖影。 */
 .stamina-ring {
   position: absolute;
   left: 0;
   top: 0;
-  width: 44px;
-  height: 44px;
+  width: 22px;
+  height: 22px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -251,7 +257,7 @@ body {
   width: clamp(238px, 31cqw, 350px);
   padding: 11px 13px 9px;
   color: var(--loot-ink);
-  font: 12px/1.5 Consolas, "Microsoft YaHei", monospace;
+  font: 12px/1.5 var(--font);
   background: linear-gradient(160deg, #2b2821, #171713 62%, #201d17);
   border: 2px solid #6f6248;
   outline: 1px solid #0a0908;
@@ -305,7 +311,7 @@ body {
   margin-bottom: 8px;
   border-bottom: 1px solid #5d5038;
   color: var(--loot-gold);
-  font: 12px/1.2 "STZhongsong", "SimSun", serif;
+  font: 12px/1.2 var(--font);
   letter-spacing: .24em;
   text-shadow: 2px 2px #0b0907;
 }
@@ -340,7 +346,7 @@ body {
 
 .loot-popup-name {
   color: #fff0cf;
-  font: 15px/1.35 "STZhongsong", "SimSun", serif;
+  font: 15px/1.35 var(--font);
   letter-spacing: .04em;
   text-shadow: 2px 2px #0a0806;
 }
@@ -1152,7 +1158,7 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   max-width: 60%;
   padding: 10px 12px;
   border-radius: 10px;
-  font-family: ui-monospace, Consolas, monospace;
+  font-family: var(--font);
   font-size: 11px;
   color: #ffb4ab;
   background: rgba(40, 10, 10, 0.9);
@@ -1166,7 +1172,7 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   .keys { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hud-hint { display: none; }
-  .hp-wrap { width: 46%; }
+  .hp-wrap { width: 23%; }
   .prompt { font-size: 11px; bottom: 40px; }
   /* 小屏下 .hud-hint 被隐藏，不需要给它留位置 */
   .dialogue { padding-bottom: 34px; }

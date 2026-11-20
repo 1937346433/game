@@ -2,12 +2,12 @@
    render3d.js —— 手写软件 3D 渲染器（真像素 3D，无 WebGL、无第三方库）
    ------------------------------------------------------------
    设计要点：
-   1) 内部帧缓冲只有 320x180，最后用最近邻放大到 960x540 ——
-      每个逻辑像素固定 3x3 物理像素，得到真正的像素块而非后期描边。
+   1) 内部最高 640x360，按耗时在三个精细像素档位间切换，最近邻直接输出。
+      不做全屏模糊、插值抗锯齿或纹理放大，保留像素轮廓。
    2) 自带 z-buffer 深度测试 + 背面剔除 + 平面着色（flat shading）。
       像素风要的正是"没有平滑渐变的硬边面"。
    3) 世界单位 = 像素：瓦片 32x32，墙高 38，实体由若干轴对齐/可旋转立方体拼装。
-   4) 方向光 + 距离雾 + 逐面颜色量化（每通道 32 级），强化像素质感。
+   4) 方向光 + 距离雾 + 每通道 64 级色阶，保留块面并减少暗部跳色。
    ============================================================ */
 (function (window) {
   'use strict';
@@ -17,7 +17,7 @@
 
   /* ---------------- 常量 ---------------- */
   var VW = 960, VH = 540;      // 输出分辨率（与 index.html canvas 一致）
-  var SW = 320, SH = 180;      // 内部像素缓冲
+  var SW = 640, SH = 360;      // 内部像素缓冲；切档后投影、阴影和 UI 共享此尺寸
   var HW = SW / 2, HH = SH / 2;
 
   var NEAR = 8;                // 近裁剪面
@@ -64,6 +64,52 @@
   var groundShadows = [], groundShadowCount = 0, deferShadows = false, groundWorld = null;
   var shadowMask, shadowTouched, shadowTouchCount = 0, groundX, groundY, groundStamp, groundFrame = 0;
   var SHADOW_CAPACITY = 96, shadowPixels = 0;
+  // 水平地面的透视射线按行复用，最高档 360 行；与纹理数量无关。
+  var floorRowsValid = false, floorRowX = new Float64Array(360), floorRowY = new Float64Array(360);
+  var floorRowStep = new Float64Array(360), floorRowDepth = new Float64Array(360), stoneTiles = 0;
+  var QUALITY = [{ name: 'performance', w: 384, h: 216 }, { name: 'balanced', w: 480, h: 270 },
+    { name: 'fine', w: 640, h: 360 }];
+  var buffers = [], qualityIndex = 2, qualityMode = 'auto', qualityChanges = 0;
+  var renderAverage = 0, slowFrames = 0, fastFrames = 0, qualityCooldown = 30, qualityWorld = null;
+
+  function makeBuffer(level) {
+    var canvas = document.createElement('canvas');
+    canvas.width = level.w; canvas.height = level.h;
+    var ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: false });
+    var data = ctx.createImageData(level.w, level.h), length = level.w * level.h;
+    return { canvas: canvas, ctx: ctx, data: data, pixels: new Uint32Array(data.data.buffer),
+      depth: new Float32Array(length), mask: new Float32Array(length), touched: new Uint32Array(length),
+      x: new Float32Array(length), y: new Float32Array(length), stamp: new Uint32Array(length) };
+  }
+  function useQuality(index) {
+    if (index !== qualityIndex) qualityChanges++;
+    qualityIndex = index;
+    var level = QUALITY[index], buffer = buffers[index];
+    SW = level.w; SH = level.h; HW = SW / 2; HH = SH / 2; FSCALE = HH / Math.tan(FOV / 2);
+    floorRowsValid = false;
+    if (!buffer) return;
+    offCv = buffer.canvas; offCtx = buffer.ctx; imgData = buffer.data; pxBuf = buffer.pixels; zBuf = buffer.depth;
+    shadowMask = buffer.mask; shadowTouched = buffer.touched; groundX = buffer.x; groundY = buffer.y; groundStamp = buffer.stamp;
+    groundStamp.fill(0); shadowMask.fill(0); groundFrame = 0; shadowTouchCount = 0; groundShadowCount = 0;
+  }
+  function adaptQuality(ms, game) {
+    if (qualityMode !== 'auto' || !game.world || game.state !== 'playing' || !(ms > 0) || ms > 100) return;
+    if (qualityWorld !== game.world) {
+      qualityWorld = game.world; qualityCooldown = Math.max(qualityCooldown, 12);
+      renderAverage = 0; slowFrames = fastFrames = 0;
+    }
+    renderAverage = renderAverage ? renderAverage + (ms - renderAverage) * .12 : ms;
+    if (qualityCooldown > 0) { qualityCooldown--; return; }
+    slowFrames = renderAverage > 13.5 ? slowFrames + 1 : 0;
+    fastFrames = renderAverage < 6 ? fastFrames + 1 : 0;
+    if (slowFrames >= 12 && qualityIndex > 0) {
+      pendingQuality = qualityIndex - 1;
+    } else if (fastFrames >= 360 && qualityIndex < QUALITY.length - 1) {
+      pendingQuality = qualityIndex + 1;
+    } else return;
+    qualityCooldown = 240; slowFrames = fastFrames = 0; renderAverage = 0;
+  }
+  var pendingQuality = -1;
 
   /* ---------------- 相机 ---------------- */
   var eyeX = 0, eyeY = 0, eyeZ = 0;
@@ -150,33 +196,23 @@
       b += (FOG_B - b) * f;
     }
 
-    // 先 clamp 再量化：环境光 + 方向光合计 1.16，受光面会溢出。
-    // 若先 &~7 再 clamp，274 会先变成 272 又被截成 255 —— 既破坏 8 级色阶，
-    // 又把面糊成纯白（八面体整个变白就是这个顺序造成的）。
-    return pack(q8(r), q8(g), q8(b));
+    // 仍按平面量化，不插值法线；更细的色阶减轻暗部和火光过渡的跳变。
+    return pack(q4(r), q4(g), q4(b));
   }
 
-  /* 单通道：夹到 0..255 后量化到 8 的倍数（最大值 248，不会出现纯白） */
-  function q8(v) {
+  /* 单通道：夹到 0..255 后量化到 4 的倍数（最大值 252）。 */
+  function q4(v) {
     v = v < 0 ? 0 : (v > 255 ? 255 : v | 0);
-    return v & ~7;
+    return v & ~3;
   }
 
   /* ---------------- 初始化 ---------------- */
   function ensure() {
     if (ready) return true;
     try {
-      offCv = document.createElement('canvas');
-      offCv.width = SW;
-      offCv.height = SH;
-      offCtx = offCv.getContext('2d', { willReadFrequently: false });
-      imgData = offCtx.createImageData(SW, SH);
-      pxBuf = new Uint32Array(imgData.data.buffer);
-      zBuf = new Float32Array(SW * SH);
-      shadowMask = new Float32Array(SW * SH);
-      shadowTouched = new Uint32Array(SW * SH);
-      groundX = new Float32Array(SW * SH); groundY = new Float32Array(SW * SH);
-      groundStamp = new Uint32Array(SW * SH);
+      // 一次性准备有界缓冲；运行中切档只换引用，避免临时分配引发 GC 停顿。
+      for (var i = 0; i < QUALITY.length; i++) buffers[i] = makeBuffer(QUALITY[i]);
+      useQuality(qualityIndex);
       ready = true;
     } catch (err) {
       ready = false;
@@ -207,6 +243,7 @@
     uX = fY * rZ - fZ * rY;
     uY = fZ * rX - fX * rZ;
     uZ = fX * rY - fY * rX;
+    floorRowsValid = false;
   }
 
   /* ---------------- 可见范围 ----------------
@@ -344,13 +381,27 @@
       var iz = w0 * z0 + w1 * z1 + (1 - w0 - w1) * z2;
 
       idx = rowStart + sx0;
+      // 场景绝大多数像素是不透明面，避免在每个像素上重复选择混合模式。
+      if (mode === 0) {
+        // 三角形与扫描行的交集是连续区间；仅在两端判边，内部只测深度。
+        while (sx0 <= sx1 && !(w0 >= 0 && w1 >= 0 && w0 + w1 <= 1)) {
+          sx0++; idx++; w0 += e0dx; w1 += e1dx; iz += dzdx;
+        }
+        var endW0 = w0 + (sx1 - sx0) * e0dx, endW1 = w1 + (sx1 - sx0) * e1dx;
+        while (sx1 >= sx0 && !(endW0 >= 0 && endW1 >= 0 && endW0 + endW1 <= 1)) {
+          sx1--; endW0 -= e0dx; endW1 -= e1dx;
+        }
+        for (pxx = sx0; pxx <= sx1; pxx++, idx++) {
+          if (iz > zb[idx]) { zb[idx] = iz; buf[idx] = col; }
+          iz += dzdx;
+        }
+        rowStart += SW;
+        continue;
+      }
       for (pxx = sx0; pxx <= sx1; pxx++, idx++) {
         if (w0 >= 0 && w1 >= 0 && w0 + w1 <= 1) {
           if (iz > zb[idx]) {
-            if (mode === 0) {
-              zb[idx] = iz;
-              buf[idx] = col;
-            } else if (mode === 1 || mode === 4) {
+            if (mode === 1 || mode === 4) {
               var d = buf[idx];
               var dr = d & 255, dg = (d >>> 8) & 255, db = (d >>> 16) & 255;
               var sr = col & 255, sg = (col >>> 8) & 255, sb = (col >>> 16) & 255;
@@ -507,6 +558,69 @@
       x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z, alpha, mode);
   }
 
+  /* 水平石板专用扫描：每格只采样四次光照，纹理按世界位置取样。
+     不把 32×32 纹素变成三角形；光照双线性插值，材质仍为最近邻像素。
+     深度和普通图元相同，家具、苔痕、接触影均继续使用原深度关系。 */
+  function stoneTile(x, y, size, cr, cg, cb, levels) {
+    if (!ready || !levels || Math.abs(rY) > .000001 || rX <= 0 || eyeZ <= .5) {
+      flatQuad(x, y, x + size, y + size, .5, cr, cg, cb); return;
+    }
+    if (!floorRowsValid) {
+      for (var row = 0; row < SH; row++) {
+        var rayY = (HH - row - .5) / FSCALE, rayZ = fZ + uZ * rayY;
+        var distance = (.5 - eyeZ) / rayZ;
+        floorRowDepth[row] = rayZ < -.0001 && distance >= NEAR ? 1 / distance : 0;
+        floorRowX[row] = eyeX + (fX + rX * (.5 - HW) / FSCALE + uX * rayY) * distance;
+        floorRowY[row] = eyeY + (fY + uY * rayY) * distance;
+        floorRowStep[row] = rX * distance / FSCALE;
+      }
+      floorRowsValid = true;
+    }
+    var z = .5 - eyeZ, dy0 = y - eyeY, dy1 = y + size - eyeY;
+    var d0 = dy0 * fY + z * fZ, d1 = dy1 * fY + z * fZ;
+    if (d0 < NEAR || d1 < NEAR) { flatQuad(x, y, x + size, y + size, .5, cr, cg, cb); return; }
+    var sy0 = HH - (dy0 * uY + z * uZ) / d0 * FSCALE;
+    var sy1 = HH - (dy1 * uY + z * uZ) / d1 * FSCALE;
+    var minY = Math.max(0, Math.floor(Math.min(sy0, sy1))), maxY = Math.min(SH - 1, Math.ceil(Math.max(sy0, sy1)));
+    if (minY > maxY) return;
+    stoneTiles++;
+    // 采样点稍离接缝，避免墙缝处采样将一整块石板染黑。
+    var inset = size * .12, farY = y + inset, nearY = y + size - inset;
+    var farDepth = (farY - eyeY) * fY + z * fZ, nearDepth = (nearY - eyeY) * fY + z * fZ;
+    var c00 = shadeCol(0, 0, 1, cr, cg, cb, farDepth, x + inset, farY, .5, false);
+    var c10 = shadeCol(0, 0, 1, cr, cg, cb, farDepth, x + size - inset, farY, .5, false);
+    var c01 = shadeCol(0, 0, 1, cr, cg, cb, nearDepth, x + inset, nearY, .5, false);
+    var c11 = shadeCol(0, 0, 1, cr, cg, cb, nearDepth, x + size - inset, nearY, .5, false);
+    var r00 = c00 & 255, g00 = (c00 >>> 8) & 255, b00 = (c00 >>> 16) & 255;
+    var r10 = c10 & 255, g10 = (c10 >>> 8) & 255, b10 = (c10 >>> 16) & 255;
+    var r01 = c01 & 255, g01 = (c01 >>> 8) & 255, b01 = (c01 >>> 16) & 255;
+    var r11 = c11 & 255, g11 = (c11 >>> 8) & 255, b11 = (c11 >>> 16) & 255;
+    for (var py = minY; py <= maxY; py++) {
+      var worldY = floorRowY[py], depth = floorRowDepth[py];
+      if (depth === 0 || worldY < y || worldY >= y + size) continue;
+      var step = floorRowStep[py], origin = floorRowX[py];
+      var left = Math.max(0, Math.ceil((x - origin) / step));
+      var right = Math.min(SW - 1, Math.ceil((x + size - origin) / step) - 1);
+      if (left > right) continue;
+      // 远处选预生成的 16×16 / 8×8，避免低档或远景的细纹理闪烁。
+      var mip = step > size / 10 ? 2 : step > size / 22 ? 1 : 0;
+      var side = 32 >> mip, texture = levels[mip], texScale = side / size;
+      var ty = Math.min(side - 1, Math.floor((worldY - y) * texScale)) * side;
+      var u = (origin + left * step - x) / size, v = (worldY - y) / size, du = step / size;
+      var lr = r00 + (r01 - r00) * v, lg = g00 + (g01 - g00) * v, lb = b00 + (b01 - b00) * v;
+      var dr = r10 + (r11 - r10) * v - lr, dg = g10 + (g11 - g10) * v - lg, db = b10 + (b11 - b10) * v - lb;
+      var r = lr + dr * u, g = lg + dg * u, b = lb + db * u;
+      dr *= du; dg *= du; db *= du;
+      for (var sx = left, idx = py * SW + left; sx <= right; sx++, idx++, u += du, r += dr, g += dg, b += db) {
+        if (depth <= zBuf[idx]) continue;
+        var tx = Math.min(side - 1, Math.max(0, (u * side) | 0));
+        var material = .6 + texture[ty + tx] * .025;
+        pxBuf[idx] = pack(q4(r * material), q4(g * material), q4(b * material));
+        zBuf[idx] = depth;
+      }
+    }
+  }
+
   /* 面向相机的四边形（广告牌）。
      竖直贴在墙上的面片在 45° 俯角下投影面积会被压掉近三成，
      光晕这类"应该正对镜头"的软光必须用相机基向量构面才有效。 */
@@ -521,7 +635,7 @@
       alpha, mode);
   }
 
-  /* 白色交互光点的亚像素软采样。最多访问 4×4 个内部像素，不建纹理、
+  /* 白色交互光点的亚像素软采样。最多访问 6×6 个内部像素，不建纹理、
      不增添三角面，也不改动原 pixelAdd（攻击火花仍保留原来的锐利感）。
      先按完整核归一化，再裁屏，防止跨像素时忽明忽暗或屏幕边缘突然增亮。 */
   function softPixelAdd(x, y, z, r, g, b, alpha, radius) {
@@ -533,14 +647,15 @@
     if (depth < NEAR) return;
     var sx = HW + (dx * rX + dy * rY + dz * rZ) / depth * FSCALE;
     var sy = HH - (dx * uX + dy * uY + dz * uZ) / depth * FSCALE;
-    var rad = radius > 0 && isFinite(radius) ? Math.max(1, Math.min(1.25, radius)) : 1.05;
+    var pixelScale = SW / 320;
+    var rad = (radius > 0 && isFinite(radius) ? Math.max(1, Math.min(1.25, radius)) : 1.05) * pixelScale;
     if (sx < -rad || sx >= SW + rad || sy < -rad || sy >= SH + rad) return;
     var left = Math.floor(sx - rad), right = Math.floor(sx + rad);
     var top = Math.floor(sy - rad), bottom = Math.floor(sy + rad);
     var ix, iy, sumX = 0, sumY = 0;
     for (ix = left; ix <= right; ix++) sumX += Math.max(0, 1 - Math.abs(ix + .5 - sx) / rad);
     for (iy = top; iy <= bottom; iy++) sumY += Math.max(0, 1 - Math.abs(iy + .5 - sy) / rad);
-    var strength = Math.min(1, alpha) / (sumX * sumY);
+    var strength = Math.min(1, alpha) * pixelScale * pixelScale / (sumX * sumY);
     for (iy = top; iy <= bottom; iy++) {
       if (iy < 0 || iy >= SH) continue;
       var wy = Math.max(0, 1 - Math.abs(iy + .5 - sy) / rad);
@@ -867,39 +982,45 @@
       }
       minX = Math.max(0, Math.floor(minX)); maxX = Math.min(SW - 1, Math.ceil(maxX));
       minY = Math.max(0, Math.floor(minY)); maxY = Math.min(SH - 1, Math.ceil(maxY));
-      for (var y = minY; y <= maxY; y++) for (var x = minX; x <= maxX; x++) {
-        var idx = y * SW + x;
-        if (groundStamp[idx] !== groundFrame) {
-          groundStamp[idx] = groundFrame;
-          var vx = (x + .5 - HW) / FSCALE, vy = (HH - y - .5) / FSCALE;
-          var rz = fZ + rZ * vx + uZ * vy, t = (1 - eyeZ) / rz;
-          // 接收面在地砖/苔痕上方少许，不写深度，不会挡住角色、透明特效或其他影子。
-          if (rz >= -.0001 || t < NEAR || zBuf[idx] <= 0 || 1 / t < zBuf[idx] - .000001) groundX[idx] = NaN;
-          else {
-            groundX[idx] = eyeX + (fX + rX * vx + uX * vy) * t;
-            groundY[idx] = eyeY + (fY + rY * vx + uY * vy) * t;
-            if (groundWorld && groundWorld.isWall(Math.floor(groundX[idx] / T), Math.floor(groundY[idx] / T))) groundX[idx] = NaN;
+      for (var y = minY; y <= maxY; y++) {
+        // 相机 right 轴始终平行地面，同一扫描行的交点深度相同。
+        var vy = (HH - y - .5) / FSCALE, rz = fZ + uZ * vy, t = (1 - eyeZ) / rz;
+        if (rz >= -.0001 || t < NEAR) continue;
+        var groundDepth = 1 / t, stepX = rX * t / FSCALE, stepY = rY * t / FSCALE;
+        var rowX = eyeX + (fX + rX * (.5 - HW) / FSCALE + uX * vy) * t;
+        var rowY = eyeY + (fY + rY * (.5 - HW) / FSCALE + uY * vy) * t;
+        for (var x = minX; x <= maxX; x++) {
+          var idx = y * SW + x;
+          if (groundStamp[idx] !== groundFrame) {
+            groundStamp[idx] = groundFrame;
+            // 接收面在地砖/苔痕上方少许，不写深度，不会挡住角色、透明特效或其他影子。
+            if (zBuf[idx] <= 0 || groundDepth < zBuf[idx] - .000001) groundX[idx] = NaN;
+            else {
+              groundX[idx] = rowX + x * stepX;
+              groundY[idx] = rowY + x * stepY;
+              if (groundWorld && groundWorld.isWall(Math.floor(groundX[idx] / T), Math.floor(groundY[idx] / T))) groundX[idx] = NaN;
+            }
           }
+          var px = groundX[idx] - s.x, py = groundY[idx] - s.y;
+          if (!isFinite(px)) continue;
+          var alpha;
+          if (!s.type) {
+            var radius = Math.sqrt(px * px + py * py) / s.r;
+            if (radius >= 1) continue;
+            alpha = s.strength * (1 - smoothShadow((radius - .22) / .78));
+          } else {
+            var longitudinal = px * s.ux + py * s.uy;
+            if (longitudinal < 0 || longitudinal >= s.len) continue;
+            var progress = longitudinal / s.len, lateral = Math.abs(-px * s.uy + py * s.ux);
+            var half = s.r * (1 - progress * .45), soft = 1.5 + progress * 7;
+            alpha = s.strength * (1 - smoothShadow((lateral - half + soft) / (soft * 2))) *
+              (1 - smoothShadow(progress)) * smoothShadow(longitudinal / Math.max(2, s.r * .3));
+          }
+          if (alpha < .002) continue;
+          if (shadowMask[idx] === 0) shadowTouched[shadowTouchCount++] = idx;
+          // 多个软影取最深值，避免叠加成大块纯黑。
+          shadowMask[idx] = Math.max(shadowMask[idx], alpha);
         }
-        var px = groundX[idx] - s.x, py = groundY[idx] - s.y;
-        if (!isFinite(px)) continue;
-        var alpha;
-        if (!s.type) {
-          var radius = Math.sqrt(px * px + py * py) / s.r;
-          if (radius >= 1) continue;
-          alpha = s.strength * (1 - smoothShadow((radius - .22) / .78));
-        } else {
-          var longitudinal = px * s.ux + py * s.uy;
-          if (longitudinal < 0 || longitudinal >= s.len) continue;
-          var progress = longitudinal / s.len, lateral = Math.abs(-px * s.uy + py * s.ux);
-          var half = s.r * (1 - progress * .45), soft = 1.5 + progress * 7;
-          alpha = s.strength * (1 - smoothShadow((lateral - half + soft) / (soft * 2))) *
-            (1 - smoothShadow(progress)) * smoothShadow(longitudinal / Math.max(2, s.r * .3));
-        }
-        if (alpha < .002) continue;
-        if (shadowMask[idx] === 0) shadowTouched[shadowTouchCount++] = idx;
-        // 多个软影取最深值，避免叠加成大块纯黑。
-        shadowMask[idx] = Math.max(shadowMask[idx], alpha);
       }
     }
     for (var i = 0; i < shadowTouchCount; i++) {
@@ -1113,13 +1234,12 @@
 
   /* ---------------- 主入口 ---------------- */  function render(game, dt) {
     if (!ensure()) return;
-
-    var canvas = game.canvas;
-    if (offCv && (canvas.width !== Math.round(VW * game.dpr))) {
-      // dpr 变化时不需要重建离屏缓冲，只保证输出尺寸正确
-    }
+    // 切档只发生在帧首，整帧的世界、飘字和 DOM 投影始终使用同一分辨率。
+    if (pendingQuality >= 0) { useQuality(pendingQuality); pendingQuality = -1; }
+    var renderStart = performance.now();
 
     statTris = 0; statQuads = 0; statCull = 0;
+    stoneTiles = 0;
     groundShadowCount = 0; deferShadows = true; groundWorld = game.world || null;
 
     // 相机跟随（带平滑）
@@ -1249,11 +1369,12 @@
     if (G.Views && G.Views.effects && G.Views.effects.drawInteractionHints) {
       G.Views.effects.drawInteractionHints(game);
     }
+    adaptQuality(performance.now() - renderStart, game);
   }
 
   /* 输出变换：canvas 的后备缓冲已经等于元素的真实像素尺寸（见 Game.resize），
      所以这里用 game.layerTransform 把 960x540 折算过去之后，drawImage 的目标
-     矩形正好盖满整块画布 —— 320x180 到屏幕之间只剩这一次最近邻放大，
+     矩形正好盖满整块画布 —— 内部缓冲到屏幕之间只做一次最近邻放大，
      CSS 不会再插一脚。 */
   function outTransform(ctx, game) {
     if (game.layerTransform) { game.layerTransform(ctx); return; }
@@ -1282,7 +1403,7 @@
      第一层负责物理可信，第二层负责情绪。
 
      实现用 multiply 合成 + 径向渐变，交给 canvas 的合成器做，
-     不进像素循环 —— 320x180 的缓冲已经写满了，再逐像素乘一遍
+     不进软件像素循环 —— 内部缓冲已经写满了，再逐像素乘一遍
      等于把清晰度预算花在一条渐变上，不划算。
 
      强度带 0.10Hz 的慢呼吸，血量低于 35% 时收紧并偏红：
@@ -1340,7 +1461,7 @@
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 15px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = '700 15px "GamePixel", "Segoe UI", sans-serif';
 
     for (var i = 0; i < floats.length; i++) {
       var f = floats[i];
@@ -1352,7 +1473,7 @@
       var sx = HW + vx / vz * FSCALE;
       var sy = HH - vy / vz * FSCALE;
       // 内部坐标 → 输出坐标
-      var ox = sx * 3, oy = sy * 3;
+      var ox = sx * VW / SW, oy = sy * VH / SH;
 
       var t = G.clamp(f.life / f.max, 0, 1);
       ctx.globalAlpha = t;
@@ -1380,6 +1501,7 @@
     billboardQuad: billboardQuad,
     softPixelAdd: softPixelAdd,
     flatQuad: flatQuad,
+    stoneTile: stoneTile,
     face: face,
     tri: tri,
     emissive: emissive,
@@ -1420,12 +1542,14 @@
       var sx = (HW + vx / vz * FSCALE) | 0;
       var sy = (HH - vy / vz * FSCALE) | 0;
       if (sx < 0 || sx >= SW || sy < 0 || sy >= SH) return;
-      var idx = sy * SW + sx;
-      var d = pxBuf[idx];
       var c = pack(r, g, b);
-      pxBuf[idx] = pack((d & 255) + (c & 255),
-        ((d >>> 8) & 255) + ((c >>> 8) & 255),
-        ((d >>> 16) & 255) + ((c >>> 16) & 255));
+      var size = Math.max(1, Math.round(SW / 320));
+      for (var py = sy; py < Math.min(SH, sy + size); py++) for (var px = sx; px < Math.min(SW, sx + size); px++) {
+        var idx = py * SW + px, d = pxBuf[idx];
+        pxBuf[idx] = pack((d & 255) + (c & 255),
+          ((d >>> 8) & 255) + ((c >>> 8) & 255),
+          ((d >>> 16) & 255) + ((c >>> 16) & 255));
+      }
     },
     lightsFlicker: function (ph, t) { return G.Lights ? G.Lights.flicker(ph, t) : 0; },
     storyMarkers: function (game) {
@@ -1440,8 +1564,21 @@
   /* ---------------- 对外 ---------------- */
   G.Render3D = {
     get ready() { return ready; },
-    SW: SW,
-    SH: SH,
+    get SW() { return SW; },
+    get SH() { return SH; },
+    setQuality: function (mode) {
+      var index = -1;
+      for (var i = 0; i < QUALITY.length; i++) if (QUALITY[i].name === mode) index = i;
+      if (mode !== 'auto' && index < 0) return false;
+      qualityMode = mode; pendingQuality = -1; renderAverage = 0; slowFrames = fastFrames = 0; qualityCooldown = 30;
+      useQuality(index < 0 ? 2 : index);
+      return true;
+    },
+    quality: function () {
+      return { mode: qualityMode, level: QUALITY[qualityIndex].name, width: SW, height: SH,
+        renderMs: renderAverage, changes: qualityChanges,
+        bufferBytes: buffers.reduce(function (bytes, b) { return bytes + b.pixels.length * 28; }, 0) };
+    },
     render: render,
     drawWorld: drawWorld,
     /* 这一层的静态光源（火把 / 立灯 / 石碑），交给 lights.js 烘焙 */
@@ -1455,7 +1592,8 @@
     /* 暗角参数：氛围强度的唯一真源，测试直接读它 */
     vignetteInfo: vignetteInfo,
     stats: function () {
-      return { tris: statTris, quads: statQuads, cull: statCull, shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY };
+      return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles,
+        shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY };
     },
     /* 掩体透视开关与自检接口。enabled=false 时走完全旧的绘制路径，
        静态像素基线页会用这个开关冻结渲染，避免把过渡帧写进基线。 */
@@ -1585,8 +1723,8 @@
       var s2 = shadeCol(0, 0, 1, 120, 130, 150, 300, 0, 0, 0);
       ok('着色函数结果确定', s1 === s2, '');
       var q = shadeCol(0, 0, 1, 121, 131, 151, 300, 0, 0, 0);
-      ok('颜色按 8 级量化（像素风硬边）',
-        (q & 7) === 0 && ((q >>> 8) & 7) === 0 && ((q >>> 16) & 7) === 0,
+      ok('颜色按 4 步长量化（64 级像素色阶）',
+        (q & 3) === 0 && ((q >>> 8) & 3) === 0 && ((q >>> 16) & 3) === 0,
         'rgb=' + (q & 255) + ',' + ((q >>> 8) & 255) + ',' + ((q >>> 16) & 255));
 
       /* --- 掩体透视：只检测"相机→玩家"射线上的遮挡，不碰世界数据 --- */
@@ -1728,12 +1866,12 @@
           Math.abs(emisOn - bufLevel()) < 0.01 && Math.abs(emisOn - 384) < 1,
           '开灯=' + emisOn.toFixed(1) + ' 关灯=' + bufLevel().toFixed(1) + '（RGB 固有色 130，量化后 128）');
 
-        /* 开灯之后颜色仍然按 8 级量化 —— 光照是乘在颜色上的，
+        /* 开灯之后颜色仍然按 4 步长量化 —— 光照是乘在颜色上的，
            量化必须还在最后一道，否则色阶会被乘出 1 像素一档的噪点。 */
         Ls.preview(openW, [{ x: 0, y: 0, z: 40, R: 900, k: 1.4 }]);
         var qc = shadeCol(0, 0, 1, 130, 130, 130, 300, 0, 20, 0);
-        ok('[光影] 开灯后颜色仍按 8 级量化',
-          (qc & 7) === 0 && ((qc >>> 8) & 7) === 0 && ((qc >>> 16) & 7) === 0,
+        ok('[光影] 开灯后颜色仍按 4 步长量化',
+          (qc & 3) === 0 && ((qc >>> 8) & 3) === 0 && ((qc >>> 16) & 3) === 0,
           'rgb=' + (qc & 255) + ',' + ((qc >>> 8) & 255) + ',' + ((qc >>> 16) & 255));
         var qd = shadeCol(0, 0, 1, 130, 130, 130, 300, 0, 20, 0);
         Ls.preview(openW, []);
@@ -1849,18 +1987,19 @@
       pxBuf.fill(pack(0, 0, 0)); zBuf.fill(0);
       setCamera(0, 0, 0, CAM_DIST, PITCH);
       octahedron(0, 0, 24, 12, 12, 18, 150, 132, 226);
-      var maxCh = 0, litPx = 0;
+      var maxCh = 0, litPx = 0, whitePixels = 0;
       for (i = 0; i < pxBuf.length; i++) {
         var px = pxBuf[i] & 0xffffff;
         if (px === 0) continue;
         litPx++;
         var cr8 = px & 255, cg8 = (px >>> 8) & 255, cb8 = (px >>> 16) & 255;
+        if (cr8 === 252 && cg8 === 252 && cb8 === 252) whitePixels++;
         var mx8 = Math.max(cr8, cg8, cb8);
         if (mx8 > maxCh) maxCh = mx8;
       }
       ok('八面体产生可见像素', litPx > 40, 'pixels=' + litPx);
       // 基色最大分量 226，量化 + 顶光后不应整片饱和到 255（那就是法线未归一化的症状）
-      ok('八面体着色未被 clamp 成纯白', maxCh <= 255 && maxCh < 250,
+      ok('八面体着色未被 clamp 成纯白', maxCh <= 252 && whitePixels === 0,
         'maxChannel=' + maxCh + '（基色 226）');
 
       /* --- 实体行为：血条必须贴身跟随头顶，拾取物在各旋转相位都要可辨识 ---
@@ -1911,12 +2050,12 @@
           ok('[实体] ' + ty2 + ' 血条位于本体上方',
             barN > 0 && barY < full.avgY,
             'barY=' + barY.toFixed(1) + ' bodyY=' + full.avgY.toFixed(1));
-          // 头顶间距：内部分辨率仅 180 高，超过 40 就说明又飘远了
+          // 以旧逻辑像素为基准，分辨率变化不改变允许的屏幕间距。
           ok('[实体] ' + ty2 + ' 血条贴在头顶（间距 < 40）',
-            barN > 0 && Math.abs(barY - full.minY) < 40,
+            barN > 0 && Math.abs(barY - full.minY) < 40 * SH / 180,
             'barY=' + barY.toFixed(1) + ' bodyTop=' + full.minY);
           ok('[实体] ' + ty2 + ' 血条横向不偏离本体',
-            barN > 0 && Math.abs(barX - full.avgX) < 30,
+            barN > 0 && Math.abs(barX - full.avgX) < 30 * SW / 320,
             'barX=' + barX.toFixed(1) + ' bodyX=' + full.avgX.toFixed(1));
         }
 
@@ -1947,7 +2086,8 @@
             if (JSON.stringify(model) !== beforeModel) pureModel = false;
           }
           ok('[建模] ' + modelKinds[mi] + ' 八方向可见且面数受控',
-            minPixels > 60 && maxFaces < 160, 'minPixels=' + minPixels + ' faces=' + maxFaces);
+            minPixels > 60 && maxFaces <= (mi === 0 && G2.PlayerRig ? 480 : 160),
+            'minPixels=' + minPixels + ' faces=' + maxFaces);
           ok('[建模] ' + modelKinds[mi] + ' 姿态确定且不修改游戏状态', stableModel && pureModel, '8 个朝向');
         }
 

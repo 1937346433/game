@@ -36,7 +36,7 @@
   background: linear-gradient(125deg, #454239, #282923 28%, #21221f 70%, #403b30);
   box-shadow: 0 18px 55px #0009, inset 0 1px #b1a17b55, inset 0 -1px #0a0a09;
   color: var(--inv-text);
-  font: 13px/1.65 "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font: 13px/1.65 var(--font);
   color-scheme: dark;
   animation: inventory-enter 120ms ease-out;
 }
@@ -72,7 +72,7 @@
 .inventory-title {
   margin: 0;
   color: #ded3bc;
-  font: 600 23px/1.3 "STZhongsong", "SimSun", serif;
+  font: 600 23px/1.3 var(--font);
   letter-spacing: .12em;
   text-shadow: 0 2px 1px #000;
   white-space: nowrap;
@@ -119,7 +119,7 @@
   background: #171714;
   box-shadow: inset 0 1px #fff1;
   color: #c8bda6;
-  font: 10px/1.6 Consolas, monospace;
+  font: 10px/1.6 var(--font);
   text-align: center;
 }
 
@@ -149,7 +149,7 @@
 }
 .inventory-pack-head { margin-bottom: 12px; color: #c9bea6; font-size: 13px; }
 .inventory-pack-head > :first-child { letter-spacing: .18em; }
-.inventory-count { font: 12px/1.5 Consolas, "Microsoft YaHei", monospace; color: #b7ad98; }
+.inventory-count { font: 12px/1.5 var(--font); color: #b7ad98; }
 .inventory-grid {
   position: relative;
   display: grid;
@@ -247,7 +247,7 @@
   padding-bottom: 12px;
   border-bottom: 1px solid #4a4335;
   color: var(--rarity);
-  font: 600 21px/1.4 "STZhongsong", "SimSun", serif;
+  font: 600 21px/1.4 var(--font);
   letter-spacing: .04em;
   text-shadow: 0 1px #000;
 }

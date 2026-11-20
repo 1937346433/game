@@ -163,14 +163,15 @@ function raster() {
   context.G.Render3D.selfTest();
   assert.ok(pixels);
   context.G.Render3D.setCamera(0, 0, 0, 300, 0);
-  const scale = 90 / Math.tan(.74 / 2);
+  const width=context.G.Render3D.SW, height=context.G.Render3D.SH, pixelScale=width/320;
+  const scale = height / 2 / Math.tan(.74 / 2);
   return { port, pixels,
     paint(sx, sy = 90.3, alpha = .9, radius = .95) {
       pixels.fill(0xff000000);
-      port.softPixelAdd((sx - 160) * 300 / scale, 0, (90 - sy) * 300 / scale, 220, 220, 220, alpha, radius);
+      port.softPixelAdd((sx - 160) * pixelScale * 300 / scale, 0, (90 - sy) * pixelScale * 300 / scale, 220, 220, 220, alpha, radius);
       let total = 0, weighted = 0, count = 0;
-      pixels.forEach((p, i) => { const v = p & 255; if (v) { count++; total += v; weighted += (i % 320 + .5) * v; } });
-      return { total, centroid: total ? weighted / total : 0, count };
+      pixels.forEach((p, i) => { const v = p & 255; if (v) { count++; total += v; weighted += (i % width + .5) * v; } });
+      return { total:total/(pixelScale*pixelScale), centroid: total ? weighted / total / pixelScale : 0, count };
     }
   };
 }
@@ -179,7 +180,7 @@ test('soft raster sampling spreads a point within a bounded footprint and conser
   const r = raster();
   for (const radius of [.7, .95, 1.25, 1000]) {
     const sample = r.paint(160.23, 90.31, .9, radius);
-    assert.ok(sample.count > 1 && sample.count <= 16);
+    assert.ok(sample.count > 1 && sample.count <= 36);
     assert.ok(sample.total >= 188 && sample.total <= 198);
   }
 });
@@ -206,5 +207,5 @@ test('soft sampling clips safely and ignores invalid or behind-camera particles'
   r.port.softPixelAdd(0, 0, 0, 255, 255, 255, 0, 1);
   assert.ok(r.pixels.every(p => p === 0xff000000));
   r.port.pixelAdd(0, 0, 0, 200, 200, 200);
-  assert.equal(r.pixels.filter(p => (p & 255) > 0).length, 1, 'legacy combat sparks remain single pixels');
+  assert.equal(r.pixels.filter(p => (p & 255) > 0).length, 4, 'combat sparks preserve their screen size at double resolution');
 });

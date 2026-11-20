@@ -113,7 +113,7 @@ test('projection uses the animated chest and current camera, follows jumping, an
   r.draw(); assert.deepEqual(r.projected.at(-1), { x: 482, y: 299, z: 55 });
   const before = r.root.style.transform; r.camera.x = 80; r.draw(); assert.notEqual(r.root.style.transform, before);
   r.game.canvas.clientWidth = 480; r.game.canvas.clientHeight = 270; r.draw();
-  assert.equal(r.root.style.width, '28px'); assert.equal(r.root.style.height, '28px');
+  assert.equal(r.root.style.width, '14px'); assert.equal(r.root.style.height, '14px');
   const resized = r.root.style.transform;
   r.game.canvas.width = 960; r.game.canvas.height = 540; r.game.dpr = 2; r.draw();
   assert.equal(r.root.style.transform, resized, 'backing resolution cannot change DOM positioning');

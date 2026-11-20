@@ -63,6 +63,13 @@
     quad(start, start + 2, start + 3, start + 1, mat);
     quad(start + 4, start + 5, start + 7, start + 6, mat);
   }
+  // 贴附在既有表面的细节仅需两个三角形，继承原骨骼，不改变外轮廓和碰撞。
+  function frontDetail(bone, x, y, z, width, height, mat) {
+    var start = vertices.length, m = bone * 12;
+    for (var i = 0; i < 4; i++) vertex(x + bind[m + 3], y + (i & 1 ? .5 : -.5) * width + bind[m + 7],
+      z + (i & 2 ? .5 : -.5) * height + bind[m + 11], bone);
+    quad(start, start + 1, start + 3, start + 2, mat);
+  }
   // 环截面共同构成连续蒙皮；关节环混合相邻骨骼，护甲仍为刚性单骨绑定。
   function tube(y, rings, mat) {
     var start = vertices.length;
@@ -110,6 +117,15 @@
       [1.7, 1.9, 2, shin, shin, 1]], 1);
     box(thigh + 2, 1.3, 0, .5, 8.2, 5.3, 3, 4);
   }
+  // 高精度像素下可辨识的黄铜扣、护甲接缝、帽带和靴头，沿用原有材质。
+  frontDetail(3, 7.02, 0, 1.1, 2.6, 2.2, 6);
+  frontDetail(3, 7.02, -4.4, -.7, .55, 5.2, 1);
+  frontDetail(3, 7.02, 4.4, -.7, .55, 5.2, 1);
+  frontDetail(1, 6.3, 0, 3, 2.7, 1.4, 6);
+  frontDetail(5, 5.84, 0, 6.5, 10.8, .65, 4);
+  frontDetail(5, 5.9, 0, 6.5, 1.3, 1.1, 6);
+  frontDetail(16, 5.45, 0, .55, 4.2, 1.1, 1);
+  frontDetail(19, 5.45, 0, .55, 4.2, 1.1, 1);
   // 剑的几何保持在手骨子级网格末尾，渲染层可按攻击状态整段显隐。
   weaponTriangleStart = materials.length;
   box(20, 0, 0, 0, 5.8, 2.6, 2.6, 4);

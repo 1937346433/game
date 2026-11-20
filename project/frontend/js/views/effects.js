@@ -173,7 +173,7 @@
   }
 
   /* 物件位置由同一帧相机投影；DOM 的按键/线条保持屏幕像素尺寸，
-     不经过 320×180 缩放与暗角，低照明和高 DPI 下仍然可读。 */
+     不经过内部像素缩放与暗角，低照明和高 DPI 下仍然可读。 */
   function drawInteractionHints(game) {
     var doc = window.document;
     if (!doc || !doc.getElementById) return;

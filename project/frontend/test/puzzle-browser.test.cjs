@@ -34,6 +34,11 @@ async function main() {
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
     return reply.result.value;
   }
+  async function evaluateAsync(expression) {
+    const reply = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
+    return reply.result.value;
+  }
   async function wait(expression) {
     for (let attempt = 0; attempt < 100; attempt++) { if (await evaluate(expression)) return; await delay(50); }
     throw new Error('Page condition timed out: ' + expression + '; ' + exceptions.join('\n'));
@@ -73,25 +78,82 @@ async function main() {
       hidden:ring.getAttribute('aria-hidden'), offset:parseFloat(getComputedStyle(fill).strokeDashoffset),
       value:Number(ring.getAttribute('aria-valuenow'))};
   })()`);
-  async function healthBar(expectedHp, expectedMax, expectedCells) {
-    await delay(190); // Blood fills use the browser's short width transition.
-    const health = await evaluate(`(() => {
+  const healthSnapshot = `(() => {
       const bar=document.querySelector('#hp-bar');
+      const ratio=(cell,selector)=>{
+        let layer=cell.querySelector(selector);
+        if(layer && layer.tagName.toLowerCase()!=='rect') layer=layer.querySelector('rect');
+        return parseFloat(getComputedStyle(layer).width)/Number(layer.getAttribute('width'));
+      };
       return {hp:Number(bar.getAttribute('aria-valuenow')),max:Number(bar.getAttribute('aria-valuemax')),
-        cells:Array.from(document.querySelectorAll('#hp-fill g')).map(g=>{
-          const rect=g.firstElementChild;return parseFloat(getComputedStyle(rect).width)/Number(rect.getAttribute('width'));
-        })};
+        cells:Array.from(document.querySelectorAll('#hp-fill g')).map(cell=>({
+          trail:ratio(cell,'.health-trail'),body:ratio(cell,'.health-body')
+        }))};
+    })()`;
+  async function advanceHealthUntil(condition, description) {
+    const health = await evaluate(`(() => {
+      for(let frame=0;frame<240;frame++) {
+        step(1);
+        const h=${healthSnapshot};
+        if(${condition}) return h;
+      }
+      return null;
     })()`);
+    assert.ok(health, 'Health bar did not reach '+description);
+    return health;
+  }
+  const healthTotal = (health, layer) => health.cells.reduce((sum, cell) => sum+cell[layer], 0);
+  async function healthBar(expectedHp, expectedMax, expectedCells) {
+    const expected = expectedCells.reduce((sum,value)=>sum+value,0);
+    const health = await advanceHealthUntil(
+      `Math.abs(h.cells.reduce((sum,cell)=>sum+cell.body,0)-${expected})<.005 && `+
+      `h.cells.every(cell=>cell.trail<.005)`,
+      'both layers to settle at '+expectedHp+'/'+expectedMax);
     assert.equal(health.hp, expectedHp); assert.equal(health.max, expectedMax);
     assert.equal(health.cells.length, 8);
-    health.cells.forEach((value,i)=>assert.ok(Math.abs(value-expectedCells[i])<.005,
-      'Health cell '+i+': '+value+' != '+expectedCells[i]));
+    health.cells.forEach((value,i)=>{
+      assert.ok(Math.abs(value.body-expectedCells[i])<.005,
+        'Health body cell '+i+': '+value.body+' != '+expectedCells[i]);
+      assert.ok(value.trail<.005, 'Health trail cell '+i+' should clear after the body catches up');
+    });
+    return health;
+  }
+  async function healthAnimation(direction, startHp, targetHp, trigger) {
+    await evaluate(`G.Game.player.maxHp=100;G.Game.player.hp=${startHp};G.Game.render(1/60)`);
+    const start = await healthBar(startHp,100,Array.from({length:8},(_,i)=>
+      Math.max(0,Math.min(1,startHp/100*8-i))));
+    const startTotal = healthTotal(start,'body');
+    const targetTotal = targetHp/100*8;
+    await evaluate(trigger);
+    const targetAttr = `Number(document.querySelector('#hp-bar').getAttribute('aria-valuenow'))===${targetHp}`;
+    const trailExpr = 'h.cells.reduce((sum,cell)=>sum+cell.trail,0)';
+    const bodyExpr = 'h.cells.reduce((sum,cell)=>sum+cell.body,0)';
+    const isAhead = direction==='damage'
+      ? `(${trailExpr}>.01 && ${bodyExpr}<${startTotal} && ${bodyExpr}>${targetTotal})`
+      : `(${trailExpr}>.01 && ${bodyExpr}>${startTotal} && ${bodyExpr}<${targetTotal})`;
+    const startStage = await advanceHealthUntil(
+      `${targetAttr} && h.cells.some(cell=>Math.abs(cell.trail-cell.body)>.01) && `+
+      `Math.abs(h.cells.reduce((sum,cell)=>sum+cell.body,0)-${startTotal})<.02`,
+      direction+' transition layer to move before body');
+    const startTrail = healthTotal(startStage,'trail');
+    assert.ok(startTrail>.01, direction+' transition layer must move toward the target first');
+
+    const followStage = await advanceHealthUntil(
+      `${targetAttr} && ${isAhead}`,
+      direction+' body to follow the transition layer');
+    const trailTotal = healthTotal(followStage,'trail');
+    const bodyTotal = healthTotal(followStage,'body');
+    assert.ok(trailTotal>.01, direction+' transition layer must remain visible while the body follows');
+    assert.ok(direction==='damage' ? bodyTotal<startTotal : bodyTotal>startTotal,
+      direction+' body must move toward the target');
+    return healthBar(targetHp,100,Array.from({length:8},(_,i)=>
+      Math.max(0,Math.min(1,targetHp/100*8-i))));
   }
   async function ringFollowsPlayer() {
     const delta = await evaluate(`(() => {
       const g=G.Game, p=G.PlayerRig.joint(g.player,'chest'), q=G.Render3D.project(p.x,p.y,p.z);
       const canvas=g.canvas.getBoundingClientRect(), ring=document.querySelector('#stamina-ring').getBoundingClientRect();
-      const offset=Math.max(52*canvas.width/G.VIEW_W,ring.width/2+18);
+      const offset=Math.max(40*canvas.width/G.VIEW_W,ring.width/2+18);
       return {x:ring.left+ring.width/2-canvas.left-q.x/G.Render3D.SW*canvas.width-offset,
         y:ring.top+ring.height/2-canvas.top-q.y/G.Render3D.SH*canvas.height,
         width:ring.width,height:ring.height};
@@ -102,7 +164,7 @@ async function main() {
   const lamp = () => evaluate('G.Game.world.props.find(p => p.label === "供电灯").lit');
   const lampBrightness = () => evaluate(`(() => {
     const lamp=G.Game.world.props.find(p=>p.label==="供电灯"), point=G.Render3D.project(lamp.x,lamp.y,45);
-    const pixels=G.Game.ctx.getImageData(Math.round(point.x*G.Game.canvas.width/320)-6,Math.round(point.y*G.Game.canvas.height/180)-6,12,12).data;
+    const pixels=G.Game.ctx.getImageData(Math.round(point.x*G.Game.canvas.width/G.Render3D.SW)-6,Math.round(point.y*G.Game.canvas.height/G.Render3D.SH)-6,12,12).data;
     let total=0; for(let i=0;i<pixels.length;i+=4) total+=pixels[i]+pixels[i+1]+pixels[i+2]; return total;
   })()`);
   const autoKey = 'abyss.puzzle-lab.v1', manualKey = 'abyss.puzzle-lab.checkpoint.v1';
@@ -143,7 +205,23 @@ async function main() {
     const frames = await command('Page.addScriptToEvaluateOnNewDocument', { source: 'let nextFrame; window.requestAnimationFrame=callback=>{nextFrame=callback;}; window.step=count=>{while(count--) nextFrame((window.G?.Game?.lastTs || performance.now())+1000/60);};' });
 
     await command('Emulation.setDeviceMetricsOverride', { width:1280, height:720, deviceScaleFactor:1, mobile:false });
+    await command('Emulation.setEmulatedMedia', { features:[{name:'prefers-reduced-motion',value:'no-preference'}] });
     await load();
+    assert.ok(await evaluateAsync('document.fonts.load("16px GamePixel").then(faces=>faces.some(face=>face.status==="loaded"))'),
+      'The supplied pixel font must load successfully');
+    assert.ok((await evaluate('getComputedStyle(document.body).fontFamily')).startsWith('GamePixel'),
+      'The supplied pixel font must be the game UI font');
+    passed('The supplied pixel font loads and is applied to the game UI');
+    if (process.argv.includes('--health-only')) {
+      await evaluate('G.Story.clear();G.Game.enemies=[];G.Game.player.hp=80;G.Game.player.invuln=0;G.Game.render(1/60)');
+      await healthAnimation('damage',80,50,
+        'G.Game.player.invuln=0;G.Ent.hurtPlayer(G.Game,30,1,0);G.Game.render(1/60)');
+      await healthAnimation('heal',50,72,
+        'G.Game.pickups.push({type:"heart",x:G.Game.player.x,y:G.Game.player.y,life:10});step(1)');
+      assert.deepEqual(exceptions, []);
+      console.log('PASS Health bar damage and healing animate in the browser');
+      return;
+    }
     await evaluate('step(40)');
     assert.equal(await evaluate('G.Lights.playerLight() === null && !G.Lights.gloomOn()'), true);
     assert.ok(await evaluate('document.querySelectorAll(".interaction-marker").length') >= 2);
@@ -493,10 +571,10 @@ async function main() {
       await healthBar(hp,max,cells);
       if(hp===70)await screenshot('health-partial-no-panel');
     }
-    await evaluate('G.Game.player.maxHp=100;G.Game.player.hp=80;G.Game.player.invuln=0;G.Ent.hurtPlayer(G.Game,30,1,0);G.Game.render(0)');
-    await healthBar(50,100,[1,1,1,1,0,0,0,0]);
-    await evaluate('G.Game.pickups.push({type:"heart",x:G.Game.player.x,y:G.Game.player.y,life:10});step(1)');
-    await healthBar(72,100,[1,1,1,1,1,.76,0,0]);
+    await healthAnimation('damage',80,50,
+      'G.Game.player.invuln=0;G.Ent.hurtPlayer(G.Game,30,1,0);G.Game.render(1/60)');
+    await healthAnimation('heal',50,72,
+      'G.Game.pickups.push({type:"heart",x:G.Game.player.x,y:G.Game.player.y,life:10});step(1)');
     await evaluate('G.Game.loadMap("ch1.hall",{hp:25});G.Game.render(0)');
     await healthBar(25,100,[1,1,0,0,0,0,0,0]);
     await command('Emulation.setDeviceMetricsOverride', {width:640,height:360,deviceScaleFactor:2,mobile:false});

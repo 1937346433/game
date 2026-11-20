@@ -61,11 +61,11 @@ test('hierarchy has pelvis, spine, chest, head, mirrored limb joints, weapon and
 test('low-poly skinned model has bounded mesh, double influence joints and finite bind transforms', () => {
   const r = runtime(), stats = r.rig.stats(), pose = r.mesh();
   assert.equal(stats.bones, 22);
-  assert.equal(stats.vertices, 233);
-  assert.equal(stats.triangles, 364);
+  assert.equal(stats.vertices, 265);
+  assert.equal(stats.triangles, 380);
   assert.equal(stats.maxInfluences, 2);
   assert.equal(stats.blendedVertices, 64);
-  assert.ok(stats.triangles <= 400 && stats.vertices <= 250);
+  assert.ok(stats.triangles <= 400 && stats.vertices <= 280);
   finitePose(pose);
   assert.equal(pose.indices.length, stats.triangles * 3);
   assert.equal(pose.materials.length, stats.triangles);
@@ -139,7 +139,7 @@ test('weapon mesh stays hidden at rest and renders only during attack', () => {
 
   r.context.G.Views.entities.drawPlayer(r.player, 0);
   assert.equal(r.rig.sample(r.player).weaponVisible, false);
-  assert.equal(calls.length, 364 - weaponTriangles + 48);
+  assert.equal(calls.length, 380 - weaponTriangles + 48);
   calls.forEach(args => assert.ok(args.length === 15 && args.every(Number.isFinite)));
   assert.ok(calls.some(args => args[3] > args[4] && args[3] > args[5]));
 
@@ -148,7 +148,7 @@ test('weapon mesh stays hidden at rest and renders only during attack', () => {
   r.step();
   r.context.G.Views.entities.drawPlayer(r.player, 0);
   assert.equal(r.rig.sample(r.player).weaponVisible, true);
-  assert.equal(calls.length, 364 + 48);
+  assert.equal(calls.length, 380 + 48);
   calls.forEach(args => assert.ok(args.length === 15 && args.every(Number.isFinite)));
 
   const preview = { ...r.player, x: 1000, dirX: -1, dirY: 0 };

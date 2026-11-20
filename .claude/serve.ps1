@@ -19,6 +19,7 @@ $mime = @{
   ".json" = "application/json; charset=utf-8"
   ".png"  = "image/png"
   ".svg"  = "image/svg+xml"
+  ".ttf"  = "font/ttf"
 }
 
 $listener = New-Object System.Net.HttpListener
