@@ -5,18 +5,16 @@
   'use strict';
   var G = window.G;
 
-  /* 物品占的不是"一格"，是"一片格子" —— 这是 Diablo 那套库存的核心。
-     钥匙竖着放，所以是 1x2。改脚印只要改 w/h：排布、边框、选中框、
-     键盘方向键全部跟着走，不需要第二处坐标表。 */
+  /* 每件物品固定占一格；图标的长宽比例只影响格内绘制，不参与布局。 */
   var ITEMS = [
     { id: 'rust-key', flag: 'ch1_钥匙', name: '生锈的钥匙', type: '任务物品',
-      tier: 'quest', icon: 'key', w: 1, h: 2,
+      tier: 'quest', icon: 'key',
       description: '一把沉甸甸的铁钥匙。齿槽里积着细灰，握柄却像被人反复攥过。',
       note: '在书房的书桌上找到。可以打开通往地窖的门。' }
   ];
 
   var COLS = 10, ROWS = 4;   // 格子数：横排的腰带式背包
-  var CAPACITY = 8;          // 携带上限按"件"算，脚印只决定各占几格
+  var CAPACITY = 8;          // 携带上限按件计算，每件占一格
 
   /* 原创 12x28 点阵；左上受光，铁灰与锈色分开。格内和详情共用一个位图。 */
   var SPRITES = {
@@ -96,11 +94,14 @@
     return el;
   }
 
-  var root, grid, count, place, art, type, name, description, note, page, closeButton;
-  var detail, size, space, hint, use;
+  var root, grid, place, art, type, name, description, note, page, closeButton;
+  var detail, space, use;
   var laid = [];      // [{ it, x, y }]，本帧的排布结果
   var tiles = [];     // 与 laid 同序的 DOM 按钮
+  var cells = [];     // 每个占用格独立显示原始格子或选中素材。
   var selected = -1, hovered = -1, selectedId = null, previousFocus = null;
+  var hoveredCell = -1;
+  var detailId = null;
   var itemSource = null;
 
   function owned() {
@@ -124,39 +125,22 @@
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function sign(n) { return n > 0 ? 1 : (n < 0 ? -1 : 0); }
 
-  /* 从左上角起逐格找位置：找到的第一个"整块都空"的地方就放下。
-     只检查左上角那一格是不行的 —— 那样两件 1x2 的物品会叠在一起。 */
+  /* 从左上角按行顺序摆放，兼容旧物品数据但不再读取其 w/h 占格尺寸。 */
   function pack(list) {
-    var occ = [], out = [], i;
-    for (i = 0; i < COLS * ROWS; i++) occ[i] = false;
-
-    for (i = 0; i < list.length; i++) {
-      var it = list[i];
-      var w = it.w || 1, h = it.h || 1;
-      var spot = null;
-      for (var y = 0; y + h <= ROWS && !spot; y++) {
-        for (var x = 0; x + w <= COLS && !spot; x++) {
-          var free = true;
-          for (var dy = 0; dy < h && free; dy++) {
-            for (var dx = 0; dx < w && free; dx++) {
-              if (occ[(y + dy) * COLS + (x + dx)]) free = false;
-            }
-          }
-          if (free) spot = { it: it, x: x, y: y };
-        }
-      }
-      if (!spot) continue;          // 装不下就跳过，不是错误
-      for (var fy = 0; fy < h; fy++) {
-        for (var fx = 0; fx < w; fx++) occ[(spot.y + fy) * COLS + (spot.x + fx)] = true;
-      }
-      out.push(spot);
-    }
-    return out;
+    return list.slice(0, COLS * ROWS).map(function (item, i) {
+      return { it: item, x: i % COLS, y: i / COLS | 0 };
+    });
   }
 
   function paint() {
     var index = hovered >= 0 ? hovered : selected;
     var item = index >= 0 && laid[index] ? laid[index].it : null;
+    var nextDetail = item ? item.id : null;
+    if (detailId !== nextDetail) {
+      var textPanel = root.querySelector('.inventory-tip-text');
+      if (textPanel) textPanel.scrollTop = 0;
+      detailId = nextDetail;
+    }
     art.className = 'inventory-tip-art' + (item ? ' has-item' : '');
     art.textContent = '';
     var big = item ? icon(item.icon) : null;
@@ -164,13 +148,20 @@
     if (detail) detail.className = 'inventory-tip' + (item ? ' tier-' + (item.tier || 'normal') : '');
     type.textContent = item ? item.type : '行囊';
     name.textContent = item ? item.name : '还没有物品';
+    name.title = name.textContent;
     name.className = 'inventory-tip-name';
     description.textContent = item ? item.description : '调查房间里的东西，线索会留在这里。';
     note.textContent = item ? item.note : '';
-    if (size) size.textContent = item ? (item.w || 1) + ' × ' + (item.h || 1) + ' 格' : '';
     if (use) use.textContent = item && item.tier === 'quest' ? '靠近对应机关，按 E 交互。' : '';
     page.textContent = item ? '物品 ' + pad(index + 1) + ' / ' + pad(laid.length) : '尚未收纳物品';
     for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('previewed', i === hovered);
+    for (var c = 0; c < cells.length; c++) {
+      var x = c % COLS, y = c / COLS | 0;
+      var chosen = selected >= 0 ? laid[selected] : null;
+      var chosenCell = chosen && x === chosen.x && y === chosen.y;
+      cells[c].classList.toggle('selected', !!chosenCell);
+      cells[c].classList.toggle('previewed', c === hoveredCell);
+    }
   }
 
   function render(game) {
@@ -178,21 +169,19 @@
     laid = pack(list);
     selected = -1;
     hovered = -1;
+    hoveredCell = -1;
     for (var k = 0; k < laid.length; k++) {
       if (laid[k].it.id === selectedId) selected = k;
     }
     if (selected < 0 && laid.length) selected = 0;
     selectedId = selected >= 0 ? laid[selected].it.id : null;
 
-    count.textContent = list.length + ' / ' + CAPACITY + ' 件';
     place.textContent = game.world ? (game.world.mapName || '无尽回廊') : '无尽回廊';
-    var used = 0;
-    for (var n = 0; n < laid.length; n++) used += (laid[n].it.w || 1) * (laid[n].it.h || 1);
-    if (space) space.textContent = '已占 ' + used + ' / ' + (COLS * ROWS) + ' 格';
-    if (hint) hint.textContent = laid.length ? '悬停查看物品 · 点击选中' : '行囊空着。找到的物品会收纳在这里。';
+    if (space) space.textContent = '已占 ' + laid.length + ' / ' + (COLS * ROWS) + ' 格';
 
     grid.textContent = '';
     tiles = [];
+    cells = [];
 
     /* 空格要显式定位。自动排布会绕开下面那些"写死了行列"的物品块，
        40 个格子于是挤到剩下的位置上去，凭空多出几行。 */
@@ -201,9 +190,11 @@
       cell = document.createElement('div');
       cell.className = 'inventory-cell';
       cell.setAttribute('aria-hidden', 'true');
+      cell.setAttribute('data-cell', i);
       cell.style.gridColumn = String(i % COLS + 1);
       cell.style.gridRow = String((i / COLS | 0) + 1);
       grid.appendChild(cell);
+      cells.push(cell);
     }
 
     for (i = 0; i < laid.length; i++) {
@@ -211,8 +202,8 @@
       var tile = document.createElement('button');
       tile.type = 'button';
       tile.className = 'inventory-item tier-' + (it.tier || 'normal') + (i === selected ? ' selected' : '');
-      tile.style.gridColumn = (spot.x + 1) + ' / span ' + (it.w || 1);
-      tile.style.gridRow = (spot.y + 1) + ' / span ' + (it.h || 1);
+      tile.style.gridColumn = (spot.x + 1) + ' / span 1';
+      tile.style.gridRow = (spot.y + 1) + ' / span 1';
       tile.setAttribute('data-slot', i);
       tile.setAttribute('aria-pressed', i === selected ? 'true' : 'false');
       tile.setAttribute('aria-label', it.name + '，' + it.type);
@@ -230,6 +221,7 @@
     if (i < 0) i = laid.length - 1;
     if (i >= laid.length) i = 0;
     hovered = -1;
+    hoveredCell = -1;
     if (i === selected) { paint(); if (focus && tiles[i]) tiles[i].focus(); return; }
     selected = i;
     selectedId = laid[i].it.id;
@@ -261,7 +253,6 @@
   function init(game) {
     root = document.getElementById('inventory');
     grid = document.getElementById('inventory-grid');
-    count = document.getElementById('inventory-count');
     place = document.getElementById('inventory-place');
     art = document.getElementById('inventory-art');
     type = document.getElementById('inventory-type');
@@ -271,9 +262,7 @@
     page = document.getElementById('inventory-page');
     closeButton = document.getElementById('inventory-close');
     detail = document.getElementById('inventory-detail');
-    size = document.getElementById('inventory-size');
     space = document.getElementById('inventory-space');
-    hint = document.getElementById('inventory-hint');
     use = document.getElementById('inventory-use');
     if (!root || !grid || !closeButton) return;
 
@@ -288,14 +277,19 @@
     grid.addEventListener('pointerover', function (e) {
       if (e.pointerType === 'touch') return;
       var button = e.target.closest ? e.target.closest('[data-slot]') : null;
+      var cell = e.target.closest ? e.target.closest('[data-cell]') : null;
       var next = button ? Number(button.getAttribute('data-slot')) : -1;
-      if (next === hovered) return;
+      var spot = next >= 0 ? laid[next] : null;
+      var nextCell = spot ? spot.y * COLS + spot.x : cell ? Number(cell.getAttribute('data-cell')) : -1;
+      if (next === hovered && nextCell === hoveredCell) return;
       hovered = next;
+      hoveredCell = nextCell;
       paint();
     });
     grid.addEventListener('pointerleave', function () {
-      if (hovered < 0) return;
+      if (hovered < 0 && hoveredCell < 0) return;
       hovered = -1;
+      hoveredCell = -1;
       paint();
     });
     grid.addEventListener('focusin', function (e) {
@@ -305,9 +299,11 @@
 
     root.addEventListener('keydown', function (e) {
       if (game.state !== 'inventory') return;
-      if (hovered >= 0) { hovered = -1; paint(); }
+      if (hovered >= 0 || hoveredCell >= 0) { hovered = -1; hoveredCell = -1; paint(); }
       if (e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End') {
         var body = root.querySelector('.inventory-body');
+        var text = root.querySelector('.inventory-tip-text');
+        if (body.scrollHeight <= body.clientHeight && text) body = text;
         e.preventDefault();
         if (e.key === 'Home') body.scrollTop = 0;
         else if (e.key === 'End') body.scrollTop = body.scrollHeight;
@@ -338,6 +334,8 @@
     root.setAttribute('aria-hidden', 'false');
     var body = root.querySelector('.inventory-body');
     if (body) body.scrollTop = 0;
+    var text = root.querySelector('.inventory-tip-text');
+    if (text) text.scrollTop = 0;
     G.Input.clear();
     // 空背包时格子里没有可聚焦的东西，焦点要给关闭键，不能留在画布上
     if (tiles[selected]) tiles[selected].focus();

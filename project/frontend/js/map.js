@@ -206,6 +206,7 @@
         solidIf: pr.solidIf || null,   // 条件挡路：复用剧情层的条件表达式
         label: pr.label || null,
         lit: pr.lit === true,          // 自带光源（渲染成加法光晕）
+        breakable: pr.kind === 'barrel' && pr.breakable !== false,
         // 碰撞盒按格算，再往内收 1.5px：贴着道具滑动时不会被卡住
         pad: pr.pad === undefined ? 1.5 : pr.pad
       });
@@ -336,7 +337,8 @@
       report(id + '：' + what + ' 引用了不存在的标记 "' + name + '"');
       return null;
     }
-    if (at instanceof Array) {
+    // Array.isArray also accepts arrays crossing a VM/iframe realm boundary.
+    if (Array.isArray(at)) {
       if (at.length < 2) { report(id + '：' + what + ' 的坐标要写成 [x, y]'); return null; }
       return tileCenter(at[0], at[1]);
     }
@@ -402,7 +404,7 @@
       w.props.push({
         kind: p.kind, x: p.x, y: p.y, tw: p.tw, th: p.th, rot: p.rot,
         h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf,
-        label: p.label, lit: p.lit, pad: p.pad,
+        label: p.label, lit: p.lit, pad: p.pad, breakable: p.breakable,
         open: false
       });
     }
@@ -441,6 +443,7 @@
   }
 
   function propSolid(p) {
+    if (p.broken) return false;
     if (!p.solid) return false;
     if (!p.solidIf) return true;
     // 条件挡路复用剧情层的表达式求值器：不引入第二套迷你语言

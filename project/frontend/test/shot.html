@@ -51,7 +51,7 @@
         e.x = p.x + spots[i].dx;
         e.y = p.y + spots[i].dy;
         e.knockX = 0; e.knockY = 0;
-        e.hp = e.maxHp * 0.62;      // 露出血条
+        e.hp = e.maxHp * 0.62;      // 受伤状态下也不显示怪物血条
         e.aiTimer = 99;             // 截图期间不主动贴近，保持摆位
         list.push(e);
       }

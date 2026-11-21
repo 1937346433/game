@@ -448,8 +448,9 @@
 
   /* 基础移动与体力的唯一参数源；地图切换/检查点只保存资源状态，不保存按键或速度。 */
   G.Movement = Object.freeze({
-    walkSpeed: 190,
-    runMultiplier: 1.5,
+    walkSpeed: 140,
+    runSpeed: 200,
+    get runMultiplier() { return this.runSpeed / this.walkSpeed; },
     maxStamina: 100,
     drainPerSecond: 20,
     recoverPerSecond: 25,

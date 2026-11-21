@@ -69,14 +69,10 @@
       pause: $('pause'),
       over: $('over'),
       settings: $('settings'),
-      menuBest: $('menu-best'),
-      menuCoins: $('menu-coins'),
-      menuVersion: $('menu-version'),
       overBest: $('over-best'),
       volRange: $('vol-range'),
       volVal: $('vol-val'),
       diffGroup: $('diff-group'),
-      menuStory: $('menu-story'),
       setStory: $('set-story'),
       btnStory: $('btn-story')
     };
@@ -102,9 +98,6 @@
     this.resize();
     window.addEventListener('resize', this.resize.bind(this));
 
-    el.menuVersion.textContent = G.VERSION;
-    el.menuBest.textContent = this.save.best;
-    el.menuCoins.textContent = this.save.coins;
     this.syncStoryProgress();
     this.syncStoryButton();
 
@@ -216,7 +209,6 @@
     if (!G.Story) return;
     var p = G.Story.progress();
     var text = p.done + '/' + p.total;
-    if (el.menuStory) el.menuStory.textContent = text;
     if (el.setStory) el.setStory.textContent = text;
   };
 
@@ -298,6 +290,7 @@
     this.elapsed = 0;
     this.carryHp = undefined;
     this.stats = freshStats();
+    if (G.Breakables) G.Breakables.reset();
     this.bullets = [];
     this.pickups = [];
     G.FX.reset();
@@ -320,6 +313,7 @@
     var seed = (this.seedBase + floor * 7919) >>> 0;
 
     this.world = G.World.generate(seed, floor);
+    if (G.Breakables) G.Breakables.enter(this);
     this.currentMap = null;
     if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(null);
     this.player = G.createPlayer(this.world.spawn.x, this.world.spawn.y);
@@ -426,6 +420,7 @@
     if (G.Map.errors().length) showRuntimeError('地图 ' + id + ' 有问题：' + G.Map.errors().join('；'));
 
     this.world = w;
+    if (G.Breakables) G.Breakables.enter(this);
     this.floor = w.floor;
 
     var start = null;
@@ -509,6 +504,7 @@
     this.elapsed = 0;
     this.carryHp = undefined;
     this.stats = freshStats();
+    if (G.Breakables) G.Breakables.reset();
     this.bullets = [];
     this.pickups = [];
     G.FX.reset();
@@ -621,8 +617,6 @@
     el.over.classList.add('hidden');
     el.hud.classList.add('hidden');
     el.menu.classList.remove('hidden');
-    el.menuBest.textContent = this.save.best;
-    el.menuCoins.textContent = this.save.coins;
     this.syncStoryProgress();
     G.Input.clear();
   };
@@ -682,6 +676,8 @@
       if (G.Input.pressed('restart')) { this.restartLayer(); return; }
 
       var p = this.player;
+      if (G.Blood) G.Blood.update(this, dt);
+      if (G.Breakables) G.Breakables.update(this, dt);
       G.Ent.updatePlayer(this, dt);
       if (this.state !== 'playing') return; // 玩家可能在本帧死亡
 

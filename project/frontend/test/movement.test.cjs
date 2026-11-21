@@ -24,37 +24,37 @@ function runtime() {
 }
 function near(actual, expected, tolerance=1e-7) { assert.ok(Math.abs(actual-expected)<tolerance,`${actual} != ${expected}`); }
 
-test('default movement walks at 190 and diagonals have the same ground speed',()=>{
+test('default movement walks at 140 and diagonals have the same ground speed',()=>{
   for (const diagonal of [false,true]) {
     const r=runtime(); r.controls.y=diagonal?1:0; r.advance(1);
-    near(Math.hypot(r.p.x-100,r.p.y-100),190);
+    near(Math.hypot(r.p.x-100,r.p.y-100),140);
     assert.equal(r.p.movementState,'walk'); assert.equal(r.p.stamina,100);
     assert.equal(Object.keys(r.p).some(k=>/^dash/.test(k)),false);
   }
 });
 
-test('Shift blends to 285 in one sixth of a second, drains 20/s, and releases smoothly',()=>{
-  const r=runtime(); r.controls.run=true; let last=190;
+test('Shift blends to 200 in one sixth of a second, drains 20/s, and releases smoothly',()=>{
+  const r=runtime(); r.controls.run=true; let last=140;
   for(let i=0;i<12;i++) {
-    r.step(); assert.ok(r.p.vx>=last-1e-7&&r.p.vx<=285+1e-7);
-    assert.ok(r.p.vx-last<=9.51); last=r.p.vx;
+    r.step(); assert.ok(r.p.vx>=last-1e-7&&r.p.vx<=200+1e-7);
+    assert.ok(r.p.vx-last<=6.01); last=r.p.vx;
   }
-  near(r.p.vx,285); near(r.p.stamina,96);
+  near(r.p.vx,200); near(r.p.stamina,96);
   assert.equal(r.p.invuln,0); assert.equal(r.G.FX.count(),0,'no burst or trail is emitted');
   r.controls.run=false; r.step();
   assert.equal(r.p.running,false); assert.equal(r.p.movementState,'walk');
-  assert.ok(r.p.vx<285&&r.p.vx>190); near(r.p.stamina,96);
-  r.advance(.2); near(r.p.vx,190);
+  assert.ok(r.p.vx<200&&r.p.vx>140); near(r.p.stamina,96);
+  r.advance(.2); near(r.p.vx,140);
 });
 
 test('five seconds exhaust a full bar; held Shift cannot re-enter running after recovery',()=>{
   const r=runtime(); r.controls.run=true; r.advance(5);
   assert.equal(r.p.stamina,0); assert.equal(r.p.runExhausted,true); assert.equal(r.p.running,false);
-  r.advance(1); near(r.p.stamina,0); near(r.p.vx,190);
+  r.advance(1); near(r.p.stamina,0); near(r.p.vx,140);
   r.advance(4); near(r.p.stamina,100); assert.equal(r.p.running,false);
-  assert.equal(r.p.runExhausted,true); near(r.p.vx,190);
+  assert.equal(r.p.runExhausted,true); near(r.p.vx,140);
   r.controls.run=false; r.step(); assert.equal(r.p.runExhausted,false);
-  r.controls.run=true; r.advance(.2); assert.equal(r.p.running,true); near(r.p.vx,285);
+  r.controls.run=true; r.advance(.2); assert.equal(r.p.running,true); near(r.p.vx,200);
 });
 
 test('recovery starts one second after the last running frame at 25/s while walking or idle',()=>{
@@ -88,7 +88,7 @@ test('holding Shift idle or blocked does not consume stamina or create forward m
 test('release of all movement keys stops immediately without coasting',()=>{
   const r=runtime(); r.controls.run=true; r.advance(1); const x=r.p.x;
   r.controls.x=0; r.step(); near(r.p.x,x); near(r.p.vx,0); near(r.p.runBlend,0);
-  r.controls.x=1; r.step(); assert.ok(r.p.vx<210,'a fresh movement starts with a smooth transition');
+  r.controls.x=1; r.step(); assert.ok(r.p.vx<150,'a fresh movement starts with a smooth transition');
 });
 
 test('stamina, exhaustion timing and travel agree at 30, 60, 120 and 144 FPS',()=>{
@@ -103,7 +103,7 @@ test('stamina, exhaustion timing and travel agree at 30, 60, 120 and 144 FPS',()
 test('partial-frame exhaustion never grants extra running time or negative stamina',()=>{
   const r=runtime(); r.p.stamina=.2; r.controls.run=true; r.step(.05);
   assert.equal(r.p.stamina,0); assert.equal(r.p.runExhausted,true); assert.equal(r.p.running,false);
-  near(r.p.staminaDelay,.96); assert.ok(r.p.x<100+285*.05);
+  near(r.p.staminaDelay,.96); assert.ok(r.p.x<100+200*.05);
 });
 
 test('pause, dialogue, inventory and death freeze movement and stamina',()=>{

@@ -4,10 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>深渊回响 · 引擎无关实现</title>
+<title>深渊回响</title>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/inventory.css">
 <link rel="stylesheet" href="css/art-direction.css">
+<link rel="preload" href="assets/ui/main-menu/backgrounds/bg_main.png" as="image" fetchpriority="high">
+<link rel="preload" href="assets/ui/loot-frame.png" as="image">
+<link rel="preload" href="assets/ui/inventory-frame.png" as="image">
+<link rel="preload" href="assets/ui/inventory-slot.png" as="image">
+<link rel="preload" href="assets/ui/inventory-slot-hover.png" as="image">
+<link rel="preload" href="assets/ui/inventory-slot-selected.png" as="image">
 </head>
 <body>
 <div id="app">
@@ -59,8 +65,8 @@
 
       <!-- 经典 RPG 式获得提示：不抢焦点、不暂停游戏，图标直接复用背包的点阵资源 -->
       <div class="loot-popup" id="loot-popup" aria-live="polite" aria-atomic="true">
-        <div class="loot-popup-shine" aria-hidden="true"></div>
-        <div class="loot-popup-kicker">获 得 道 具</div>
+        <img class="loot-popup-frame" src="assets/ui/loot-frame.png" width="553" height="191" alt="" aria-hidden="true" draggable="false">
+        <div class="loot-popup-kicker">获得道具</div>
         <div class="loot-popup-body">
           <div class="loot-popup-art" id="loot-popup-icon" aria-hidden="true"></div>
           <div class="loot-popup-copy">
@@ -107,71 +113,50 @@
 
   <!-- ============ 主菜单 ============ -->
   <div class="overlay" id="menu">
-    <div class="panel">
-      <div class="brand"><span class="dot"></span>Crow5 · 零依赖实验</div>
-      <h1>深渊回响</h1>
-      <p class="sub">纯原生 JavaScript 实现的地牢动作 Demo：<em>没有游戏引擎</em>，没有第三方库。手写软件 3D 光栅器，上面叠了一层<em>数据驱动的剧情事件系统</em>。</p>
-
-      <p class="section-title">操作</p>
-      <ul class="keys">
-        <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</li>
-        <li><kbd>J</kbd> 挥砍</li>
-        <li><kbd>Shift</kbd> 按住奔跑（消耗体力）</li>
-        <li><kbd>L</kbd> 原地 / 移动短跳</li>
-        <li><kbd>E</kbd> 交互 / 进门</li>
-        <li><kbd>B</kbd> 背包</li>
-        <li><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd> 对话与选项</li>
-        <li><kbd>Esc</kbd><kbd>R</kbd> 暂停 / 重开本层</li>
-      </ul>
-      <p class="field-note">走路 190、奔跑 285（1.5 倍）。体力上限 100，奔跑每秒消耗 20；停止奔跑 1 秒后，每秒恢复 25。耗尽后恢复至少 20 并松开 Shift，再按住可奔跑。</p>
-
-      <div class="divider"></div>
-
-      <div class="actions">
-        <!-- 主按钮指向剧情第一章；地图没定义时 JS 会把它降级成"开始探索" -->
-        <button class="btn btn-primary" id="btn-story" type="button">进入第一章</button>
-        <div class="btn-row">
-          <button class="btn btn-ghost" id="btn-start" type="button">无尽回廊</button>
-          <button class="btn btn-ghost" id="btn-settings" type="button">设置</button>
-        </div>
+    <nav class="actions" aria-label="主菜单">
+      <!-- 主按钮指向剧情第一章；地图没定义时 JS 会把它降级成"开始探索" -->
+      <button class="btn btn-primary" id="btn-story" type="button">进入第一章</button>
+      <div class="btn-row">
+        <button class="btn btn-ghost" id="btn-start" type="button">无尽回廊</button>
+        <button class="btn btn-ghost" id="btn-settings" type="button">设置</button>
       </div>
-
-      <div class="meta-row">
-        <span>历史最深 <b id="menu-best">0</b> 层</span>
-        <span>累计金币 <b id="menu-coins">0</b></span>
-        <span>剧情进度 <b id="menu-story">0/0</b></span>
-        <span>版本 <b id="menu-version">0.1.0</b></span>
-      </div>
-    </div>
+    </nav>
   </div>
 
   <!-- ============ 随身物证 ============ -->
   <div class="inventory-overlay hidden" id="inventory" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-hidden="true">
     <div class="inventory-frame">
+      <img class="inventory-frame-art" src="assets/ui/inventory-frame.png" width="1774" height="887" alt="" aria-hidden="true" draggable="false">
       <header class="inventory-head">
-        <svg class="inventory-emblem" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M11 9V7a5 5 0 0 1 10 0v2M7 10h18l2 17H5zM7 10l2 8h14l2-8M13 16h6v5h-6zM10 23v4m12-4v4"/></svg>
+        <svg class="inventory-mobile-title-art" viewBox="629 30 520 124" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
         <h2 class="inventory-title" id="inventory-title">随身物品</h2>
         <span class="inventory-place" id="inventory-place">无尽回廊</span>
-        <button class="inventory-close" id="inventory-close" type="button" aria-label="关闭背包">关闭<kbd>Esc</kbd></button>
+        <button class="inventory-close" id="inventory-close" type="button" aria-label="关闭背包（Esc）">
+          <svg class="inventory-mobile-close-art" viewBox="1535 38 110 115" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
+        </button>
       </header>
       <div class="inventory-body">
         <section class="inventory-pack" aria-label="行囊">
-          <div class="inventory-pack-head"><span>行囊</span><span class="inventory-count" id="inventory-count">0 / 8 件</span></div>
+          <svg class="inventory-panel-art inventory-pack-art" viewBox="126 154 958 610" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
+          <div class="inventory-pack-head"><span>行囊</span></div>
           <div class="inventory-grid" id="inventory-grid" role="group" aria-label="物品格"></div>
           <div class="inventory-pack-foot"><span id="inventory-space">已占 0 / 40 格</span><span>随身携带</span></div>
-          <p class="inventory-hint" id="inventory-hint">悬停查看物品 · 点击选中</p>
         </section>
         <aside class="inventory-tip" id="inventory-detail" aria-live="polite" aria-atomic="true" aria-label="物品详情">
-          <div class="inventory-tip-heading"><span class="inventory-tip-type" id="inventory-type">行囊</span><span id="inventory-size"></span></div>
+          <svg class="inventory-panel-art inventory-detail-art" viewBox="1090 154 556 620" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
+          <div class="inventory-tip-heading"><span class="inventory-tip-type" id="inventory-type">行囊</span></div>
           <div class="inventory-tip-art" id="inventory-art" aria-hidden="true"></div>
           <h3 class="inventory-tip-name" id="inventory-name">还没有物品</h3>
-          <p class="inventory-tip-desc" id="inventory-description">调查房间里的东西，线索会留在这里。</p>
-          <p class="inventory-tip-note" id="inventory-note"></p>
-          <p class="inventory-tip-use" id="inventory-use"></p>
+          <div class="inventory-tip-text">
+            <p class="inventory-tip-desc" id="inventory-description">调查房间里的东西，线索会留在这里。</p>
+            <p class="inventory-tip-note" id="inventory-note"></p>
+            <p class="inventory-tip-use" id="inventory-use"></p>
+          </div>
         </aside>
       </div>
       <footer class="inventory-foot">
         <span class="inventory-foot-hint"><kbd>↑↓←→</kbd> 选择 <kbd>Tab</kbd> 切换 <kbd>B</kbd><kbd>Esc</kbd> 返回</span>
+        <span class="inventory-foot-compact">滚动查看 · B / Esc 返回</span>
         <span class="inventory-page" id="inventory-page">尚未收纳物品</span>
       </footer>
     </div>
@@ -276,6 +261,7 @@
 <script src="js/player-rig.js"></script>
 <script src="js/cape.js"></script>
 <script src="js/lights.js"></script>
+<script src="js/blood.js"></script>
 <script src="js/views/props.js"></script>
 <script src="js/views/entities.js"></script>
 <script src="js/views/scene.js"></script>
@@ -283,6 +269,7 @@
 <script src="js/render3d.js"></script>
 <script src="js/world.js"></script>
 <script src="js/map.js"></script>
+<script src="js/breakables.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/portrait.js"></script>

@@ -184,14 +184,14 @@ test('holding Shift runs with stamina use and release eases back to walking', ()
   g.input.down = () => true;
   for (let i = 0; i < 12; i++) advance(G, g);
   assert.equal(g.player.movementState, 'run');
-  assert.ok(Math.abs(g.player.vx - 285) < 1e-6);
+  assert.ok(Math.abs(g.player.vx - 200) < 1e-6);
   assert.ok(g.player.stamina < 100);
   assert.equal(g.player.invuln, 0);
   g.input.down = () => false;
   advance(G, g);
   assert.equal(g.player.movementState, 'walk');
   for (let i = 0; i < 12; i++) advance(G, g);
-  assert.ok(Math.abs(g.player.vx - 190) < 1e-6);
+  assert.ok(Math.abs(g.player.vx - 140) < 1e-6);
 });
 
 test('terrain rejects walls, void, and solid props on emission and drift', () => {

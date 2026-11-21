@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>场景道具精修预览 · 深渊回响</title>
+<style>
+  :root { color-scheme: dark; --ink:#efe6cf; --muted:#b3bca7; --line:#68785d; --gold:#dec28d; }
+  * { box-sizing:border-box; }
+  html,body { min-height:100%; margin:0; background:#0c1413; color:var(--ink); font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif; }
+  body { padding:30px clamp(16px,3vw,48px) 38px; background:radial-gradient(ellipse at 50% 0,#29392e 0,transparent 58%),#0c1413; }
+  main { width:min(1480px,100%); margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:end; gap:24px; margin-bottom:20px; }
+  .eyebrow { color:#d7c58e; font-size:11px; letter-spacing:.2em; text-transform:uppercase; }
+  h1 { margin:5px 0 4px; font-size:clamp(22px,3vw,32px); letter-spacing:.06em; }
+  .intro { margin:0; color:var(--muted); max-width:780px; }
+  .view-tag { flex:none; color:#dfd6b7; border:1px solid #9ba87c66; background:#223329cc; padding:8px 12px; border-radius:3px; font-size:12px; }
+  .compare { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .panel { min-width:0; border:1px solid #8090718a; background:linear-gradient(150deg,#29382f,#172420 72%); box-shadow:0 16px 36px #0006,inset 0 1px #e4e0c518; padding:10px; }
+  .panel.proposed { border-color:#c6b47e; box-shadow:0 0 0 1px #c6b47e30,0 16px 36px #0007,inset 0 1px #f0d89c20; }
+  .panel-head { min-height:52px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:2px 8px 9px; }
+  .panel-title { margin:0; font-size:16px; letter-spacing:.08em; }
+  .panel-sub { color:var(--muted); font-size:11px; }
+  .badge { flex:none; border:1px solid #73816c; padding:3px 8px; color:#d6d8be; font-size:10px; letter-spacing:.08em; }
+  .proposed .badge { color:#f0d999; border-color:#b99d5b; }
+  .scene { position:relative; width:100%; aspect-ratio:16/9; overflow:hidden; background:#070b0b; border:1px solid #080d0b; }
+  iframe { display:block; width:100%; height:100%; border:0; background:#070b0b; }
+  .loading { position:absolute; inset:0; display:grid; place-items:center; color:#e3d7b0; background:#0b1210; letter-spacing:.08em; }
+  .loading[hidden] { display:none; }
+  .legend { display:flex; flex-wrap:wrap; gap:7px; margin:10px 6px 2px; }
+  .legend span { padding:3px 7px; border:1px solid #75806b66; color:#c2c8ad; font-size:10px; }
+  .proposed .legend span { color:#e3d2a4; border-color:#a9925b77; }
+  .details-head { margin:24px 0 10px; display:flex; align-items:baseline; justify-content:space-between; gap:16px; }
+  .details-head h2 { margin:0; font-size:16px; letter-spacing:.1em; }
+  .details-head p { margin:0; color:var(--muted); font-size:11px; }
+  .details { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .detail-card { min-width:0; border:1px solid #73806980; background:#19251f; padding:8px; }
+  .detail-card h3 { margin:0 0 7px; color:#e4d29c; font-size:12px; letter-spacing:.08em; }
+  .detail-pair { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+  .detail-sample { min-width:0; border:1px solid #415047; background:#080e0c; }
+  .detail-sample.proposed { border-color:#aa945d; }
+  .detail-sample canvas { display:block; width:100%; aspect-ratio:16/10; image-rendering:pixelated; }
+  .detail-sample span { display:block; padding:2px 5px; color:#aeb9a7; font-size:9px; }
+  .detail-sample.proposed span { color:#e1cf9e; }
+  .notes { margin-top:16px; display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .note { padding:12px 14px; border-left:2px solid #b6a06b; background:#18241fbb; }
+  .note b { display:block; margin-bottom:3px; color:#e6d29a; font-size:12px; }
+  .note span { color:#b5bda8; font-size:11px; }
+  .status { min-height:21px; margin:12px 2px 0; color:#c2c4ab; font-size:11px; }
+  .status.error { color:#f0a797; }
+  @media(max-width:900px) { body{padding:20px 12px;} header{display:block;} .view-tag{display:inline-block;margin-top:10px;} .compare{grid-template-columns:1fr;} .notes{grid-template-columns:1fr;} .details{grid-template-columns:repeat(2,minmax(0,1fr));} .panel-head{min-height:44px;} }
+  @media(max-width:460px) { .details-head{display:block;} .details-head p{margin-top:4px;} .details{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="eyebrow">DEPTH & MATERIAL STUDY</div>
+      <h1>场景道具建模精修预览</h1>
+      <p class="intro">同一套游戏场景、机位、光照与道具摆位。左侧保留应用前的模型快照，右侧展示已应用到正式游戏的精修模型。两侧沿用相同的机位、光照与道具摆位。</p>
+    </div>
+    <div class="view-tag">实时 3D 渲染 · 原场景素材 · 同机位对照</div>
+  </header>
+
+  <section class="compare" aria-label="道具模型前后对比">
+    <article class="panel">
+      <div class="panel-head"><div><h2 class="panel-title">应用前</h2><div class="panel-sub">现有几何与现有配色</div></div><span class="badge">BEFORE</span></div>
+      <div class="scene"><iframe id="before" title="应用前场景道具模型"></iframe><div class="loading" id="loading-before">正在载入原场景…</div></div>
+      <div class="legend"><span>原始轮廓</span><span>基础材质</span><span>当前细节密度</span></div>
+    </article>
+    <article class="panel proposed">
+      <div class="panel-head"><div><h2 class="panel-title">已应用的精修模型</h2><div class="panel-sub">结构、连接件与材质分区加强</div></div><span class="badge">APPLIED</span></div>
+      <div class="scene"><iframe id="after" title="已应用的精修场景道具模型"></iframe><div class="loading" id="loading-after">正在构建精修预览…</div></div>
+      <div class="legend"><span>木作拼接</span><span>黄铜连接件</span><span>石材雕饰</span><span>灯罩结构</span></div>
+    </article>
+  </section>
+
+  <div class="details-head"><h2>关键物件细节</h2><p>从同一帧 3D 画面裁切放大，便于检查像素级模型变化</p></div>
+  <section class="details" aria-label="重点物件细节放大对比">
+    <article class="detail-card" data-kind="desk"><h3>书桌 · 拼板与抽屉</h3><div class="detail-pair"><div class="detail-sample"><canvas></canvas><span>应用前</span></div><div class="detail-sample proposed"><canvas></canvas><span>已应用</span></div></div></article>
+    <article class="detail-card" data-kind="crate"><h3>木箱 · 包角与木纹</h3><div class="detail-pair"><div class="detail-sample"><canvas></canvas><span>应用前</span></div><div class="detail-sample proposed"><canvas></canvas><span>已应用</span></div></div></article>
+    <article class="detail-card" data-kind="shelf"><h3>书架 · 框架与书脊</h3><div class="detail-pair"><div class="detail-sample"><canvas></canvas><span>应用前</span></div><div class="detail-sample proposed"><canvas></canvas><span>已应用</span></div></div></article>
+    <article class="detail-card" data-kind="lamp"><h3>立灯 · 灯笼结构</h3><div class="detail-pair"><div class="detail-sample"><canvas></canvas><span>应用前</span></div><div class="detail-sample proposed"><canvas></canvas><span>已应用</span></div></div></article>
+  </section>
+
+  <section class="notes" aria-label="精修内容">
+    <div class="note"><b>家具木作</b><span>书桌加入抽屉、榫接边沿与小型铜件；书架强化立柱、层板沿和书脊变化。</span></div>
+    <div class="note"><b>储物与灯具</b><span>箱桶增加包角、箍带、木板缝和塞木；立灯增加灯笼框、顶盖与暖色灯芯层次。</span></div>
+    <div class="note"><b>石作与门</b><span>石柱、祭坛和石碑补出基座、压顶及浅浮雕；木门增加分板、横撑与铰链细节。</span></div>
+  </section>
+  <p class="status" id="status" role="status">预览使用游戏现有的低分辨率 3D 像素渲染管线。比较时请留意远景尺寸下仍能读出的轮廓与细节。</p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var status = document.getElementById('status');
+  var propsData = [
+    { kind:'barrel', at:[3,5], tw:.82, th:.82 },
+    { kind:'crate', at:[6,5], tw:.84, th:.84 },
+    { kind:'desk', at:[9,5], tw:1, th:.72, rot:.08 },
+    { kind:'shelf', at:[12,5], tw:1, th:.56 },
+    { kind:'lamp', at:[15,5], tw:.42, th:.42, solid:false, lit:true },
+    { kind:'pillar', at:[3,8], tw:.74, th:.74 },
+    { kind:'altar', at:[6,8], tw:.9, th:.9 },
+    { kind:'stele', at:[9,8], tw:.68, th:.68 },
+    { kind:'door', at:[13,8], tw:1, th:.48, rot:0 }
+  ];
+  var sceneMap = {
+    name:'道具样机室', floor:1, seed:8128, light:.84, showPortal:false, spawn:[9,10],
+    tiles:[
+      '##################',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '#AAAAAAAAAAAAAAAA#',
+      '##################'
+    ], props:propsData
+  };
+
+  function createFrameSource(source, enhanced) {
+    // Freeze game simulation in both frames; rendering and resize still use the real game code.
+    var freeze='<script>window.requestAnimationFrame=function(){return 0;};<'+'/script>';
+    source=source.replace('<head>','<head><base href="../">'+freeze);
+    if(!enhanced)source=source.replace('src="js/views/props.js"','src="test/fixtures/props-before-detail.js"');
+    return source;
+  }
+
+  function setupFrame(frame, source) {
+    return new Promise(function(resolve,reject){
+      frame.addEventListener('load',function(){
+        try {
+          var w=frame.contentWindow,tries=0;
+          function boot(){
+            if(!w.G||!w.G.Game||!w.G.Game.canvas){if(tries++<100)return setTimeout(boot,50);return reject(new Error('游戏初始化超时'));}
+            try {
+              var G=w.G,Game=G.Game;
+              G.Story.clear();
+              var mapDef=w.JSON.parse(JSON.stringify(sceneMap));
+              var parsed=G.Map.define('preview.props',mapDef,true);
+              if(!parsed||!parsed.spawn)throw new Error('样机房地图定义失败：spawn='+JSON.stringify(parsed&&parsed.spawn)+' errors='+G.Map.errors().join('；'));
+              if(!Game.loadMap('preview.props',{fullHp:true}))throw new Error('样机房地图加载失败：'+G.Map.errors().join('；'));
+              Game.enemies.length=0; Game.bullets.length=0; Game.pickups.length=0;
+              Game.mode=null; Game.state='playing'; Game.time=3;
+              Game.player.x=9.5*G.TILE; Game.player.y=10.2*G.TILE;
+              Game.player.dirX=0; Game.player.dirY=-1;
+              G.Camera.snapTo(Game.player.x,Game.player.y,Game.world);
+              G.Render3D.snap(Game.player.x,Game.player.y);
+              G.Render3D.setQuality('fine');
+              G.Lights.reset();
+              Game.syncHudMode();
+              w.document.getElementById('menu').classList.add('hidden');
+              w.document.getElementById('hud').classList.remove('hidden');
+              w.document.getElementById('toast').classList.remove('show');
+              Game.resize();
+              G.Render3D.snap(Game.player.x,Game.player.y);
+              Game.render(1/60);
+              w.addEventListener('resize',function(){
+                Game.time=3; Game.render(1/60);
+                if(document.querySelectorAll('iframe[data-ready]').length===2)captureDetails();
+              });
+              requestAnimationFrame(function(){
+                try { Game.render(1/60); frame.dataset.ready='true'; frame.parentElement.querySelector('.loading').hidden=true; resolve(); }
+                catch(error){reject(error);}
+              });
+            } catch(error){reject(error);}
+          }
+          boot();
+        } catch(error){reject(error);}
+      },{once:true});
+      frame.srcdoc=source;
+    });
+  }
+
+  function captureDetail(frame, card, side) {
+    var w=frame.contentWindow, game=w.G.Game, G=w.G;
+    game.time=3; game.render(1/60);
+    var p=game.world.props.find(function(item){return item.kind===card.dataset.kind;});
+    if(!p)return;
+    var size=G.Views.props.propSize(p), points=[];
+    var top=size.h+(p.kind==='lamp'?19:p.kind==='desk'?21:6);
+    for(var xx of [-1,1])for(var yy of [-1,1])for(var zz of [0,1]) {
+      var point=G.Render3D.project(p.x+xx*size.sx*.58,p.y+yy*size.sy*.58,zz*top);
+      points.push({x:point.x*game.canvas.width/G.Render3D.SW,y:point.y*game.canvas.height/G.Render3D.SH});
+    }
+    var minX=Math.min.apply(null,points.map(function(q){return q.x;}));
+    var maxX=Math.max.apply(null,points.map(function(q){return q.x;}));
+    var minY=Math.min.apply(null,points.map(function(q){return q.y;}));
+    var maxY=Math.max.apply(null,points.map(function(q){return q.y;}));
+    var cropW=Math.max(78,(maxX-minX)*1.7,(maxY-minY)*16/10*1.24), cropH=cropW*10/16;
+    var cx=(minX+maxX)*.5, cy=(minY+maxY)*.5;
+    var sx=Math.max(0,Math.min(game.canvas.width-cropW,cx-cropW*.5));
+    var sy=Math.max(0,Math.min(game.canvas.height-cropH,cy-cropH*.5));
+    cropW=Math.min(cropW,game.canvas.width-sx); cropH=Math.min(cropH,game.canvas.height-sy);
+    var canvas=card.querySelectorAll('canvas')[side], ctx=canvas.getContext('2d');
+    canvas.width=320; canvas.height=200; ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(game.canvas,sx,sy,cropW,cropH,0,0,canvas.width,canvas.height);
+  }
+
+  function captureDetails() {
+    var before=document.getElementById('before'),after=document.getElementById('after');
+    Array.from(document.querySelectorAll('.detail-card')).forEach(function(card){
+      captureDetail(before,card,0); captureDetail(after,card,1);
+    });
+  }
+
+  fetch('../index.html').then(function(response){if(!response.ok)throw new Error('无法读取游戏首页');return response.text();})
+    .then(function(source){
+      return Promise.all([
+        setupFrame(document.getElementById('before'),createFrameSource(source,false)),
+        setupFrame(document.getElementById('after'),createFrameSource(source,true))
+      ]);
+    })
+    .then(function(){captureDetails();document.body.dataset.ready='true';status.textContent='两侧已就绪。右侧使用正式游戏的精修模型，左侧使用精修前快照；碰撞范围、道具位置与场景光照一致。';})
+    .catch(function(error){status.textContent='预览载入失败：'+(error.stack||error.message)+'。请通过项目静态服务器以 HTTP 打开此页。';status.classList.add('error');console.error(error);});
+})();
+</script>
+</body>
+</html>

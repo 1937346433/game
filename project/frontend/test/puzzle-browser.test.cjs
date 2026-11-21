@@ -66,6 +66,11 @@ async function main() {
     await command('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
     await evaluate('step(1)');
   }
+  // 按世界距离走测试路线，使解谜导航与移动速度参数解耦。
+  async function walk(code, distance) {
+    const speed = await evaluate('G.Game.player.speed');
+    await press(code, Math.round(distance / speed * 60));
+  }
   async function load(method = 'Page.navigate') {
     await command(method, method === 'Page.navigate' ? { url } : {});
     await wait('window.G && G.Game && G.Game.mode && G.Game.world && G.Game.state === "playing"');
@@ -234,8 +239,8 @@ async function main() {
     assert.equal(await evaluate('document.querySelectorAll("#stage").length'), 1);
     assert.deepEqual(await evaluate('G.Map.errors()'), []);
     const sharedStyles = await evaluate('Array.from(document.styleSheets).map(s=>s.href && new URL(s.href).pathname).filter(Boolean)');
-    assert.equal(await evaluate('G.Game.player.speed'), 190);
-    await press('KeyW', 90);
+    assert.equal(await evaluate('G.Game.player.speed'), 140);
+    await walk('KeyW', 285);
     await includes('#prompt', '检查机关门');
     await focusedHint('检查机关门');
     await screenshot('focused');
@@ -245,13 +250,13 @@ async function main() {
     await includes('#dlg-text', '电源未接通');
     await screenshot('dialogue');
     const frozenPose = await pose();
-    await press('KeyS', 15);
+    await walk('KeyS', 47.5);
     assert.deepEqual(await pose(), frozenPose);
     await closePanel();
-    await press('KeyS', 25); await press('KeyA', 20); await press('KeyE');
+    await walk('KeyS', 79.166667); await walk('KeyA', 63.333333); await press('KeyE');
     await evaluate('step(180)'); await includes('#dlg-text', '481'); await closePanel();
     await evaluate('step(15)'); await focusedHint('查看便签'); await includes('#prompt-status', '已阅读');
-    await press('KeyD', 50); await press('KeyW', 9); await press('KeyE');
+    await walk('KeyD', 158.333333); await walk('KeyW', 28.5); await press('KeyE');
     await includes('#map-text', '器材间');
     await press('KeyN'); await choice('桌上的便签'); await evaluate('step(180)');
     await includes('#dlg-text', '481'); await closePanel();
@@ -265,7 +270,7 @@ async function main() {
     const checkpoint = await evaluate(`localStorage.getItem('${manualKey}')`);
     await includes('#checkpoint-info', '器材间');
     await click('#btn-resume');
-    await press('KeyW', 13); await press('KeyE');
+    await walk('KeyW', 41.166667); await press('KeyE');
     await includes('#loot-popup-name', '铜钥匙');
     assert.equal(await evaluate('document.querySelector("#loot-popup").classList.contains("show")'), true);
     await evaluate('step(2)'); await includes('#prompt-status', '已取走');
@@ -275,9 +280,9 @@ async function main() {
     assert.ok(await evaluate('document.querySelector("#inventory-art canvas") !== null'));
     await screenshot('inventory');
     const inventoryPose = await pose();
-    await press('KeyS', 15); assert.deepEqual(await pose(), inventoryPose);
+    await walk('KeyS', 47.5); assert.deepEqual(await pose(), inventoryPose);
     await closePanel();
-    await press('KeyA', 20); await focusedHint('操作供电开关'); await screenshot('low-light'); await press('KeyE');
+    await walk('KeyA', 63.333333); await focusedHint('操作供电开关'); await screenshot('low-light'); await press('KeyE');
     await includes('#dlg-text', '供电：已切断');
     const darkCount = await evaluate('G.Lights.activeCount()');
     const darkLamp = await lampBrightness();
@@ -288,19 +293,19 @@ async function main() {
     await choice('切断电源'); await evaluate('step(1)');
     assert.equal(await lamp(), false);
     await choice('接通电源'); await closePanel();
-    await press('KeyD', 20); await press('KeyS', 20); await press('KeyE');
+    await walk('KeyD', 63.333333); await walk('KeyS', 63.333333); await press('KeyE');
     await includes('#map-text', '测试房');
     assert.equal(await lamp(), true);
-    await press('KeyA', 20); await press('KeyW', 15); await press('KeyE');
+    await walk('KeyA', 63.333333); await walk('KeyW', 47.5); await press('KeyE');
     await choice('使用铜钥匙');
     await evaluate('document.querySelector("#dlg-input").value="111"');
     await choice('尝试开门'); await includes('#dlg-text', '密码不正确');
     const inputPose = await pose();
-    await press('KeyW', 10); assert.deepEqual(await pose(), inputPose);
+    await walk('KeyW', 31.666667); assert.deepEqual(await pose(), inputPose);
     await evaluate('document.querySelector("#dlg-input").value="481"');
     await press('Enter');
     await includes('#toast', '机关门已打开');
-    await press('KeyW', 26); await includes('#toast', '抵达测试终点');
+    await walk('KeyW', 82.333333); await includes('#toast', '抵达测试终点');
     passed('The native loot popup, grid inventory and dialogue choices complete the power/key/password puzzle');
 
     await press('Escape'); await click('#load-checkpoint'); await evaluate('step(1)');
@@ -320,7 +325,7 @@ async function main() {
     assert.deepEqual(rolledBack.solved, []);
     assert.equal(rolledBack.switches.power, false);
     assert.equal(rolledBack.completed, false);
-    await press('KeyS', 7); await press('KeyE');
+    await walk('KeyS', 22.166667); await press('KeyE');
     await includes('#map-text', '测试房');
     assert.equal(await evaluate('G.Game.world.props.find(p => p.label === "机关门").solidNow'), true);
     passed('Native pause-menu checkpoints restore room, position, inventory, gate, lights and clue history');
@@ -330,15 +335,15 @@ async function main() {
     await press('Escape'); await click('#load-checkpoint'); await includes('#toast', '当前进度已保留');
     assert.deepEqual(await pose(), beforeCorrupt);
     await evaluate(`localStorage.setItem('${manualKey}', ${JSON.stringify(checkpoint)})`);
-    await click('#load-checkpoint'); await press('KeyW', 5);
+    await click('#load-checkpoint'); await walk('KeyW', 15.833333);
     const resumePose = await pose();
     await load('Page.reload'); await includes('#map-text', '器材间');
     assert.deepEqual(await pose(), resumePose);
-    await press('KeyW', 8); await press('KeyE'); await includes('#loot-popup-name', '铜钥匙');
+    await walk('KeyW', 25.333333); await press('KeyE'); await includes('#loot-popup-name', '铜钥匙');
     passed('Corrupt checkpoints preserve play; automatic saves and pickup rollback remain compatible');
 
     // Effects and movement are exercised through production input/update, not a test simulation.
-    await press('KeyS', 6);
+    await walk('KeyS', 19);
     await press('KeyL', 1);
     assert.ok(await evaluate('G.Game.player.z') > 0);
     await evaluate('step(45)');
@@ -346,7 +351,7 @@ async function main() {
     await press('KeyJ', 1);
     assert.ok(await evaluate('G.Game.player.attacking') > 0);
     await evaluate('step(30)');
-    await press('KeyS', 10);
+    await walk('KeyS', 31.666667);
     assert.ok(await evaluate('G.FootDust.items().length') > 0);
     const stationaryPose = await pose();
     await press('ShiftLeft', 15);
@@ -357,7 +362,7 @@ async function main() {
     await evaluate(`G.Game.mode.persist();localStorage.setItem('${autoKey}', JSON.stringify({version:1, clues:['note'], items:['key'], solved:['door'], room:'puzzle.lab'}))`);
     await load('Page.reload');
     assert.equal(await lamp(), false);
-    await press('KeyW', 50); await includes('#toast', '抵达测试终点');
+    await walk('KeyW', 158.333333); await includes('#toast', '抵达测试终点');
     const upgraded = await evaluate(`JSON.parse(localStorage.getItem('${autoKey}'))`);
     assert.equal(upgraded.snapshot.version, 2);
     assert.deepEqual(upgraded.snapshot.solved, ['door']);
@@ -369,7 +374,7 @@ async function main() {
     // Native save failures must be visible in pause, and must not cause per-frame retries.
     await evaluate('window.failedWrites=0; Storage.prototype.setItem=function(){failedWrites++; throw new Error("quota exceeded");}');
     await press('Escape'); await click('#save-checkpoint'); await includes('#toast', '保存未成功');
-    await click('#btn-resume'); await press('KeyS', 1); await evaluate('step(120)');
+    await click('#btn-resume'); await walk('KeyS', 3.166667); await evaluate('step(120)');
     assert.ok(await evaluate('failedWrites') <= 5);
     await load('Page.reload');
     await press('Escape'); await click('#lab-tools'); await choice('重置测试房和检查点');
@@ -469,11 +474,11 @@ async function main() {
     assert.equal((await staminaRing()).visibility, 'hidden', 'Idle Shift does not display a full ring');
     const startMove = await pose();
     await press('KeyD', 60);
-    assert.ok(Math.abs((await pose()).x-startMove.x-190)<.01);
+    assert.ok(Math.abs((await pose()).x-startMove.x-140)<.01);
     await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'KeyD',key:'d',windowsVirtualKeyCode:68});
     await command('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
     await evaluate('step(60)');
-    assert.ok(Math.abs(await evaluate('G.Game.player.vx')-285)<.01);
+    assert.ok(Math.abs(await evaluate('G.Game.player.vx')-200)<.01);
     assert.ok(Math.abs(await evaluate('G.Game.player.stamina')-80)<.01);
     assert.equal(await evaluate('G.Game.player.invuln'),0);
     assert.equal(await evaluate('document.querySelector("#hud-health").textContent.trim()'), '');
@@ -490,7 +495,7 @@ async function main() {
     assert.equal(await evaluate('getComputedStyle(document.querySelector("#stamina-fill")).opacity'), '0');
     await screenshot('stamina-empty');
     await evaluate('step(120)');
-    assert.ok(Math.abs(await evaluate('G.Game.player.vx')-190)<.01);
+    assert.ok(Math.abs(await evaluate('G.Game.player.vx')-140)<.01);
     assert.ok(Math.abs(await evaluate('G.Game.player.stamina')-25)<.01);
     assert.equal(await evaluate('document.querySelector("#stamina-ring").classList.contains("exhausted")'), true);
     await command('Input.dispatchKeyEvent',{type:'keyUp',code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16});
@@ -517,7 +522,7 @@ async function main() {
     await evaluate('G.Story.stop(G.Game);G.Input.clear();G.Game.loadMap("ch1.hall")');
     assert.equal(await evaluate('G.Game.player.stamina'),beforeDialogueStamina);
     assert.equal(await evaluate('G.Game.player.running'),false);
-    passed('Held Shift runs at 1.5x speed, stamina exhausts and recovers without auto-restarting, and modal UI freezes resources');
+    passed('Walking reaches 140 and held Shift reaches 200; stamina exhausts and recovers without auto-restarting, and modal UI freezes resources');
 
     await evaluate('G.Story.clear();G.Game.enemies=[];step(1)');
     assert.equal((await staminaRing()).visibility, 'visible');

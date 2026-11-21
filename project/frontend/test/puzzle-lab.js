@@ -30,7 +30,7 @@
   function item(id) {
     var spec = definition.items[id];
     return { id: id, name: spec.name, description: spec.text, note: spec.note || '',
-      type: '任务物品', tier: 'quest', icon: spec.icon || 'key', w: spec.w || 1, h: spec.h || 2 };
+      type: '任务物品', tier: 'quest', icon: spec.icon || 'key' };
   }
   function syncWorld() {
     rooms[game.world.mapId].bindings.forEach(function (binding) {

@@ -68,9 +68,205 @@
     }
   }
 
+  /* 近景可读的结构细节。它们直接落在现有道具表面上，使用同一真实光照与深度缓冲；
+     只增加外观几何，不改变道具尺寸、碰撞、交互锚点或地图数据。 */
+  function drawJoineryDetails(p, s) {
+    var x = p.x, y = p.y;
+    var yaw = p.rot || (p.kind === 'stele' ? 0.785398 : p.kind === 'barrel' ? 0.3927 : 0);
+    var goldR = G.clamp(Math.round(s.cr * 1.3 + 20), 24, 230);
+    var goldG = G.clamp(Math.round(s.cg * 1.14 + 25), 24, 230);
+    var goldB = G.clamp(Math.round(s.cb * 0.78 + 12), 24, 230);
+
+    function local(lx, ly, z, sx, sy, h, r, g, b, boost) {
+      P.localBox(x, y, yaw, lx, ly, z, sx, sy, h, r, g, b, boost || 1);
+    }
+    function stud(lx, ly, z, size) {
+      local(lx, ly, z, size, size, 1.2, goldR, goldG, goldB, 1.12);
+    }
+    function frontPatch(lx, ly, z, width, height, r, g, b) {
+      var left = P.localToWorld(x, y, yaw, lx - width * 0.5, ly);
+      var right = P.localToWorld(x, y, yaw, lx + width * 0.5, ly);
+      P.face(-Math.sin(yaw), Math.cos(yaw), 0, r, g, b,
+        right.x, right.y, z, left.x, left.y, z,
+        left.x, left.y, z + height, right.x, right.y, z + height);
+    }
+
+    switch (p.kind) {
+      case 'desk': {
+        var front = s.sy * 0.51;
+        // 抽屉面、压条、双侧桌腿与榫接端头。
+        local(0, front, s.h * 0.63, s.sx * 0.55, 1.25, 2.2,
+          s.cr * 0.66, s.cg * 0.63, s.cb * 0.58, 1.06);
+        local(0, front + 0.82, s.h * 0.64, 5, 1, 1.3, goldR, goldG, goldB, 1.1);
+        for (var side = -1; side <= 1; side += 2) {
+          stud(side * s.sx * 0.28, front + 1.35, s.h * 0.65, 1.45);
+          local(side * s.sx * 0.475, 0, s.h * 0.16, 1.5, s.sy * 0.84, 2.2,
+            s.cr * 0.72, s.cg * 0.66, s.cb * 0.58, 1);
+        }
+        // 桌面前后沿的窄拼板，让厚桌板在像素尺寸下仍保有层次。
+        local(0, -s.sy * 0.32, s.h + 3.2, s.sx * 0.68, 0.75, 0.75,
+          184, 143, 91, 1.03);
+        local(0, s.sy * 0.32, s.h + 3.2, s.sx * 0.68, 0.75, 0.75,
+          184, 143, 91, 1.03);
+        break;
+      }
+      case 'crate': {
+        var crateFront = s.sy * 0.51;
+        // 前板浅分区与四角包件，铆钉保持为稳定的大像素点。
+        local(0, crateFront, s.h * 0.53, s.sx * 0.58, 0.85, s.h * 0.3,
+          s.cr * 0.82, s.cg * 0.72, s.cb * 0.56, 1.03);
+        for (var cornerX = -1; cornerX <= 1; cornerX += 2) {
+          for (var cornerZ = 0; cornerZ <= 1; cornerZ++) {
+            local(cornerX * s.sx * 0.44, crateFront + 0.55,
+              cornerZ ? s.h * 0.82 : s.h * 0.16, 3.2, 0.9, s.h * 0.22,
+              goldR * 0.84, goldG * 0.78, goldB * 0.62, 1.1);
+            stud(cornerX * s.sx * 0.44, crateFront + 1.1,
+              cornerZ ? s.h * 0.91 : s.h * 0.23, 1.25);
+          }
+        }
+        local(0, 0, s.h - 1.1, s.sx * 0.72, s.sy * 0.72, 1.1,
+          s.cr * 1.08, s.cg * 1.02, s.cb * 0.92, 1.08);
+        break;
+      }
+      case 'barrel': {
+        // 三道旧黄铜箍和可辨识的桶塞；桶板纹理顺着八棱桶身排列。
+        var hoopLevels = [0.18, 0.48, 0.78];
+        for (var hoop = 0; hoop < hoopLevels.length; hoop++) {
+          P.octagonal(x, y, s.h * hoopLevels[hoop], s.sx * 0.55, s.sy * 0.55,
+            1.25, 1.015, 1.015, yaw, goldR * 0.73, goldG * 0.68,
+            goldB * 0.57, true);
+        }
+        P.octagonal(x, y, s.h + 1.5, 2.5, 2.5, 1.2, 1, 1, yaw, 105, 72, 45, true);
+        for (var stave = 0; stave < 8; stave++) {
+          var staveAngle = yaw + stave * Math.PI / 4;
+          var staveRadius = Math.min(s.sx, s.sy) * 0.405;
+          P.localBox(x, y, staveAngle, staveRadius, 0, s.h * 0.2,
+            0.72, s.sy * 0.15, s.h * 0.6,
+            s.cr * 0.63, s.cg * 0.57, s.cb * 0.49, 1.02);
+        }
+        break;
+      }
+      case 'shelf': {
+        // 侧立柱、层板前沿与书脊压线，把原有书格明确成木框结构。
+        for (var post = -1; post <= 1; post += 2) {
+          local(post * s.sx * 0.44, s.sy * 0.06, 0,
+            s.sx * 0.075, s.sy * 0.13, s.h + 1,
+            s.cr * 0.84, s.cg * 0.78, s.cb * 0.67, 1.05);
+        }
+        for (var level = 1; level <= 3; level++) {
+          var shelfZ = s.h * level / 3;
+          local(0, s.sy * 0.36, shelfZ, s.sx * 0.95, 1.15, 1.2,
+            s.cr * 1.08, s.cg * 1.02, s.cb * 0.9, 1.1);
+          var bookZ = shelfZ - s.h / 3 + 2, bookFront = 0.4 + s.sy * 0.31;
+          // 书脊条纹贴在现有书本上，每条只提交一面，避免薄盒浪费四个侧面。
+          for (var book = 0; book < 4; book++) {
+            var bookX = (book - 1.5) * s.sx * 0.19;
+            frontPatch(bookX, bookFront + 0.04, bookZ,
+              s.sx * 0.055, s.h * 0.12,
+              book % 2 ? 152 : 190, book % 2 ? 118 : 142,
+              book % 2 ? 77 : 92);
+            frontPatch(bookX, bookFront + 0.08, bookZ + s.h * 0.07 + 0.8,
+              s.sx * 0.037, 1.1, goldR * 0.8, goldG * 0.76, goldB * 0.67);
+          }
+        }
+        local(0, s.sy * 0.13, s.h - 1, s.sx * 1.04, s.sy * 0.16, 2.3,
+          s.cr * 1.12, s.cg * 1.04, s.cb * 0.86, 1.12);
+        break;
+      }
+      case 'lamp': {
+        // 矮灯座、承托环、灯笼框和顶盖。灯芯仍与原灯头光源同高。
+        P.box(x, y, 3, s.sx * 1.7, s.sy * 1.7, 2, 0, 72, 63, 43, 1.08);
+        P.box(x, y, s.h * 0.56, s.sx * 0.55, s.sy * 0.55, 2, 0,
+          goldR * 0.75, goldG * 0.68, goldB * 0.54, 1.12);
+        for (var frameX = -1; frameX <= 1; frameX += 2) {
+          for (var frameY = -1; frameY <= 1; frameY += 2) {
+            P.localBox(x, y, 0, frameX * s.sx * 0.53, frameY * s.sy * 0.53,
+              s.h + 3, 0.8, 0.8, 9, 107, 81, 48, 1.12);
+          }
+        }
+        P.box(x, y, s.h + 13, s.sx * 1.55, s.sy * 1.55, 2, 0,
+          goldR * 0.82, goldG * 0.76, goldB * 0.63, 1.12);
+        P.box(x, y, s.h + 16, s.sx * 1.12, s.sy * 1.12, 2.4, 0,
+          105, 75, 43, 1.08);
+        var lampOn = p.lit !== false;
+        P.emissive(lampOn);
+        P.octagonal(x, y, s.h + 5, s.sx * 0.32, s.sy * 0.32, 7,
+          0.8, 1, 0, lampOn ? 239 : 68, lampOn ? 173 : 61, lampOn ? 82 : 49, true);
+        P.emissive(false);
+        break;
+      }
+      case 'pillar': {
+        // 基座/柱头的分节压边与竖向凹槽，仍保留原石柱的宽轮廓。
+        var ringLevels = [5, s.h * 0.18, s.h * 0.8, s.h - 4];
+        for (var ring = 0; ring < ringLevels.length; ring++) {
+          P.octagonal(x, y, ringLevels[ring], s.sx * 0.54, s.sy * 0.54,
+            2.2, 1.08, 1.08, yaw, 166, 153, 119, true);
+        }
+        for (var flute = 0; flute < 8; flute++) {
+          var fluteAngle = yaw + flute * Math.PI / 4;
+          var fluteRadius = Math.min(s.sx, s.sy) * 0.39;
+          P.localBox(x, y, fluteAngle, fluteRadius, 0, 9,
+            0.8, 1.3, s.h - 18, 194, 191, 164, 1.08);
+        }
+        break;
+      }
+      case 'altar': {
+        // 祭台顶部加压沿、碗沿与低调石饰点，增强可触摸的石作厚度。
+        P.box(x, y, s.h - 1, s.sx * 1.04, s.sy * 1.04, 2.4, yaw,
+          168, 158, 130, 1.08);
+        P.box(x, y, s.h * 1.58, s.sx * 0.82, s.sy * 0.82, 2, yaw,
+          goldR * 0.85, goldG * 0.78, goldB * 0.62, 1.1);
+        P.octagonal(x, y, s.h * 1.6 + 2.1, s.sx * 0.19, s.sy * 0.19,
+          1.2, 0.86, 1, yaw, 143, 82, 64, true);
+        for (var altarCorner = -1; altarCorner <= 1; altarCorner += 2) {
+          stud(altarCorner * s.sx * 0.37, altarCorner * s.sy * 0.37, s.h - 1, 1.8);
+        }
+        break;
+      }
+      case 'stele': {
+        // 碑座压边与浅刻符号用凹色而非发光贴纸表达。
+        P.box(x, y, 0, s.sx * 1.18, s.sy * 1.18, 3, yaw,
+          116, 126, 108, 1.08);
+        P.box(x, y, s.h + 3, s.sx * 1.29, s.sy * 1.29, 2, yaw,
+          177, 166, 134, 1.12);
+        for (var glyph = 0; glyph < 5; glyph++) {
+          var glyphY = s.h * (0.35 + glyph * 0.075);
+          local(0, s.sy * 0.52, glyphY, 1.1, 0.65, 4.8,
+            78 + glyph * 3, 118 + glyph * 2, 104 + glyph * 2, 1.05);
+          local(1.8, s.sy * 0.52, glyphY + 1.1, 1.1, 0.65, 2.8,
+            goldR * 0.7, goldG * 0.7, goldB * 0.62, 1.08);
+        }
+        break;
+      }
+      case 'door': {
+        if (p.solidNow === false) break;
+        // 分板、横向拼缝与两侧铰链铆钉让厚木门更像可开启的实体。
+        for (var panel = -1; panel <= 1; panel++) {
+          local(panel * s.sx * 0.25, s.sy * 0.28, 5,
+            s.sx * 0.19, 0.85, s.h * 0.72,
+            s.cr * 0.77, s.cg * 0.79, s.cb * 0.78, 1.03);
+          local(panel * s.sx * 0.25, s.sy * 0.285, s.h * 0.18,
+            s.sx * 0.15, 0.5, 1.2, 182, 148, 96, 1.05);
+        }
+        for (var hinge = -1; hinge <= 1; hinge += 2) {
+          local(hinge * s.sx * 0.44, s.sy * 0.3, s.h * 0.26,
+            2.2, 1.5, s.h * 0.12,
+            goldR * 0.74, goldG * 0.69, goldB * 0.55, 1.12);
+          stud(hinge * s.sx * 0.44, s.sy * 0.47, s.h * 0.28, 1.3);
+          stud(hinge * s.sx * 0.44, s.sy * 0.47, s.h * 0.38, 1.3);
+        }
+        local(s.sx * 0.31, s.sy * 0.18, s.h * 0.48,
+          2.6, 2.6, 2.6, goldR, goldG, goldB, 1.15);
+        break;
+      }
+      default: break;
+    }
+  }
+
   function drawProp(p, time) {
-    if (!P) return;
+    if (!P || p.broken) return;
     var s = propSize(p);
+    if (p.breakFlash > 0) { s.cr = Math.min(240, s.cr + 55); s.cg += 35; s.cb += 20; }
     var open = p.kind === 'door' && p.solidNow === false;
     var i, lx, ly;
 
@@ -261,6 +457,8 @@
         }
       }
     }
+
+    drawJoineryDetails(p, s);
   }
 
   /* 贴地类道具（血渍、法阵）：它们躺在 z≈0，和地板同层，
@@ -271,11 +469,14 @@
     for (var i = 0; i < world.props.length; i++) {
       var p = world.props[i];
       if (p.kind !== 'blood' && p.kind !== 'sigil') continue;
-      var r = Math.max(p.tw, p.th) * P.T * 0.5;
+      var r = Math.max(p.tw || 1, p.th || 1) * P.T * 0.5;
       if (Math.abs(p.x - cam.x) > 520 || p.y < cam.y - 520 || p.y > cam.y + 340) continue;
       if (p.kind === 'blood') {
-        P.flatQuad(p.x - r, p.y - r, p.x + r, p.y + r, 0.35, 92, 22, 22, 0.5, 1);
-        P.flatQuad(p.x - r * 0.6, p.y - r * 0.6, p.x + r * 0.6, p.y + r * 0.6, 0.4, 128, 30, 28, 0.42, 1);
+        if (G.Blood && P.bloodDecal) {
+          var variant = Math.floor(G.hash2(Math.round(p.x), Math.round(p.y), 811) * 8);
+          P.bloodDecal(world, p.x, p.y, (p.tw || 1) * P.T * .5, (p.th || 1) * P.T * .5,
+            p.rot || 0, G.Blood.texture(variant), .94, .08);
+        }
       } else {
         var pulse = 0.72 + Math.sin(time * 1.7) * 0.28;
         P.flatQuad(p.x - r, p.y - r, p.x + r, p.y + r, 0.35, 70, 150, 168, 0.16 * pulse, 2);

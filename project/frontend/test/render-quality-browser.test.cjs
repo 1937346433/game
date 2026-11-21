@@ -7,7 +7,8 @@ const http = require('node:http');
 const {spawn} = require('node:child_process');
 const {createServer} = require('./serve-editor.cjs');
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const output = path.resolve(__dirname,'../../../.tmp-verify/',process.argv.includes('--floor')?'floor-detail':'render-resolution');
+const blood = process.argv.includes('--blood');
+const output = path.resolve(__dirname,'../../../.tmp-verify/',blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
 const baseline = process.argv.includes('--baseline');
 const quality = (process.argv.find(arg=>arg.startsWith('--quality='))||'--quality=auto').split('=')[1];
 async function main() {
@@ -76,12 +77,31 @@ async function main() {
         `G.Game.startStory('shadow.study');G.Game.enemies=[];`);
       if(scene==='low-light')await evaluate('G.Game.world.light=.18');
       if(scene==='multiple-lights')await evaluate(`for(let i=0;i<12;i++)G.Game.world.props.push({kind:'lamp',x:48+(i%6)*64,y:48+Math.floor(i/6)*256,tw:.5,th:.5,solid:false,lit:true});G.Lights.reset();`);
+      if(blood) {
+        await evaluate(`G.Blood.update(G.Game,0);
+          if(G.Game.world.handmade && G.Game.currentMap==='ch1.hall') {
+            G.Game.player.x=9.5*32;G.Game.player.y=16.4*32;G.Render3D.snap(G.Game.player.x,G.Game.player.y);
+          } else if(G.Game.world.props) {
+            G.Game.world.props.push({kind:'blood',x:208,y:304,tw:1.8,th:1.45,rot:.35,solid:false},
+              {kind:'blood',x:310,y:270,tw:1.15,th:1.6,rot:1.3,solid:false});
+          }
+          G.Game.player.hp=100;G.Game.player.invuln=0;G.Ent.hurtPlayer(G.Game,14,1,0);G.Camera.shake=0;`);
+        assert.equal(await evaluate('G.Blood.stats().active'),1,'player damage leaves a stain');
+        await evaluate('G.Ent.hurtPlayer(G.Game,14,1,0)');
+        assert.equal(await evaluate('G.Blood.stats().active'),1,'invulnerability blocks duplicate stains');
+        await evaluate(`var bloodEnemy=G.createEnemy('crawler',1);bloodEnemy.x=G.Game.player.x+24;bloodEnemy.y=G.Game.player.y-10;
+          G.Ent.damageEnemy(G.Game,bloodEnemy,8,false,1,.4,60);`);
+        assert.equal(await evaluate('G.Blood.stats().active'),2,'enemy damage leaves a stain');
+        if(scene==='multiple-lights')await evaluate(`for(let i=0;i<80;i++)G.Blood.impact(G.Game,{x:160+i%8*12,y:240+Math.floor(i/8)*9,hp:10},1,.2,12)`);
+        if(scene==='low-light')await evaluate('for(let i=0;i<300;i++)G.Blood.update(G.Game,.05)');
+      }
       const firstFrameMs=await evaluate('G.Game.time=3;(()=>{const t=performance.now();G.Game.render(1/60);return +(performance.now()-t).toFixed(2)})()');
       await evaluate('renderFrames(360)');
       assert.deepEqual(await evaluate('G.Map.errors()'),[]);
       assert.equal(await evaluate('G.Lights.playerLight()===null&&!G.Lights.gloomOn()'),true);
       const metrics=await evaluate(`(()=>{const times=[];for(let i=0;i<120;i++){const t=performance.now();G.Game.render(1/60);times.push(performance.now()-t);}times.sort((a,b)=>a-b);
         return {medianMs:+times[60].toFixed(2),p95Ms:+times[114].toFixed(2),triangles:G.Render3D.stats().tris,lights:G.Lights.activeCount(),
+          blood:G.Blood?G.Blood.stats():null,bloodPixels:G.Render3D.stats().bloodPixels,bloodSamples:G.Render3D.stats().bloodSamples,
           quality:G.Render3D.quality?G.Render3D.quality():{width:G.Render3D.SW,height:G.Render3D.SH}};})()`);
       const shot=await command('Page.captureScreenshot',{format:'png'});
       fs.writeFileSync(path.join(output,results.version+'-'+scene+'.png'),Buffer.from(shot.data,'base64'));
@@ -90,6 +110,12 @@ async function main() {
         assert.ok(metrics.quality.width>=384&&metrics.quality.width<=640);
         assert.ok(metrics.quality.bufferBytes<13*1024*1024);
         assert.equal(await evaluate('G.Game.ctx.imageSmoothingEnabled'),false);
+        if(blood) {
+          assert.ok(metrics.blood.active>0&&metrics.blood.active<=48);
+          assert.ok(metrics.blood.textureBytes<=129024);
+          assert.ok(metrics.bloodPixels>0,'blood lies above the stone floor');
+          assert.ok(metrics.bloodSamples<=Math.round(48000*metrics.quality.width*metrics.quality.height/(640*360))+1);
+        }
         if(quality==='auto') {assert.ok(metrics.medianMs<16.67,'60fps median budget: '+scene);assert.ok(metrics.p95Ms<25,'tail latency budget: '+scene);}
       }
     }

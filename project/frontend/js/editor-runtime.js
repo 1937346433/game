@@ -113,6 +113,7 @@
     game.stats = { kills: 0, coins: 0, dealt: 0, taken: 0 };
     game.elapsed = 0; game.time = 0; game.seedBase = 1013; game.deathMap = null;
     G.FX.reset(); G.Input.clear();
+    if (G.Breakables) G.Breakables.reset();
     if (!game.loadMap(id, { fullHp: true })) throw new Error('场景加载失败：' + id);
     showWorld();
     playing = !!play; game.state = playing ? 'playing' : 'editor';

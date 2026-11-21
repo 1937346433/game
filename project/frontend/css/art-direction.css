@@ -32,6 +32,18 @@ body {
 .toast { color: #f0dfb9; background: #293629ed; border-color: #adbd885e; border-radius: 5px 10px 6px 9px; }
 
 .overlay { background: radial-gradient(ellipse at 50% 35%, #273b2db8, #0a1514e8); }
+/* 主菜单使用用户提供的旧宅背景，等比铺满并保留原图灯火与色彩。 */
+#menu {
+  background: #0c1415 url("../assets/ui/main-menu/backgrounds/bg_main.png") center / cover no-repeat;
+  backdrop-filter: none;
+}
+#menu .btn-primary {
+  color: #302b1d;
+  background: linear-gradient(#e2ce9b, #bda875);
+  border-color: #eddeb5;
+  box-shadow: 0 5px 16px #07141070;
+}
+#menu .btn-primary:hover { background: linear-gradient(#efdeaf, #cbb57e); }
 .panel {
   background: radial-gradient(ellipse at 0 0, #9aa77418, transparent 70%), linear-gradient(135deg, #304137, #1c2d28);
   border-color: #a2af8870;
@@ -67,21 +79,6 @@ body {
 .prompt-action { color: #c2c9ad; }
 .prompt-status { color: #b5c6ad; }
 
-.loot-popup { --loot-gold: #dfcd94; --loot-deep: #88925e; background: linear-gradient(145deg, #3d4a32, #23362b 65%, #2f3c2b); border-color: #85916a; box-shadow: 0 0 0 2px #b6bd91, 0 0 0 4px #1b2b22, 0 12px 28px #0007; }
-.loot-popup-kicker { border-color: #89976966; text-shadow: none; }
-.inventory-overlay { --inv-bg: #24362c; --inv-line: #526548; --inv-metal: #9faa7a; --inv-text: #e1ddc2; --inv-muted: #b1baa0; --inv-gold: #d5c78d; background: #071611a8; }
-.inventory-frame { background: linear-gradient(125deg, #657051, #354932 28%, #2c3e2d 70%, #566142); border-color: #9eaa7d; box-shadow: 0 15px 45px #0007, inset 0 1px #e3dfb344; }
-.inventory-head { background: linear-gradient(#3b5037, #2d422f); border-bottom-color: #88966b; }
-.inventory-title { color: #e8e2c7; text-shadow: 0 1px #12271a; }
-.inventory-cell { background: linear-gradient(145deg, #1a2c21, #2d402c); box-shadow: inset 1px 1px 2px #0006, inset -1px -1px #b7c28822; }
-.inventory-item { background: radial-gradient(ellipse at center, #50603b, #2c402a 85%); border-color: #75845c; }
-.inventory-close { color: #dedbc0; background: #364a33; border-color: #85936b; }
-.inventory-close:hover { background: #4b613f; border-color: #bdc695; }
-.inventory-tip { background: linear-gradient(160deg, #364b34, #263b2b 60%); border-color: #81906a; }
-.inventory-tip-desc { color: #d5dbc0; }
-.inventory-tip-note { color: #bfc7a7; border-color: #81906a55; }
-.inventory-foot { background: #2d412f; border-top-color: #81906a66; }
-.inventory-hint { color: #b1bea0; border-color: #81906a55; }
-.inventory-grid { border-color: #81906a; background: #12271a; box-shadow: 0 0 0 1px #101f17, 0 0 0 3px #455638, 0 2px 0 3px #14251c; }
-.inventory-item:hover, .inventory-item.previewed { background: radial-gradient(ellipse at center, #667446, #374e30 85%); }
+/* 获得道具弹窗使用原始 loot-frame.png，配色和定位由 style.css 管理。 */
+/* 背包整体框、格子和高亮均使用用户素材，由 inventory.css 对齐原图区域。 */
 

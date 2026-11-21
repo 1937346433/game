@@ -182,6 +182,12 @@
         case 'pickup': this.blip(660, 0.16, 'triangle', 0.09, 990); break;
         case 'door': this.blip(120, 0.42, 'sawtooth', 0.09, 74); break;
         case 'thud': this.blip(90, 0.34, 'square', 0.13, 46); break;
+        case 'wood-hit': this.blip(140, 0.09, 'triangle', 0.12, 65); break;
+        case 'wood-break':
+          this.blip(185, 0.18, 'sawtooth', 0.1, 45);
+          this.blip(620, 0.065, 'square', 0.055, 110);
+          this.blip(92, 0.26, 'triangle', 0.12, 35);
+          break;
         case 'whisper': this.blip(300, 0.5, 'sine', 0.05, 176); break;
         default: break;
       }

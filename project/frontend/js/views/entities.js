@@ -5,7 +5,6 @@
    所有几何原语走渲染器注入的 prim 端口，不碰像素缓冲和 z-buffer。
 
    这里没有 AI、没有血量逻辑 —— 只有"这个实体长什么样"。
-   敌人的头部高度变量 headZ 只服务于血条投影，仍属外观。
    ============================================================ */
 (function (window) {
   'use strict';
@@ -156,7 +155,6 @@
   function drawEnemy(e, time) {
     var wob = e.state === 'chase' ? Math.abs(Math.sin(e.wobble * 2.2)) : Math.sin(e.wobble) * 0.4;
     var hurt = e.hurtFlash > 0;
-    var headZ = 20;   // 头顶高度，血条据此贴身跟随（各分支自行覆盖）
 
     /* 高度分型决定影长：软泥贴地、爬虫更矮、悬浮的射手最高。
        玩家因此能从"影子比身体先到"的长短上读出击来的是哪一种。 */
@@ -183,7 +181,6 @@
         3, 2.8, 3.5, 24, 40, 30, 1);
       P.localBox(e.x, e.y, slimeYaw, radius * 0.86, 0, h * 0.41,
         2, 3.5, 1.6, 42, 74, 46, 1);
-      headZ = h;
     } else if (e.type === 'crawler') {
       var cA = hurt ? [255, 220, 200] : [206, 152, 72];
       var cB = hurt ? [220, 180, 160] : [150, 100, 44];
@@ -213,7 +210,6 @@
         P.localBox(e.x, e.y, bodyYaw, 12.8, jaw * 2.6, 10 + lift,
           1.8, 2, 2, 32, 24, 16, 1);
       }
-      headZ = 14 + lift;
     } else {
       // shooter：悬浮八面体
       var float = 16 + Math.sin(e.wobble * 1.7) * 3;
@@ -227,19 +223,6 @@
       P.emissive(true);
       P.box(e.x, e.y, float - 2.5, 5, 5, 5, e.wobble * 2, 240, 236, 255, 1.1);
       P.emissive(false);
-      headZ = float + e.r * 1.55;
-    }
-
-    // 血条：贴在敌人头顶正上方。
-    // 旧的写法把它往 -y 推了 (r+12) 再抬到 WALL_H*0.75，斜视角下会投影到很远的屏幕上方，
-    // 读起来像"浮在墙上的红线"。这里 y 偏移压到半个条宽内，高度跟着 headZ 走。
-    if (e.hp < e.maxHp) {
-      var w = e.r * 2.4;
-      var ratio = G.clamp(e.hp / e.maxHp, 0, 1);
-      // 新增背甲后，爬行者的可见体块更高，血条再抬两格避免贴进头部轮廓。
-      var bz = headZ + 10;
-      P.flatQuad(e.x - w / 2, e.y - 2.8, e.x + w / 2, e.y + 2.8, bz, 20, 16, 22);
-      P.flatQuad(e.x - w / 2, e.y - 2.8, e.x - w / 2 + w * ratio, e.y + 2.8, bz + 0.4, 226, 94, 78);
     }
   }
 

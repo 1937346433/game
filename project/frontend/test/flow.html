@@ -266,18 +266,16 @@
         key(w, 'KeyB');
         row(D.getElementById('inventory-name').textContent === '生锈的钥匙', '拿到钥匙后背包里出现它',
           D.getElementById('inventory-name').textContent);
-        row(D.getElementById('inventory-count').textContent === '1 / 8 件', '件数统计正确',
-          D.getElementById('inventory-count').textContent);
         var tile = D.querySelector('#inventory-grid .inventory-item');
         row(D.querySelectorAll('#inventory-grid .inventory-item').length === 1,
           '格子堆里只有一件物品', 'items=' + D.querySelectorAll('#inventory-grid .inventory-item').length);
-        // 钥匙是 1x2 的脚印：占一格宽、跨两行。只查"有没有"会漏掉脚印算错。
-        row(tile && tile.style.gridColumn === '1 / span 1' && tile.style.gridRow === '1 / span 2',
-          '钥匙按 1x2 的脚印摆放', tile ? tile.style.gridColumn + ' · ' + tile.style.gridRow : '没有物品块');
+        // 长条钥匙也固定占一格，图标比例不再决定占格尺寸。
+        row(tile && tile.style.gridColumn === '1 / span 1' && tile.style.gridRow === '1 / span 1',
+          '钥匙固定占一格', tile ? tile.style.gridColumn + ' · ' + tile.style.gridRow : '没有物品块');
         row(D.querySelectorAll('#inventory-grid .inventory-cell').length === 40,
           '空格子铺满 10x4', 'cells=' + D.querySelectorAll('#inventory-grid .inventory-cell').length);
-        row(D.getElementById('inventory-space').textContent === '已占 2 / 40 格',
-          '占格数与携带件数分别统计', D.getElementById('inventory-space').textContent);
+        row(D.getElementById('inventory-space').textContent === '已占 1 / 40 格',
+          '每件物品计为一个占用格', D.getElementById('inventory-space').textContent);
         row(D.getElementById('inventory-page').textContent === '物品 01 / 01',
           '物品序号以实际持有数为总数', D.getElementById('inventory-page').textContent);
         if (tile) {

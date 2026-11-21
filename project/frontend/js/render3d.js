@@ -67,6 +67,9 @@
   // 水平地面的透视射线按行复用，最高档 360 行；与纹理数量无关。
   var floorRowsValid = false, floorRowX = new Float64Array(360), floorRowY = new Float64Array(360);
   var floorRowStep = new Float64Array(360), floorRowDepth = new Float64Array(360), stoneTiles = 0;
+  var bloodRowsValid = false, bloodRowX = new Float64Array(360), bloodRowY = new Float64Array(360);
+  var bloodRowStep = new Float64Array(360), bloodRowDepth = new Float64Array(360);
+  var bloodPixels = 0, bloodSamples = 0;
   var QUALITY = [{ name: 'performance', w: 384, h: 216 }, { name: 'balanced', w: 480, h: 270 },
     { name: 'fine', w: 640, h: 360 }];
   var buffers = [], qualityIndex = 2, qualityMode = 'auto', qualityChanges = 0;
@@ -87,6 +90,7 @@
     var level = QUALITY[index], buffer = buffers[index];
     SW = level.w; SH = level.h; HW = SW / 2; HH = SH / 2; FSCALE = HH / Math.tan(FOV / 2);
     floorRowsValid = false;
+    bloodRowsValid = false;
     if (!buffer) return;
     offCv = buffer.canvas; offCtx = buffer.ctx; imgData = buffer.data; pxBuf = buffer.pixels; zBuf = buffer.depth;
     shadowMask = buffer.mask; shadowTouched = buffer.touched; groundX = buffer.x; groundY = buffer.y; groundStamp = buffer.stamp;
@@ -244,6 +248,7 @@
     uY = fZ * rX - fX * rZ;
     uZ = fX * rY - fY * rX;
     floorRowsValid = false;
+    bloodRowsValid = false;
   }
 
   /* ---------------- 可见范围 ----------------
@@ -621,6 +626,71 @@
     }
   }
 
+  /* 血迹是贴在地砖上的透明材质，不写深度、不发光。只扫描局部包围盒，
+     深度和地图格双重拒绝墙体/虚空，保留石纹、接缝和真实场景光照。 */
+  function bloodDecal(world, x, y, rx, ry, rotation, levels, opacity, wetness) {
+    var budget = Math.round(48000 * SW * SH / (640 * 360));
+    if (!ready || !world || !levels || !isFinite(x + y + rx + ry + rotation + opacity + wetness) ||
+        rx <= 0 || ry <= 0 || opacity <= 0 || eyeZ <= .94 || Math.abs(rY) > .000001 || rX <= 0 || bloodSamples >= budget) return;
+    rx = Math.min(96, rx); ry = Math.min(96, ry);
+    opacity = G.clamp(opacity, 0, 1); wetness = G.clamp(wetness, 0, 1);
+    var c = Math.cos(rotation), s = Math.sin(rotation);
+    var extX = Math.abs(c) * rx + Math.abs(s) * ry, extY = Math.abs(s) * rx + Math.abs(c) * ry;
+    var z = .94 - eyeZ, dy0 = y - extY - eyeY, dy1 = y + extY - eyeY;
+    var d0 = dy0 * fY + z * fZ, d1 = dy1 * fY + z * fZ;
+    if (d0 < NEAR || d1 < NEAR) return;
+    var sy0 = HH - (dy0 * uY + z * uZ) / d0 * FSCALE, sy1 = HH - (dy1 * uY + z * uZ) / d1 * FSCALE;
+    var minY = Math.max(0, Math.floor(Math.min(sy0, sy1))), maxY = Math.min(SH - 1, Math.ceil(Math.max(sy0, sy1)));
+    if (minY > maxY) return;
+    if (!bloodRowsValid) {
+      for (var row = 0; row < SH; row++) {
+        var rayY = (HH - row - .5) / FSCALE, rayZ = fZ + uZ * rayY, distance = z / rayZ;
+        bloodRowDepth[row] = rayZ < -.0001 && distance >= NEAR ? 1 / distance : 0;
+        bloodRowX[row] = eyeX + (fX + rX * (.5 - HW) / FSCALE + uX * rayY) * distance;
+        bloodRowY[row] = eyeY + (fY + uY * rayY) * distance;
+        bloodRowStep[row] = rX * distance / FSCALE;
+      }
+      bloodRowsValid = true;
+    }
+    var depth = (y - eyeY) * fY + z * fZ;
+    var lit = shadeCol(0, 0, 1, 82 + wetness * 48, 23 - wetness * 5, 19 - wetness * 4, depth, x, y, .94, false);
+    // 多灯重叠时限制湿血的反射亮度，避免饱和红色看起来像自发光。
+    var reflection = Math.min(1, (110 + wetness * 46) / Math.max(1, lit & 255));
+    var lr = (lit & 255) * reflection, lg = ((lit >>> 8) & 255) * reflection, lb = ((lit >>> 16) & 255) * reflection;
+    for (var py = minY; py <= maxY; py++) {
+      var wy = bloodRowY[py], iz = bloodRowDepth[py];
+      if (!iz || wy < y - extY || wy > y + extY) continue;
+      var origin = bloodRowX[py], step = bloodRowStep[py];
+      var left = Math.max(0, Math.ceil((x - extX - origin) / step));
+      var right = Math.min(SW - 1, Math.floor((x + extX - origin) / step));
+      var footprint = step * 32 / Math.min(rx, ry), mip = footprint > 2.8 ? 2 : footprint > 1.3 ? 1 : 0;
+      var texture = levels[mip], size = texture.size;
+      var dx = origin + left * step - x, dy = wy - y;
+      var u = (c * dx + s * dy) / (rx * 2) + .5, v = (-s * dx + c * dy) / (ry * 2) + .5;
+      var du = c * step / (rx * 2), dv = -s * step / (ry * 2);
+      for (var px = left, idx = py * SW + left; px <= right; px++, idx++, u += du, v += dv) {
+        if (bloodSamples >= budget) return;
+        bloodSamples++;
+        if (u < 0 || u >= 1 || v < 0 || v >= 1 || zBuf[idx] <= 0 || iz < zBuf[idx] - .000001) continue;
+        var at = Math.floor(v * size) * size + Math.floor(u * size), a = texture.alpha[at] / 255 * opacity;
+        if (a < .012) continue;
+        var wx = origin + px * step, tx = Math.floor(wx / T), ty = Math.floor(wy / T);
+        if (world.grid) {
+          if (tx < 0 || ty < 0 || tx >= world.W || ty >= world.H || world.grid[ty * world.W + tx] !== 0) continue;
+        } else if (world.isWall && world.isWall(tx, ty)) continue;
+        var old = pxBuf[idx], r = old & 255, g = (old >>> 8) & 255, b = (old >>> 16) & 255;
+        var roughness = G.clamp((r + g + b) / 150, .35, 1.3);
+        var body = (.65 + texture.tone[at] / 255 * .42) * (.72 + roughness * .28);
+        var shine = texture.sheen[at] / 255 * wetness * .35;
+        // 混合目标保留一部分地砖色差，石材和接缝不会被一层纯红色抹平。
+        var br = lr * body + r * (.1 + shine), bg = lg * body + g * (.055 + shine * .6);
+        var bb = lb * body + b * (.04 + shine * .4);
+        pxBuf[idx] = pack(r + (br - r) * a, g + (bg - g) * a, b + (bb - b) * a);
+        bloodPixels++;
+      }
+    }
+  }
+
   /* 面向相机的四边形（广告牌）。
      竖直贴在墙上的面片在 45° 俯角下投影面积会被压掉近三成，
      光晕这类"应该正对镜头"的软光必须用相机基向量构面才有效。 */
@@ -902,7 +972,7 @@
     if (world.props) {
       for (var i = 0; i < world.props.length; i++) {
         var p = world.props[i];
-        if (!p || p.kind === 'blood' || p.kind === 'sigil') continue;
+        if (!p || p.broken || p.kind === 'blood' || p.kind === 'sigil') continue;
         if (p.solidNow === false) continue;       // 开着的门不再是掩体
         var k = PROP_KINDS[p.kind] || PROP_KINDS.crate;
         var sx = (p.tw === undefined ? 1 : p.tw) * T * k.fw * 0.5;
@@ -1155,6 +1225,7 @@
   };
 
   function propOccluder(p) {
+    if (p.broken) return null;
     var k = PROP_KINDS[p.kind];
     if (!k || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
     var height = p.h === undefined ? k.h : p.h;
@@ -1240,6 +1311,7 @@
 
     statTris = 0; statQuads = 0; statCull = 0;
     stoneTiles = 0;
+    bloodPixels = bloodSamples = 0;
     groundShadowCount = 0; deferShadows = true; groundWorld = game.world || null;
 
     // 相机跟随（带平滑）
@@ -1299,6 +1371,7 @@
 
       // 贴地道具紧跟在世界之后：它们和地板同层，不该参与 y 排序
       drawPropDecals(game.world, game.time);
+      if (G.Blood) G.Blood.draw(game, viewPort);
 
       var i;
       for (i = 0; i < game.pickups.length; i++) drawPickup(game.pickups[i], game.time);
@@ -1312,7 +1385,7 @@
       if (game.world.props) {
         for (i = 0; i < game.world.props.length; i++) {
           var pr = game.world.props[i];
-          if (pr.kind === 'blood' || pr.kind === 'sigil') continue;
+          if (pr.broken || pr.kind === 'blood' || pr.kind === 'sigil') continue;
           if (propCoverAlpha(pr) < 0.995) continue;   // 淡出中的道具留到透明通道
           drawables.push({ __prop: pr, y: pr.y });
         }
@@ -1334,7 +1407,7 @@
       if (game.world.props) {
         for (i = 0; i < game.world.props.length; i++) {
           var coverProp = game.world.props[i];
-          if (!coverProp || coverProp.kind === 'blood' || coverProp.kind === 'sigil') continue;
+          if (!coverProp || coverProp.broken || coverProp.kind === 'blood' || coverProp.kind === 'sigil') continue;
           var ca = propCoverAlpha(coverProp);
           if (ca >= 0.995) continue;
           viewPort.beginCover(ca);
@@ -1343,6 +1416,7 @@
         }
       }
 
+      if (G.Breakables) G.Breakables.draw(game, viewPort);
       drawTorchFlame(game.time);
 
       // 剧情标记画在实体之后：加法光晕需要角色作底才不会显成一块贴纸
@@ -1502,6 +1576,7 @@
     softPixelAdd: softPixelAdd,
     flatQuad: flatQuad,
     stoneTile: stoneTile,
+    bloodDecal: bloodDecal,
     face: face,
     tri: tri,
     emissive: emissive,
@@ -1593,7 +1668,7 @@
     vignetteInfo: vignetteInfo,
     stats: function () {
       return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles,
-        shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY };
+        shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY, bloodPixels: bloodPixels, bloodSamples: bloodSamples };
     },
     /* 掩体透视开关与自检接口。enabled=false 时走完全旧的绘制路径，
        静态像素基线页会用这个开关冻结渲染，避免把过渡帧写进基线。 */
@@ -2002,9 +2077,7 @@
       ok('八面体着色未被 clamp 成纯白', maxCh <= 252 && whitePixels === 0,
         'maxChannel=' + maxCh + '（基色 226）');
 
-      /* --- 实体行为：血条必须贴身跟随头顶，拾取物在各旋转相位都要可辨识 ---
-         这两项用"渲染两遍做差分"的方式验证，不依赖写死的坐标常量：
-         满血无血条 → 半血有血条，差集就是血条像素，据此判断它落在哪里。 */
+      /* --- 怪物不显示血量：同一姿态在不同剩余生命值下没有额外的血条像素。 --- */
       var G2 = window.G;
       if (G2.createEnemy && G2.World) {
         function snapshot() {
@@ -2033,30 +2106,17 @@
           en.maxHp = 100; en.hp = 100;
           snapshot(); drawEnemy(en, 0);
           var full = stats(), withoutBar = pxBuf.slice();
-
-          en.hp = 50;
-          snapshot(); drawEnemy(en, 0);
-          // 只统计两次绘制的差集，模型换色或增加背甲不会被误判成血条。
-          var barN = 0, barSumY = 0, barSumX = 0;
-          for (var k2 = 0; k2 < pxBuf.length; k2++) {
-            if (pxBuf[k2] !== withoutBar[k2]) {
-              barN++; barSumY += (k2 / SW) | 0; barSumX += k2 % SW;
+          ok('[实体] ' + ty2 + ' 模型正常可见', full.n > 60, 'pixels=' + full.n);
+          for (var healthIndex = 0; healthIndex < 3; healthIndex++) {
+            en.hp = [50, 1, 0][healthIndex];
+            snapshot(); drawEnemy(en, 0);
+            var changedPixels = 0;
+            for (var k2 = 0; k2 < pxBuf.length; k2++) {
+              if (pxBuf[k2] !== withoutBar[k2]) changedPixels++;
             }
+            ok('[实体] ' + ty2 + ' 剩余生命 ' + en.hp + ' 不显示血条',
+              changedPixels === 0, 'extraPixels=' + changedPixels);
           }
-          var barY = barN ? barSumY / barN : -1;
-          var barX = barN ? barSumX / barN : -1;
-
-          ok('[实体] ' + ty2 + ' 半血时出现血条像素', barN > 15, 'barPixels=' + barN);
-          ok('[实体] ' + ty2 + ' 血条位于本体上方',
-            barN > 0 && barY < full.avgY,
-            'barY=' + barY.toFixed(1) + ' bodyY=' + full.avgY.toFixed(1));
-          // 以旧逻辑像素为基准，分辨率变化不改变允许的屏幕间距。
-          ok('[实体] ' + ty2 + ' 血条贴在头顶（间距 < 40）',
-            barN > 0 && Math.abs(barY - full.minY) < 40 * SH / 180,
-            'barY=' + barY.toFixed(1) + ' bodyTop=' + full.minY);
-          ok('[实体] ' + ty2 + ' 血条横向不偏离本体',
-            barN > 0 && Math.abs(barX - full.avgX) < 30 * SW / 320,
-            'barX=' + barX.toFixed(1) + ' bodyX=' + full.avgX.toFixed(1));
         }
 
         /* 模型回归：所有朝向都能画出实体，渲染不修改实体状态，

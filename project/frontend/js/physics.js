@@ -244,7 +244,7 @@
      高速位移拆子步：每个子步都做一次单位阻挡，于是"跨过对方"
      这件事在子步粒度上不可能发生。
      ------------------------------------------------------------ */
-  function moveUnit(e, dx, dy, g) {
+  function moveUnit(e, dx, dy, g, impactSpeed) {
     var world = g && g.world;
     if (!world) return;
 
@@ -253,6 +253,7 @@
     var sx = dx / subs, sy = dy / subs;
 
     for (var s = 0; s < subs; s++) {
+      if (impactSpeed && G.Breakables) G.Breakables.collide(g, e, sx, sy, impactSpeed);
       if (sx) {
         var oldX = e.x;
         var p = world.resolveCircle(e.x + sx, e.y, e.r);

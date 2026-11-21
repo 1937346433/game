@@ -12,8 +12,9 @@
      physics.js 在场时委托给它：那条路径除了墙体，还会挡住其他单位，
      并对高速位移拆子步防穿透。这里保留原实现作为降级路径 ——
      测试页可能只加载 entities.js 而不加载 physics.js。 */
-  function moveWithCollision(e, dx, dy, world, g) {
-    if (g && G.Physics) { G.Physics.moveUnit(e, dx, dy, g); return; }
+  function moveWithCollision(e, dx, dy, world, g, impactSpeed) {
+    if (g && G.Physics) { G.Physics.moveUnit(e, dx, dy, g, impactSpeed); return; }
+    if (g && impactSpeed && G.Breakables) G.Breakables.collide(g, e, dx, dy, impactSpeed);
     var p;
     if (dx) {
       var oldX = e.x;
@@ -61,7 +62,7 @@
     p.runBlend = after;
     var speed = p.speed * (1 + (config.runMultiplier - 1) * average);
     if (p.attacking > 0) speed *= .58;
-    moveWithCollision(p, dir.x * speed * dt, dir.y * speed * dt, g.world, g);
+    moveWithCollision(p, dir.x * speed * dt, dir.y * speed * dt, g.world, g, run ? speed : 0);
     var distance = G.dist(beforeX, beforeY, p.x, p.y);
     p.running = run && distance > .000001;
     if (distance <= .000001) p.runBlend = 0;
@@ -166,7 +167,7 @@
 
   function resolveAttack(g, p) {
     var p2 = p;
-    var hitAny = false;
+    var hitAny = G.Breakables ? G.Breakables.attack(g, PLAYER_ATK) > 0 : false;
     var aim = p2.facing;
 
     for (var i = 0; i < g.enemies.length; i++) {
@@ -202,6 +203,7 @@
 
   function damageEnemy(g, e, dmg, crit, dx, dy, knock) {
     e.hp -= dmg;
+    if (G.Blood) G.Blood.impact(g, e, dx, dy, dmg);
     e.hurtFlash = 0.16;
     g.stats.dealt += dmg;
 
@@ -346,6 +348,7 @@
     var p = g.player;
     if (p.invuln > 0) return;
     p.hp -= dmg;
+    if (G.Blood) G.Blood.impact(g, p, -fromDx, -fromDy, dmg);
     p.invuln = 0.62;
     p.hurtFlash = 0.3;
     g.stats.taken += dmg;
@@ -567,15 +570,6 @@
     ctx.filter = 'none';
     ctx.restore();
 
-    // 血条
-    if (e.hp < e.maxHp) {
-      var w = e.r * 2.2;
-      var hx = e.x - w / 2, hy = e.y - e.r - 9;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(hx - 1, hy - 1, w + 2, 5);
-      ctx.fillStyle = '#e2604f';
-      ctx.fillRect(hx, hy, w * G.clamp(e.hp / e.maxHp, 0, 1), 3);
-    }
   }
 
   function drawBullet(ctx, b) {

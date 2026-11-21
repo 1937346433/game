@@ -88,7 +88,9 @@
       { kind: 'shelf', at: [8, 2] },
       { kind: 'desk', at: [5, 8], rot: 0.2 },
       { kind: 'lamp', at: [10, 9] },
-      { kind: 'barrel', at: [2, 9] },
+      { kind: 'barrel', at: [2, 9], tw: .8, th: .8, h: 18 },
+      { kind: 'barrel', at: [6, 16], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
+      { kind: 'barrel', at: [7, 17], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
       { kind: 'pillar', at: [12, 7] },
       { kind: 'pillar', at: [12, 8] },
       { kind: 'rubble', at: [14, 16] },
@@ -103,7 +105,7 @@
       { kind: 'crate', at: [4, 11] },
       { kind: 'crate', at: [6, 12] },
       { kind: 'crate', at: [5, 13], tw: 1.4, th: 1.4 },
-      { kind: 'barrel', at: [7, 10] },
+      { kind: 'barrel', at: [7, 10], tw: .8, th: .8, h: 18 },
 
       // 走廊：血迹是纯装饰，不挡路
       { kind: 'blood', at: [9, 15], tw: 1.6, th: 1.6, solid: false },
@@ -177,7 +179,9 @@
       { kind: 'sigil', at: [20, 8], tw: 1.6, th: 1.6, solid: false },
 
       { kind: 'rubble', at: [8, 4], tw: 1.6, th: 1.6 },
-      { kind: 'barrel', at: [11, 15] },
+      { kind: 'barrel', at: [11, 15], tw: .8, th: .8, h: 18 },
+      { kind: 'barrel', at: [6, 2], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
+      { kind: 'barrel', at: [3, 5], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
       { kind: 'crate', at: [12, 16] },
 
       // 囚室：铁栏换成矮箱 + 血迹，够读就行

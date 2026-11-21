@@ -75,7 +75,7 @@ test('cloth uses 20 nodes, pinned shoulders and bounded simulation/render budget
 
 test('fixed-step cloth agrees at 30, 60, 120 and 144 FPS', () => {
   const results = [30, 60, 120, 144].map(fps => {
-    const r = runtime(); r.advance(2, 190, 0, fps);
+    const r = runtime(); r.advance(2, 140, 0, fps);
     return local(r, r.mesh());
   });
   close(results[0], results[1]); close(results[1], results[2]); close(results[2], results[3]);
@@ -83,20 +83,20 @@ test('fixed-step cloth agrees at 30, 60, 120 and 144 FPS', () => {
 
 test('running produces more trailing than walking without changing player movement', () => {
   const walk = runtime(), run = runtime();
-  walk.advance(3, 190); run.advance(3, 285);
+  walk.advance(3, 140); run.advance(3, 200);
   assert.ok(hemX(run) < hemX(walk) - .5, `${hemX(run)} vs ${hemX(walk)}`);
-  assert.ok(Math.abs(walk.player.x - 570) < 1e-8);
-  assert.ok(Math.abs(run.player.x - 855) < 1e-8);
+  assert.ok(Math.abs(walk.player.x - 420) < 1e-8);
+  assert.ok(Math.abs(run.player.x - 600) < 1e-8);
   bounds(walk, walk.mesh()); bounds(run, run.mesh());
 });
 
 test('abrupt stops preserve momentum before gravity and damping settle the cloth', () => {
   const idle = runtime(), r = runtime(); idle.advance(5);
-  r.advance(3, 285);
+  r.advance(3, 200);
   const moving = hemX(r);
   r.step();
   // 急停首帧允许沿原速度继续运动，而不是强行把有惯性的下摆锁住。
-  assert.ok(Math.abs(hemX(r) - moving) < 285 / 60 + .25);
+  assert.ok(Math.abs(hemX(r) - moving) < 200 / 60 + .25);
   assert.ok(Math.abs(hemX(r) - hemX(idle)) > 1);
   r.advance(5);
   assert.ok(Math.abs(hemX(r) - hemX(idle)) < .6, `${hemX(r)} vs ${hemX(idle)}`);
@@ -105,10 +105,10 @@ test('abrupt stops preserve momentum before gravity and damping settle the cloth
 });
 
 test('turns keep shoulders attached while the hem lags rather than rigidly rotating', () => {
-  const r = runtime(); r.advance(2, 190);
+  const r = runtime(); r.advance(2, 140);
   const before = local(r, r.mesh());
   r.player.dirX = 0; r.player.dirY = 1;
-  const m = local(r, r.step(1 / 60, 0, 190));
+  const m = local(r, r.step(1 / 60, 0, 140));
   for (let col = 0; col < 4; col++) {
     assert.ok(Math.abs(m[col * 3] + 7.8) < 1e-8);
     assert.ok(Math.abs(m[col * 3 + 1] - (col / 3 * 2 - 1) * 8.5) < 1e-8);
@@ -125,12 +125,12 @@ test('running, reversals, jumps and landings remain finite, behind the torso and
     r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
     r.player.grounded = frame % 70 < 35;
     r.player.z = r.player.grounded ? 0 : Math.sin((frame % 70 - 35) / 35 * Math.PI) * 22;
-    bounds(r, r.step(1 / 60, Math.cos(yaw) * 285, Math.sin(yaw) * 285));
+    bounds(r, r.step(1 / 60, Math.cos(yaw) * 200, Math.sin(yaw) * 200));
   }
 });
 
 test('rendering and independent model previews never advance simulation or disturb the active cape', () => {
-  const r = runtime(); r.advance(2, 190);
+  const r = runtime(); r.advance(2, 140);
   const before = r.mesh(), stats = { ...r.cape.stats() };
   for (let i = 0; i < 10; i++) close(r.mesh(), before);
   const preview = { ...r.player, x: 1000, dirX: -1, dirY: 0 };
@@ -139,7 +139,7 @@ test('rendering and independent model previews never advance simulation or distu
 });
 
 test('invalid time steps and paused/story/inventory states do not advance cloth', () => {
-  const r = runtime(); r.advance(2, 190); const before = r.mesh();
+  const r = runtime(); r.advance(2, 140); const before = r.mesh();
   for (const dt of [0, -1, NaN, Infinity]) { r.cape.update(r.game, dt); close(r.mesh(), before); }
   for (const state of ['paused', 'story', 'inventory', 'menu']) {
     r.game.state = state; r.cape.update(r.game, .05); close(r.mesh(), before);
@@ -155,7 +155,7 @@ test('long frames have at most six substeps and never accumulate catch-up work',
 });
 
 test('map changes, player changes, teleports and time rewinds reset stale cloth energy', () => {
-  const r = runtime(); r.advance(2, 285);
+  const r = runtime(); r.advance(2, 200);
   r.player.x += 1000; r.player.z = 12; r.cape.update(r.game, 1 / 60);
   assert.equal(r.cape.stats().substeps, 0); bounds(r, r.mesh());
   r.game.world = {}; r.cape.update(r.game, 1 / 60);
