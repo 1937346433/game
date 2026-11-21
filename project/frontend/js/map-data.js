@@ -118,7 +118,28 @@
       // 地窖门：只有玩家带着钥匙实际交互过之后才推开。
       // 钥匙只给"能不能开"的资格，开门次数才是碰撞状态本身；
       // 位置卡在凹口的唯一入口上，所以它是真的挡路，而不只是好看。
-      { kind: 'door', at: '地窖门', label: '地窖门', solidIf: '!ch1_开门次数' }
+      { kind: 'door', at: '地窖门', label: '地窖门', solidIf: '!ch1_开门次数' },
+
+      // 旧宅陈设：成组靠墙，地毯与书堆可通行，保留门口和调查点的空间。
+      { kind: 'rug', at: [5.5, 15.4], tw: 2.6, th: 1.45, solid: false, label: '褪色门厅地毯' },
+      { kind: 'planter', at: [2, 15.2], tw: .9, th: .9, pad: 6, label: '门边盆栽' },
+      { kind: 'urn', at: [2, 17], tw: .82, th: .82, pad: 6, rot: .2 },
+      { kind: 'sack', at: [9, 17], tw: .9, th: .9, pad: 4.5, rot: -.2 },
+      { kind: 'books', at: [8.8, 15.5], tw: .65, th: .65, solid: false, rot: .3 },
+      { kind: 'rug', at: [5.8, 4.6], tw: 3.7, th: 2.2, solid: false, label: '旧会客毯' },
+      { kind: 'planter', at: [2, 2], tw: .85, th: .85, pad: 6 },
+      { kind: 'planter', at: [10, 2], tw: .85, th: .85, pad: 6, rot: .7 },
+      { kind: 'banner', at: [12, 1], dy: -15.1, solid: false, label: '旧宅纹章挂毯' },
+      { kind: 'banner', at: [18, 1], dy: -15.1, solid: false },
+      { kind: 'urn', at: [10.5, 7.5], tw: .9, th: .9, pad: 6, rot: .4 },
+      { kind: 'books', at: [8, 2.8], tw: .75, th: .75, solid: false, rot: -.15 },
+      { kind: 'sack', at: [3, 13], tw: .9, th: .9, pad: 4.5, rot: .3 },
+      { kind: 'sack', at: [7, 13.7], tw: .85, th: .85, pad: 4.5, rot: -.4 },
+      { kind: 'urn', at: [2, 11.5], tw: .85, th: .85, pad: 6 },
+      { kind: 'rug', at: [25.8, 12.5], tw: 2.7, th: 2.3, solid: false, label: '书房旧地毯' },
+      { kind: 'planter', at: [29.5, 10.3], tw: .85, th: .85, pad: 6, rot: .4 },
+      { kind: 'books', at: [28, 12.5], tw: .65, th: .65, solid: false, rot: .25 },
+      { kind: 'banner', at: [30, 10], dx: 15.1, rot: 1.5707963267948966, solid: false }
     ],
 
     spawns: [
@@ -197,7 +218,26 @@
       { kind: 'lamp', at: [23, 11] },
       { kind: 'lamp', at: [27, 13] },
       { kind: 'lamp', at: [12, 10] },
-      { kind: 'lamp', at: [26, 16] }
+      { kind: 'lamp', at: [26, 16] },
+
+      // 地窖保留大块战斗地面；陶罐、麻袋与旧书落在储物角，旧织物标示石室和祭坛。
+      { kind: 'urn', at: [2, 2], tw: .9, th: .9, pad: 6, rot: .1 },
+      { kind: 'urn', at: [2, 3.5], tw: .65, th: .65, h: 16, pad: 5 },
+      { kind: 'sack', at: [7, 2], tw: .8, th: .8, pad: 4, rot: .25 },
+      { kind: 'rug', at: [4.3, 3.5], tw: 2.2, th: 1.25, solid: false, label: '梯口旧地毯' },
+      { kind: 'urn', at: [14, 6.5], tw: .9, th: .9, pad: 6 },
+      { kind: 'sack', at: [13, 7.7], tw: .85, th: .85, pad: 4, rot: -.3 },
+      { kind: 'banner', at: [19, 4], dy: -15.1, solid: false, label: '石室挂毯' },
+      { kind: 'urn', at: [23, 4], tw: .85, th: .85, pad: 6, rot: .5 },
+      { kind: 'books', at: [23, 8], tw: .7, th: .7, solid: false, rot: -.2 },
+      { kind: 'rug', at: [20, 6.4], tw: 2.6, th: 1.4, solid: false, label: '石柱前旧毯' },
+      { kind: 'banner', at: [1, 11], dx: -15.1, rot: -1.5707963267948966, solid: false },
+      { kind: 'sack', at: [3, 11], tw: .85, th: .85, pad: 4, rot: .2 },
+      { kind: 'urn', at: [7, 13.5], tw: .7, th: .7, h: 18, pad: 5 },
+      { kind: 'rug', at: [25, 12], tw: 3.8, th: 2.6, solid: false, label: '祭坛旧织毯' },
+      { kind: 'urn', at: [28.5, 11], tw: .95, th: .95, pad: 6, rot: -.2 },
+      { kind: 'urn', at: [28.5, 13], tw: .75, th: .75, h: 18, pad: 5 },
+      { kind: 'books', at: [23, 13.7], tw: .65, th: .65, solid: false, rot: -.3 }
     ],
 
     spawns: [
@@ -240,6 +280,7 @@
       at: 'marker:书桌',
       radius: 58,
       label: '书桌',
+      interactedIf: 'ch1_钥匙',
       prompt: '按 E 查看',
       once: false,
       cmds: [
@@ -268,6 +309,7 @@
       once: false,
       cond: 'ch1_开门次数',
       hintStatus: '已开启',
+      interactedIf: 'ch1_开门次数',
       cmds: [
         { t: 'say', text: '地窖门已经开了。下面有风，带着铁锈味。' }
       ]
@@ -298,6 +340,7 @@
     {
       id: 'hall.tools', map: 'ch1.hall', trigger: 'interact', at: 'marker:工具箱',
       radius: 50, label: '工具箱', prompt: '按 E 查看', once: false,
+      interactedIf: 'ch1_工具箱已取',
       cmds: [{ t: 'if', cond: 'ch1_工具箱已取',
         then: [{ t: 'say', text: '工具箱已经空了。' }],
         else: [
@@ -312,6 +355,7 @@
     {
       id: 'hall.fire-supplies', map: 'ch1.hall', trigger: 'interact', at: 'marker:引火用品箱',
       radius: 50, label: '引火用品箱', prompt: '按 E 查看', once: false,
+      interactedIf: 'ch1_引火用品已取',
       cmds: [{ t: 'if', cond: 'ch1_引火用品已取',
         then: [{ t: 'say', text: '引火用品已经收进了行囊，箱子里没有别的东西。' }],
         else: [
@@ -341,6 +385,7 @@
     {
       id: 'hall.lamp_lit', map: 'ch1.hall', trigger: 'interact', at: 'marker:书房立灯',
       radius: 55, label: '书房立灯', once: false, cond: 'ch1_书房灯已点亮', hintStatus: '已点亮',
+      interactedIf: 'ch1_书房灯已点亮',
       cmds: [{ t: 'say', text: '书房立灯正安静地亮着，不需要再使用引火道具。' }]
     },
 
@@ -364,6 +409,7 @@
       at: 'marker:石柱',
       radius: 62,
       label: '石碑',
+      interactedIf: '读过石碑 > 0',
       once: false,
       cmds: [
         { t: 'add', flag: '读过石碑', value: 1 },

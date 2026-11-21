@@ -6,9 +6,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname, '../js', name), 'utf8');
 
-function runtime() {
+function runtime(options = {}) {
   const calls = [];
-  const context = vm.createContext({ console });
+  const context = vm.createContext({ console, matchMedia:()=>({matches:!!options.reducedMotion}) });
   vm.runInContext('var window = globalThis; var G = { Views: {} };', context);
   vm.runInContext(read('views/effects.js'), context);
   const effects = context.G.Views.effects;
@@ -24,6 +24,21 @@ function runtime() {
   };
 }
 const marker = (id = 'desk', x = 100, near = false) => ({ id, x, y: 100, kind: 'interact', near });
+
+function hintRuntime(options) {
+  const r=runtime(options),nodes=[];
+  const root={clientWidth:960,clientHeight:540,classList:{toggle(){}},appendChild:n=>nodes.push(n),textContent:''};
+  r.context.document={getElementById:()=>root,createElement:()=>{
+    const node={className:'',style:{},attributes:{},firstChild:{firstChild:{textContent:''}},
+      setAttribute(k,v){this.attributes[k]=v;},remove(){const i=nodes.indexOf(this);if(i>=0)nodes.splice(i,1);}};
+    return node;
+  }};
+  r.context.G.Render3D={SW:960,SH:540,project:(x,y)=>({x,y:y+100,depth:100})};
+  r.game.state='playing';r.nodes=nodes;
+  r.paint=function(dt=1/60){this.step(dt);this.effects.drawInteractionHints(this.game);};
+  r.brightness=()=>Number(/brightness\(([^)]+)\)/.exec(nodes[0].style.filter)[1]);
+  return r;
+}
 function close(a, b, tolerance = 1e-8) {
   assert.equal(a.length, b.length);
   a.forEach((row, i) => row.forEach((value, j) => assert.ok(Math.abs(value - b[i][j]) < tolerance,
@@ -146,6 +161,51 @@ test('the focused interaction can replace nearby decorations when the marker poo
   r.game.markers.push({...marker('focused',99999,true), focused:true});
   assert.ok(r.step().some(c => c[0] > 99000));
   assert.equal(r.effects.markerStats().active, 32);
+});
+
+test('accepted interactions smoothly dim both focused icons and particles; untouched hint text stays bright',()=>{
+  const r=hintRuntime(),control=hintRuntime();
+  for(const current of [r,control]){
+    current.game.markers=[{...marker('desk',100,true),focused:true,hintStatus:'已开启'}];
+    for(let i=0;i<60;i++)current.paint();
+    assert.equal(current.brightness(),1);
+    assert.equal(current.nodes[0].attributes['data-interacted'],'false');
+  }
+  r.game.markers[0].interacted=true;
+  r.paint(0);assert.equal(r.brightness(),1,'no instant brightness jump');
+  let previous=1;
+  for(let i=0;i<30;i++){
+    r.paint();control.paint();const brightness=r.brightness();
+    assert.ok(brightness<previous&&previous-brightness<.06,'monotonic eased dimming');previous=brightness;
+  }
+  assert.ok(r.brightness()>.55&&r.brightness()<.57,'settled near 55% brightness within half a second');
+  assert.equal(r.nodes[0].firstChild.firstChild.textContent,'E','repeat interactions stay usable');
+  assert.ok(r.calls[0][6]<control.calls[0][6]*.5,'ambient particles dim too');
+  assert.equal(control.brightness(),1,'unvisited neighbours never dim');
+});
+
+test('dimming duration is frame-rate independent and saved locations start dark without flashing',()=>{
+  const values=[30,60,120].map(fps=>{
+    const r=hintRuntime();r.game.markers=[marker()];r.paint(0);
+    r.game.markers[0].interacted=true;
+    for(let i=0;i<fps*.4;i++)r.paint(1/fps);
+    return r.brightness();
+  });
+  assert.deepEqual(values,[values[0],values[0],values[0]]);
+  const saved=hintRuntime();saved.game.markers=[{...marker(),interacted:true}];saved.paint();
+  assert.equal(saved.brightness(),.55);
+  saved.game.world={};saved.paint();saved.paint();assert.equal(saved.brightness(),.55,'re-entered map starts dark');
+});
+
+test('event-variant changes reuse one dimming state and reduced motion applies the saved state directly',()=>{
+  const r=hintRuntime();r.game.markers=[{...marker('closed'),stateKey:'room:door'}];r.paint();
+  const node=r.nodes[0];
+  r.game.markers=[{...marker('open'),stateKey:'room:door',interacted:true}];r.paint(0);
+  assert.equal(r.nodes[0],node);assert.equal(r.brightness(),1);
+  r.paint();assert.ok(r.brightness()<1&&r.brightness()>.9);
+  assert.equal(node.attributes['data-marker-id'],'open');
+  const reduced=hintRuntime({reducedMotion:true});reduced.game.markers=[marker()];reduced.paint();
+  reduced.game.markers[0].interacted=true;reduced.paint();assert.equal(reduced.brightness(),.55);
 });
 
 function raster() {

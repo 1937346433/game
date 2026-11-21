@@ -9,11 +9,12 @@ const {createServer} = require('./serve-editor.cjs');
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const blood = process.argv.includes('--blood');
 const wall = process.argv.includes('--wall');
-const output = path.resolve(__dirname,'../../../.tmp-verify/',wall?'wall-realism':blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
+const decor = process.argv.includes('--decor');
+const output = path.resolve(__dirname,'../../../.tmp-verify/',decor?'scene-decor':wall?'wall-realism':blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
 const baseline = process.argv.includes('--baseline');
 const quality = (process.argv.find(arg=>arg.startsWith('--quality='))||'--quality=auto').split('=')[1];
 async function main() {
-  const baselineFiles=['render3d.js','player-rig.js','views/scene.js','views/props.js','views/entities.js'];
+  const baselineFiles=decor?['render3d.js','views/props.js','map-data.js','world.js']:['render3d.js','player-rig.js','views/scene.js','views/props.js','views/entities.js'];
   if(process.argv.includes('--capture-baseline')) {
     for(const name of baselineFiles){
       const target=path.join(output,'baseline-code',name);fs.mkdirSync(path.dirname(target),{recursive:true});
@@ -69,10 +70,17 @@ async function main() {
       G.Game.startStory('shadow.study');G.Game.time=3;G.Game.enemies=[];G.Game.resize();
       window.renderFrames=(n)=>{for(let i=0;i<n;i++)G.Game.render(1/60);}; renderFrames(30);`);
     fs.mkdirSync(output,{recursive:true});
-    const results={version:baseline?(wall?'baseline-'+quality:'baseline'):quality,scenes:[]};
-    for(const scene of (process.argv.includes('--validate-only')?[]:['normal','low-light','multiple-lights','hall','dungeon'])) {
+    const results={version:baseline?(wall||decor?'baseline-'+quality:'baseline'):quality,scenes:[]};
+    for(const scene of (process.argv.includes('--validate-only')?[]:decor?['hall-entry','hall-library','hall-study','cellar-entry','cellar-altar','dungeon']:['normal','low-light','multiple-lights','hall','dungeon'])) {
       await evaluate(`if(G.Render3D.setQuality)G.Render3D.setQuality(${JSON.stringify(quality)})`);
       if(scene==='dungeon') await evaluate('G.Game.startRun();G.Game.seedBase=1701;G.Game.loadFloor(3);G.Story.clear();G.Input.clear();');
+      else if(decor) {
+        const positions={'hall-entry':['ch1.hall',4,16],'hall-library':['ch1.hall',6,6.8],'hall-study':['ch1.hall',26,14.5],
+          'cellar-entry':['ch1.cellar',4.3,5.5],'cellar-altar':['ch1.cellar',25.5,14.8]};
+        const [map,x,y]=positions[scene];
+        await evaluate(`G.Game.startStory(${JSON.stringify(map)});G.Story.clear();G.Game.enemies=[];
+          G.Game.player.x=(${x}+.5)*32;G.Game.player.y=(${y}+.5)*32;G.Render3D.snap(G.Game.player.x,G.Game.player.y);`);
+      }
       else
       await evaluate(scene==='hall'?`G.Game.startStory('ch1.hall');G.Story.clear();G.Game.enemies=[];const desk=G.Game.world.markers['书桌'];G.Game.player.x=desk.x;G.Game.player.y=desk.y+40;G.Render3D.snap(desk.x,desk.y+40);`:
         `G.Game.startStory('shadow.study');G.Game.enemies=[];`);
@@ -122,7 +130,7 @@ async function main() {
     }
     assert.deepEqual(errors,[]);
     if(results.scenes.length)fs.writeFileSync(path.join(output,results.version+'.json'),JSON.stringify(results,null,2));
-    if(!baseline || wall) {
+    if((!baseline || wall) && !decor) {
       await evaluate(`G.Map.define('wall.detail.study',{name:'墙体细节验证',seed:2819,light:.72,spawn:[13,18],
         tiles:Array.from({length:26},(_,y)=>Array.from({length:26},(_,x)=>{
           if(x===0||y===0||x===25||y===25)return '#';

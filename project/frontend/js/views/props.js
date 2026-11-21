@@ -29,6 +29,55 @@
 
   function ready() { return !!P; }
 
+  // Folded leaves have real, double-sided normals rather than luminous sprites.
+  function leafFace(r, g, b, x0, y0, z0, x1, y1, z1, x2, y2, z2) {
+    var ux = x1 - x0, uy = y1 - y0, uz = z1 - z0, vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    nx /= length; ny /= length; nz /= length;
+    P.tri(nx, ny, nz, r, g, b, x0, y0, z0, x1, y1, z1, x2, y2, z2);
+    P.tri(-nx, -ny, -nz, r * .79, g * .83, b * .79, x2, y2, z2, x1, y1, z1, x0, y0, z0);
+  }
+
+  function rugPatch(p, x0, y0, x1, y1, z, r, g, b) {
+    var c = Math.cos(p.rot || 0), s = Math.sin(p.rot || 0);
+    P.face(0, 0, 1, r, g, b,
+      p.x + x0 * c - y0 * s, p.y + x0 * s + y0 * c, z,
+      p.x + x1 * c - y0 * s, p.y + x1 * s + y0 * c, z,
+      p.x + x1 * c - y1 * s, p.y + x1 * s + y1 * c, z,
+      p.x + x0 * c - y1 * s, p.y + x0 * s + y1 * c, z);
+  }
+
+  function drawRug(p, s) {
+    var hx = s.sx * .5, hy = s.sy * .5;
+    rugPatch(p, -hx, -hy, hx, hy, .90, s.cr * .65, s.cg * .69, s.cb * .67);
+    rugPatch(p, -hx + 1.3, -hy + 1.3, hx - 1.3, hy - 1.3, .91, 149, 126, 83);
+    rugPatch(p, -hx + 3, -hy + 3, hx - 3, hy - 3, .92, s.cr, s.cg, s.cb);
+    // Worn strips break up the broad cloth without adding per-pixel texture.
+    for (var wear = 0; wear < 3; wear++) {
+      var seed = G.hash2(Math.round(p.x), Math.round(p.y), 941 + wear), wy = (wear - 1) * hy * .55;
+      rugPatch(p, -hx * (.48 + seed * .24), wy - .55, hx * (.22 + seed * .45), wy + .55,
+        .925, s.cr * 1.10, s.cg * 1.13, s.cb * 1.11);
+    }
+    // Broad woven motifs and irregular short fringes survive distant views.
+    for (var i = -1; i <= 1; i++) {
+      var y = i * hy * .45, w = hx * (i ? .32 : .50);
+      rugPatch(p, -w, y - 1.1, w, y + 1.1, .93, 153, 125, 88);
+      var cc = Math.cos(p.rot || 0), ss = Math.sin(p.rot || 0), diamondW = hx * .12, diamondH = hy * .12;
+      P.face(0, 0, 1, 153, 125, 88,
+        p.x - (y - diamondH) * ss, p.y + (y - diamondH) * cc, .935,
+        p.x + diamondW * cc - y * ss, p.y + diamondW * ss + y * cc, .935,
+        p.x - (y + diamondH) * ss, p.y + (y + diamondH) * cc, .935,
+        p.x - diamondW * cc - y * ss, p.y - diamondW * ss + y * cc, .935);
+    }
+    for (var fringe = 0; fringe < 7; fringe++) {
+      var x = (fringe - 3) * hx * .25;
+      var len = fringe % 3 ? 2.0 : 3.2;
+      rugPatch(p, x - .6, -hy - len, x + .6, -hy + .1, .91, 158, 139, 102);
+      rugPatch(p, x - .6, hy - .1, x + .6, hy + len, .91, 158, 139, 102);
+    }
+  }
+
   /* 道具的物理尺寸与配色。表在渲染器的 PROP_KINDS 里（那是数据，不是绘制），
      这里只做一次换算，和搬迁前完全一致。 */
   function propSize(p) {
@@ -266,6 +315,11 @@
   function drawProp(p, time) {
     if (!P || p.broken) return;
     var s = propSize(p);
+    if (s.k.decorative) {
+      var cam = P.camera();
+      var margin = Math.max(s.sx, s.sy, s.h);
+      if (Math.abs(p.x - cam.x) > 520 + margin || p.y < cam.y - 520 - margin || p.y > cam.y + 340 + margin) return;
+    }
     if (p.breakFlash > 0) { s.cr = Math.min(240, s.cr + 55); s.cg += 35; s.cb += 20; }
     var open = p.kind === 'door' && p.solidNow === false;
     var i, lx, ly;
@@ -275,13 +329,81 @@
        方向取决于实际灯光位置，不随玩家位置旋转。 */
     /* 半透明回绘只重画物体本身，避免重复提交同一物体的接触影和长影。 */
     var ghost = P.coverDrawing && P.coverDrawing();
-    if (!open && s.h > 6 && !ghost) {
+    if (!open && !s.k.flat && !s.k.mounted && s.h > 6 && !ghost) {
       var pr = Math.max(s.sx, s.sy) * 0.5;
       P.castShadow(p.x, p.y, pr, s.h, 0.20, p);
       P.shadowDisc(p.x, p.y, pr, 0.3);
     }
 
     switch (p.kind) {
+      case 'urn': {
+        var urnYaw = p.rot || 0, rx = s.sx * .5, ry = s.sy * .5;
+        P.octagonal(p.x, p.y, 0, rx, ry, s.h * .55, .60, 1, urnYaw, s.cr, s.cg, s.cb, false);
+        P.octagonal(p.x, p.y, s.h * .55, rx, ry, s.h * .29, 1, .53, urnYaw, s.cr * 1.07, s.cg * 1.04, s.cb, false);
+        P.octagonal(p.x, p.y, s.h * .84, rx, ry, s.h * .16, .53, .63, urnYaw, s.cr * .83, s.cg * .84, s.cb * .85, false);
+        P.octagonal(p.x, p.y, s.h * .93, rx * .47, ry * .47, .1, 1, 1, urnYaw, 45, 38, 30, true);
+        P.octagonal(p.x, p.y, s.h * .32, rx * .92, ry * .92, .8, 1, 1, urnYaw, s.cr * .77, s.cg * .78, s.cb * .79, false);
+        break;
+      }
+      case 'planter': {
+        var plantYaw = p.rot || 0, potH = s.h * .40, radiusX = s.sx * .28, radiusY = s.sy * .28;
+        P.octagonal(p.x, p.y, 0, radiusX, radiusY, potH, .68, 1, plantYaw, s.cr, s.cg, s.cb, false);
+        P.octagonal(p.x, p.y, potH, radiusX * 1.08, radiusY * 1.08, s.h * .045, 1, 1, plantYaw, s.cr * 1.12, s.cg * 1.09, s.cb, false);
+        P.octagonal(p.x, p.y, potH + .1, radiusX * .91, radiusY * .91, .2, 1, 1, plantYaw, 56, 51, 32, true);
+        P.box(p.x, p.y, potH, 1.3, 1.3, s.h * .36, plantYaw, 78, 101, 55, 1);
+        for (i = 0; i < 5; i++) {
+          var angle = plantYaw + i * 2.4, reach = s.sx * (.33 + i % 2 * .10);
+          var ux = Math.cos(angle), uy = Math.sin(angle), width = Math.min(s.sx, s.sy) * .13;
+          var tipX = p.x + ux * reach, tipY = p.y + uy * reach, tipZ = s.h * (.74 + i % 3 * .10);
+          var ridgeX = p.x + ux * reach * .52, ridgeY = p.y + uy * reach * .52, ridgeZ = Math.min(s.h, tipZ + s.h * .1);
+          leafFace(87, 125 + i % 2 * 12, 73, p.x, p.y, potH + 2, ridgeX - uy * width, ridgeY + ux * width, ridgeZ, tipX, tipY, tipZ);
+          leafFace(111, 142 + i % 2 * 10, 83, p.x, p.y, potH + 2, tipX, tipY, tipZ, ridgeX + uy * width, ridgeY - ux * width, ridgeZ - 1.5);
+        }
+        break;
+      }
+      case 'sack': {
+        var sackYaw = p.rot || 0;
+        P.octagonal(p.x, p.y, 0, s.sx * .5, s.sy * .5, s.h * .62, .76, 1, sackYaw, s.cr, s.cg, s.cb, false);
+        P.octagonal(p.x, p.y, s.h * .62, s.sx * .5, s.sy * .5, s.h * .28, 1, .25, sackYaw, s.cr * .93, s.cg * .94, s.cb * .92, true);
+        P.box(p.x, p.y, s.h * .88, s.sx * .23, s.sy * .23, s.h * .12, sackYaw, 99, 83, 54, 1.02);
+        for(i = -1; i <= 1; i += 2) P.localBox(p.x, p.y, sackYaw, i * s.sx * .23, s.sy * .40, s.h * .12,
+          .65, .6, s.h * .48, 115, 101, 69, 1);
+        break;
+      }
+      case 'books': {
+        for (i = 0; i < 3; i++) {
+          var bookYaw = (p.rot || 0) + (i - 1) * .13, bookH = s.h / 3;
+          var bookW = s.sx * (1 - i * .08), bookD = s.sy * (1 - i * .05), z = .6 + i * bookH;
+          var red = i === 1 ? 82 : s.cr, green = i === 1 ? 107 : s.cg, blue = i === 1 ? 96 : s.cb;
+          P.box(p.x, p.y, z, bookW, bookD, bookH * .18, bookYaw, red, green, blue, 1);
+          P.box(p.x, p.y, z + bookH * .18, bookW * .91, bookD * .90, bookH * .63, bookYaw, 182, 168, 128, 1);
+          P.box(p.x, p.y, z + bookH * .81, bookW, bookD, bookH * .19, bookYaw, red, green, blue, 1.06);
+        }
+        break;
+      }
+      case 'banner': {
+        var yaw = p.rot || 0, cc = Math.cos(yaw), ss = Math.sin(yaw), half = s.sx * .5;
+        P.localBox(p.x, p.y, yaw, 0, 0, s.h - 1, s.sx + 5, 1.5, 1.5, 129, 112, 75, 1.1);
+        for(i = 0; i < 3; i++) {
+          var x0 = -half + i * s.sx / 3, x1 = x0 + s.sx / 3;
+          var y0 = i % 2 ? 1.4 : .5, y1 = i % 2 ? .5 : 1.4, bottom = s.h * (.30 + (i === 1 ? 0 : .045));
+          var slope = (y0 - y1) / (x1 - x0), len = Math.sqrt(1 + slope * slope), nX = slope / len, nY = 1 / len;
+          P.face(nX * cc - nY * ss, nX * ss + nY * cc, 0, s.cr * (i === 1 ? .91 : 1), s.cg, s.cb,
+            p.x + x0 * cc - y0 * ss, p.y + x0 * ss + y0 * cc, bottom,
+            p.x + x1 * cc - y1 * ss, p.y + x1 * ss + y1 * cc, bottom + (i === 2 ? 1.7 : 0),
+            p.x + x1 * cc - y1 * ss, p.y + x1 * ss + y1 * cc, s.h - 1,
+            p.x + x0 * cc - y0 * ss, p.y + x0 * ss + y0 * cc, s.h - 1);
+        }
+        for(i = -1; i <= 1; i += 2) P.localBox(p.x, p.y, yaw, i * half * .78, 1.7, s.h * .39, 1, .2, s.h * .51, 156, 130, 86, 1);
+        var centerZ = s.h * .65, badge = s.sx * .19, front = 1.85;
+        P.face(-ss, cc, 0, 163, 137, 88,
+          p.x - front * ss, p.y + front * cc, centerZ + badge,
+          p.x + badge * cc - front * ss, p.y + badge * ss + front * cc, centerZ,
+          p.x - front * ss, p.y + front * cc, centerZ - badge,
+          p.x - badge * cc - front * ss, p.y - badge * ss + front * cc, centerZ);
+        break;
+      }
+      case 'rug': drawRug(p, s); break;
       case 'desk': {
         var deskYaw = p.rot || 0;
         // 桌下留空，围板与腿连接；碰撞范围仍由地图数据控制。
@@ -468,10 +590,12 @@
     var cam = P.camera();
     for (var i = 0; i < world.props.length; i++) {
       var p = world.props[i];
-      if (p.kind !== 'blood' && p.kind !== 'sigil') continue;
+      if (p.broken || (p.kind !== 'blood' && p.kind !== 'sigil' && p.kind !== 'rug')) continue;
       var r = Math.max(p.tw || 1, p.th || 1) * P.T * 0.5;
       if (Math.abs(p.x - cam.x) > 520 || p.y < cam.y - 520 || p.y > cam.y + 340) continue;
-      if (p.kind === 'blood') {
+      if (p.kind === 'rug') {
+        drawRug(p, propSize(p));
+      } else if (p.kind === 'blood') {
         if (G.Blood && P.bloodDecal) {
           var variant = Math.floor(G.hash2(Math.round(p.x), Math.round(p.y), 811) * 8);
           P.bloodDecal(world, p.x, p.y, (p.tw || 1) * P.T * .5, (p.th || 1) * P.T * .5,

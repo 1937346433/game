@@ -374,7 +374,7 @@
       return {
         best: 0, coins: 0, runs: 0, volume: 0.55, difficulty: 'normal',
         // 剧情进度：跨局保留。地牢每局重来，故事不会重来。
-        story: { flags: {}, seen: {} }
+        story: { flags: {}, seen: {}, interactions: {} }
       };
     },
 

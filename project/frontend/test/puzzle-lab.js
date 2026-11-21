@@ -6,6 +6,7 @@
   var G = window.G, data = G.PuzzleLabData, rooms = data.rooms, definition = data.definition;
   var game, state, targets = [], active = null, lowLight = false, completed = false;
   var dirty = false, elapsed = 0, wasMoving = false, lastPose = null;
+  var interacted = Object.create(null);
   var saves = G.PuzzleSaves.create(function () { return window.localStorage; }, {
     auto: 'abyss.puzzle-lab.v1', manual: 'abyss.puzzle-lab.checkpoint.v1'
   });
@@ -17,6 +18,7 @@
     snapshot.movement = G.Movement.capture(p);
     snapshot.lowLight = lowLight;
     snapshot.completed = completed;
+    snapshot.interacted = Object.keys(interacted);
     return snapshot;
   }
   function save(message) {
@@ -60,9 +62,9 @@
     G.Render3D.snap(p.x, p.y); G.Render3D.coverFade.reset();
     G.Camera.snapTo(p.x, p.y, w);
     G.Story.setPrompt(''); active = null;
-    targets = rooms[id].targets.map(function (target, index) {
+    targets = rooms[id].targets.map(function (target) {
       var marker = w.markers[target.at];
-      return Object.assign({}, target, { markerId: id + ':' + index, x: marker.x, y: marker.y + (target.dy || 0) });
+      return Object.assign({}, target, { markerId: id + ':' + target.at, x: marker.x, y: marker.y + (target.dy || 0) });
     });
     lastPose = { x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY,
       stamina: p.stamina, delay: p.staminaDelay, exhausted: p.runExhausted };
@@ -74,6 +76,14 @@
     if (G.Story.isRunning()) G.Story.stop(null);
     game.hideItemGet();
     state = G.Puzzles.create(definition, snapshot);
+    interacted = Object.create(null);
+    Object.keys(rooms).forEach(function (id) {
+      rooms[id].targets.forEach(function (target) {
+        var key = id + ':' + target.at;
+        var legacy = snapshot && snapshot.interacted === undefined && (hintStatus(target) || target.type === 'switch' && state.isOn(target.id));
+        if (legacy || snapshot && Array.isArray(snapshot.interacted) && snapshot.interacted.indexOf(key) !== -1) interacted[key] = true;
+      });
+    });
     lowLight = !!(snapshot && snapshot.lowLight); completed = !!(snapshot && snapshot.completed);
     dirty = false; elapsed = 0; wasMoving = false;
     G.Input.clear();
@@ -120,7 +130,7 @@
       { label: '收起钥匙，返回探索', onSelect: leave }
     ], { label: '三位密码', maxLength: 3, inputMode: 'numeric', value: value || '' });
   }
-  function showLock(id) {
+  function showLock(id, target) {
     var lock = definition.locks[id];
     if (state.isSolved(id)) { present(lock.name, '门已打开，可以通过。'); return; }
     if (state.missingSwitches(id).length) { present(lock.name, '电源未接通，请先到器材间操作供电开关。'); return; }
@@ -129,7 +139,7 @@
       label: lock.name,
       items: (lock.item ? [lock.item] : owned).map(function (itemId) { return { item: itemId, use: '将选中的物品插入锁孔，再输入机关编号。' }; }),
       validate: function () { return !state.isSolved(id) && !state.missingSwitches(id).length; },
-      onConfirm: function (option) { showPassword(id, option.item); return true; }
+      onConfirm: function (option) { markInteracted(target); showPassword(id, option.item); return true; }
     });
   }
   function showSwitch(id) {
@@ -143,6 +153,10 @@
   }
   function interact(target) {
     G.Input.consume('interact'); G.Audio.unlock();
+    // A lock's item picker records the visit on confirmation; information-only
+    // messages (no power/already open) are accepted inspections immediately.
+    var picker = target.type === 'lock' && !state.isSolved(target.id) && !state.missingSwitches(target.id).length;
+    if (!picker) markInteracted(target);
     if (target.to) { enterRoom(target.to, target.arrival); save('已进入' + game.world.mapName + '。'); }
     else if (target.type === 'clue') {
       var clue = definition.clues[target.id];
@@ -153,15 +167,20 @@
         var gained = item(target.id);
         game.showItemGet(gained); G.Audio.play('pickup'); save(gained.name + '已放入背包。');
       } else present('木箱', '木箱已经空了。');
-    } else if (target.type === 'lock') showLock(target.id);
+    } else if (target.type === 'lock') showLock(target.id, target);
     else if (target.type === 'switch') showSwitch(target.id);
+  }
+  function markInteracted(target) {
+    if (!target || interacted[target.markerId]) return;
+    interacted[target.markerId] = true;
+    save();
   }
   function interactions() {
     if (G.Input.pressed('journal')) { showJournal(); return; }
     active = G.Puzzles.nearby(targets, game.player, function (target) {
       return game.world.hasLineOfSight(game.player.x, game.player.y, target.x, target.y);
     });
-    if (active) active.hintStatus = hintStatus(active);
+    if (active) { active.hintStatus = hintStatus(active); active.interacted = !!interacted[active.markerId]; }
     G.Story.setPrompt(active ? '按 E 交互：' + active.label : '', active);
     if (active && G.Input.pressed('interact')) interact(active);
   }
@@ -175,6 +194,7 @@
   function markers() {
     return targets.map(function (target) { return { id: target.markerId, x: target.x, y: target.y,
       kind: 'interact', label: target.label, near: target === active, focused: target === active,
+      interacted: !!interacted[target.markerId],
       hintZ: target.type === 'clue' ? 28 : target.type === 'item' ? 24 : target.type === 'switch' ? 24 : 46,
       hintStatus: hintStatus(target) }; });
   }

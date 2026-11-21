@@ -14,6 +14,8 @@
       !['x', 'y', 'dirX', 'dirY'].every(function (key) { return Number.isFinite(snapshot.player[key]); }))) return false;
     if (snapshot.lowLight !== undefined && typeof snapshot.lowLight !== 'boolean') return false;
     if (snapshot.completed !== undefined && typeof snapshot.completed !== 'boolean') return false;
+    if (snapshot.interacted !== undefined && (!Array.isArray(snapshot.interacted) ||
+      !snapshot.interacted.every(function (id) { return typeof id === 'string'; }))) return false;
     if (snapshot.movement !== undefined && (!snapshot.movement ||
       !Number.isFinite(snapshot.movement.stamina) || snapshot.movement.stamina < 0 ||
       !Number.isFinite(snapshot.movement.recoveryDelay) || snapshot.movement.recoveryDelay < 0 ||

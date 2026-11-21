@@ -1030,6 +1030,12 @@
   function wallCoverAlpha(tx, ty) { return coverAlpha(wallCoverKey(tx, ty)); }
 
   function propCoverAlpha(p) {
+    // Wall hangings follow the wall's fade instead of remaining as opaque cloth.
+    if (p.kind === 'banner') {
+      var yaw = p.rot || 0;
+      return wallCoverAlpha(Math.floor((p.x + Math.sin(yaw) * 3) / G.TILE),
+        Math.floor((p.y - Math.cos(yaw) * 3) / G.TILE));
+    }
     var props = coverWorld && coverWorld.props;
     var index = props ? props.indexOf(p) : -1;
     return index < 0 ? 1 : coverAlpha(propCoverKey(p, index));
@@ -1084,7 +1090,7 @@
     if (world.props) {
       for (var i = 0; i < world.props.length; i++) {
         var p = world.props[i];
-        if (!p || p.broken || p.kind === 'blood' || p.kind === 'sigil') continue;
+        if (!p || p.broken || p.kind === 'blood' || p.kind === 'sigil' || p.kind === 'rug' || p.kind === 'banner') continue;
         if (p.solidNow === false) continue;       // 开着的门不再是掩体
         var k = PROP_KINDS[p.kind] || PROP_KINDS.crate;
         var sx = (p.tw === undefined ? 1 : p.tw) * T * k.fw * 0.5;
@@ -1333,14 +1339,21 @@
     stele:  { fw: 0.56, fd: 0.56, h: 46, r: 150, g: 164, b: 151, top: 1.08 },
     door:   { fw: 0.98, fd: 0.26, h: 42, r: 129, g: 113, b: 79,  top: 1.08 },
     lamp:   { fw: 0.26, fd: 0.26, h: 36, r: 112, g: 105, b: 78,  top: 1.06 },
-    rubble: { fw: 0.70, fd: 0.70, h: 10, r: 118, g: 130, b: 117, top: 1.08 }
+    rubble: { fw: 0.70, fd: 0.70, h: 10, r: 118, g: 130, b: 117, top: 1.08 },
+    urn:    { fw: 0.56, fd: 0.56, h: 22, r: 151, g: 106, b: 77, top: 1.06, decorative: true },
+    planter:{ fw: 0.72, fd: 0.72, h: 32, r: 152, g: 104, b: 72, top: 1.06, decorative: true, occluderHeight: .43 },
+    sack:   { fw: 0.66, fd: 0.56, h: 15, r: 151, g: 135, b: 98, top: 1.04, decorative: true },
+    books:  { fw: 0.68, fd: 0.52, h: 7, r: 117, g: 83, b: 66, top: 1.04, decorative: true },
+    rug:    { fw: 0.96, fd: 0.96, h: 1, r: 104, g: 65, b: 57, top: 1, decorative: true, flat: true },
+    banner: { fw: 0.66, fd: 0.04, h: 44, r: 117, g: 72, b: 62, top: 1, decorative: true, mounted: true }
   };
 
   function propOccluder(p) {
     if (p.broken) return null;
     var k = PROP_KINDS[p.kind];
-    if (!k || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
+    if (!k || k.flat || k.mounted || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
     var height = p.h === undefined ? k.h : p.h;
+    if (k.occluderHeight) height *= k.occluderHeight;
     if (height <= 1) return null;
     return { x: p.x, y: p.y, hw: (p.tw || 1) * T * k.fw * .5,
       hh: (p.th || 1) * T * k.fd * .5, c: Math.cos(p.rot || 0), s: Math.sin(p.rot || 0),
@@ -1498,7 +1511,7 @@
       if (game.world.props) {
         for (i = 0; i < game.world.props.length; i++) {
           var pr = game.world.props[i];
-          if (pr.broken || pr.kind === 'blood' || pr.kind === 'sigil') continue;
+          if (pr.broken || pr.kind === 'blood' || pr.kind === 'sigil' || pr.kind === 'rug') continue;
           if (propCoverAlpha(pr) < 0.995) continue;   // 淡出中的道具留到透明通道
           drawables.push({ __prop: pr, y: pr.y });
         }
@@ -1520,7 +1533,7 @@
       if (game.world.props) {
         for (i = 0; i < game.world.props.length; i++) {
           var coverProp = game.world.props[i];
-          if (!coverProp || coverProp.broken || coverProp.kind === 'blood' || coverProp.kind === 'sigil') continue;
+          if (!coverProp || coverProp.broken || coverProp.kind === 'blood' || coverProp.kind === 'sigil' || coverProp.kind === 'rug') continue;
           var ca = propCoverAlpha(coverProp);
           if (ca >= 0.995) continue;
           viewPort.beginCover(ca);

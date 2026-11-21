@@ -28,94 +28,180 @@
   var COLS = 10, ROWS = 4;   // 格子数：横排的腰带式背包
   var CAPACITY = 8;          // 携带上限按件计算，每件占一格
 
-  /* 原创 12x28 点阵；左上受光，铁灰与锈色分开。格内和详情共用一个位图。 */
-  var SPRITES = {
-    key: {
-      pal: { d: '#4b4535', o: '#877553', l: '#c0b18b', h: '#ded3ae', r: '#97613d' },
-      art: [
-        '....lllo....',
-        '..llhhlood..',
-        '.lhl....ood.',
-        '.hl......od.',
-        'lh........od',
-        'll........rd',
-        'lo........rd',
-        '.lo......rd.',
-        '.olo....rdd.',
-        '..oollrddd..',
-        '....lood....',
-        '....hlood...',
-        '....llodd...',
-        '.....lod....',
-        '.....lod....',
-        '.....lrd....',
-        '.....lod....',
-        '.....lod....',
-        '.....lod....',
-        '.....lrd....',
-        '.....lod....',
-        '.....loollod',
-        '.....loodddd',
-        '.....lod..dd',
-        '.....lod....',
-        '.....loollod',
-        '.....loodddd',
-        '.....odd..dd'
-      ]
-    }
+  /* Shared 48x64 inventory portraits: dark contours, upper-left warm light,
+     cool metal shadows and restrained wear. All surfaces use the same cached
+     transparent bitmap; no downloads, animation, RNG or per-frame painting. */
+  var ICON_NAMES = ['key', 'pick', 'pry', 'match', 'flint', 'talisman'];
+  var ART = {
+    ink: '#252d29', shade: '#3b443c', steelDark: '#4e605b', steel: '#81948b',
+    steelLight: '#b8c6b3', glint: '#e6dfbd', copperDark: '#644730', copper: '#a16e43',
+    copperLight: '#cb9d60', brass: '#e1bf7d', rustDark: '#703e2e', rust: '#ab6340',
+    leatherDark: '#43352b', leather: '#705039', leatherLight: '#a47a4d',
+    woodDark: '#806040', wood: '#b69360', woodLight: '#dfc28b',
+    redDark: '#713b32', red: '#ac4d39', redLight: '#d47c52',
+    paperDark: '#8e784f', paper: '#c1aa76', paperLight: '#e4ce98', paperEdge: '#f0dfaf',
+    patina: '#577d6b', patinaLight: '#8ca58c'
   };
+  var bitmapCache = Object.create(null);
 
-  var bitmapCache = {};
-
-  // 与已确认的实机预览共用点阵造型，背包、获得提示和交互窗口使用同一缓存。
-  function toolBitmap(name) {
-    if (['pick', 'pry', 'match', 'flint', 'talisman'].indexOf(name) < 0) return null;
-    var off = document.createElement('canvas'); off.width = 18; off.height = 28;
-    var c = off.getContext('2d'); if (!c) return null;
-    function rect(x, y, w, h, color) { c.fillStyle = color; c.fillRect(x, y, w, h); }
-    if (name === 'pick') {
-      rect(6, 3, 3, 19, '#a1aa9a'); rect(7, 1, 9, 3, '#d5d6ba'); rect(3, 19, 7, 7, '#796344'); rect(4, 19, 2, 7, '#b2945d');
-    } else if (name === 'pry') {
-      rect(6, 3, 4, 23, '#937b4d'); rect(4, 1, 6, 4, '#c0a76d'); rect(2, 3, 4, 5, '#a69364'); rect(7, 5, 1, 19, '#d4b676'); rect(9, 23, 6, 3, '#bca16d');
-    } else if (name === 'match') {
-      rect(7, 5, 3, 21, '#c8ac74'); rect(6, 2, 5, 6, '#ac4b36'); rect(7, 2, 2, 3, '#dd7951');
-    } else if (name === 'flint') {
-      rect(5, 5, 8, 17, '#737e76'); rect(3, 9, 12, 10, '#94a191'); rect(6, 5, 5, 3, '#b9c1ab'); rect(5, 11, 3, 7, '#c4c8aa'); rect(11, 12, 3, 8, '#4d5e56');
-    } else {
-      rect(3, 2, 12, 24, '#c7b47e'); rect(4, 3, 9, 21, '#e2ce96'); rect(8, 5, 2, 16, '#a95b3b'); rect(6, 7, 6, 2, '#a95b3b'); rect(5, 13, 7, 2, '#a95b3b'); rect(6, 19, 5, 2, '#a95b3b');
-    }
-    return { canvas: off, w: 18, h: 28 };
-  }
-
-  /* 点阵只画一次，之后每次用都是从这张离屏图拷一份 */
   function bitmap(name) {
+    if (ICON_NAMES.indexOf(name) < 0) return null;
     if (bitmapCache[name]) return bitmapCache[name];
-    if (!SPRITES[name]) {
-      var tool = toolBitmap(name);
-      if (tool) bitmapCache[name] = tool;
-      return tool;
+    var width = 48, height = 64, pixels = new Array(width * height);
+    var off = document.createElement('canvas'); off.width = width; off.height = height;
+    var ctx = off.getContext && off.getContext('2d'); if (!ctx) return null;
+    function dot(x, y, color) {
+      if (x >= 0 && y >= 0 && x < width && y < height) pixels[y * width + x] = color;
     }
-    var spec = SPRITES[name], art = spec.art;
-    var h = art.length, w = art[0].length;
-    var off = document.createElement('canvas');
-    var c2 = off.getContext && off.getContext('2d');
-    if (!c2) return null;
-    off.width = w;
-    off.height = h;
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        var col = spec.pal[art[y].charAt(x)];
-        if (!col) continue;                  // '.'（和没定义的字符一样）留空
-        c2.fillStyle = col;
-        c2.fillRect(x, y, 1, 1);
+    function rect(x, y, w, h, color) {
+      for (var py = y; py < y + h; py++) for (var px = x; px < x + w; px++) dot(px, py, color);
+    }
+    function line(x0, y0, x1, y1, color, size) {
+      size = size || 1;
+      var dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, error = dx + dy;
+      while (true) {
+        rect(x0 - Math.floor(size / 2), y0 - Math.floor(size / 2), size, size, color);
+        if (x0 === x1 && y0 === y1) break;
+        var twice = error * 2;
+        if (twice >= dy) { error += dy; x0 += sx; }
+        if (twice <= dx) { error += dx; y0 += sy; }
       }
     }
-    bitmapCache[name] = { canvas: off, w: w, h: h };
+    // Rasterize at integer pixel centres: authored edges stay crisp, with no
+    // semi-transparent antialias fringe on either parchment or dark slots.
+    function poly(points, color) {
+      var low = height, high = 0;
+      for (var n = 1; n < points.length; n += 2) { low = Math.min(low, points[n]); high = Math.max(high, points[n]); }
+      for (var y = Math.max(0, Math.floor(low)); y < Math.min(height, Math.ceil(high)); y++) {
+        var cuts = [];
+        for (var i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+          var ay = points[i + 1], by = points[j + 1];
+          if ((ay > y + .5) !== (by > y + .5)) cuts.push(points[i] + (y + .5 - ay) * (points[j] - points[i]) / (by - ay));
+        }
+        cuts.sort(function (a, b) { return a - b; });
+        for (var k = 0; k + 1 < cuts.length; k += 2) {
+          for (var x = Math.max(0, Math.ceil(cuts[k] - .5)); x < Math.min(width, Math.ceil(cuts[k + 1] - .5)); x++) dot(x, y, color);
+        }
+      }
+    }
+    var C = ART;
+    if (name === 'key') {
+      // Hollow iron bow, faceted collar and two square wards. The ring hole
+      // and tooth gaps remain genuine transparency, visible at slot scale.
+      poly([19,23, 26,22, 37,51, 43,50, 45,56, 39,58, 38,55, 34,56, 35,60, 28,61, 17,30], C.ink);
+      poly([21,25, 25,25, 34,51, 32,57, 29,57, 20,30], C.steelDark);
+      line(21,28,30,55,C.steel,3); line(20,28,28,51,C.steelLight);
+      poly([29,43, 38,41, 40,47, 37,48, 36,46, 31,48],C.ink);
+      poly([31,44, 37,43, 38,45, 32,47],C.copper);
+      line(31,44,36,43,C.brass);line(34,53,42,52,C.steelLight,2);
+      poly([13,4, 23,3, 31,9, 34,17, 30,25, 23,30, 14,28, 8,23, 5,14, 8,7],C.ink);
+      poly([13,6, 23,5, 29,10, 32,17, 28,24, 22,28, 15,26, 10,21, 7,14, 10,8],C.steelDark);
+      poly([12,7, 22,6, 28,11, 29,16, 26,12, 22,10, 15,11, 12,16, 14,23, 10,20, 9,13],C.steelLight);
+      poly([15,10, 22,10, 27,14, 27,19, 23,24, 17,23, 13,18, 13,14],null);
+      line(17,25,22,26,C.steel,2);line(27,21,30,16,C.rust,2);
+      line(13,7,20,6,C.glint);rect(10,9,2,2,C.glint);
+      line(18,28,26,26,C.copperDark,3);line(18,27,25,25,C.brass);
+      rect(27,41,2,3,C.rust);rect(30,52,2,2,C.rustDark);
+    } else if (name === 'pick') {
+      // Thin steel rake with three teeth; a separate tension wrench creates
+      // a recognisable paired-tool silhouette without resembling a crowbar.
+      poly([29,22, 34,22, 34,51, 41,51, 41,56, 28,56],C.ink);
+      rect(30,24,3,29,C.steelDark);rect(30,24,1,27,C.steelLight);
+      rect(31,52,8,2,C.steel);rect(36,52,3,1,C.glint);
+      poly([17,36, 18,13, 24,9, 25,5, 30,4, 33,7, 31,12, 28,13, 25,12, 22,16, 22,37],C.ink);
+      poly([18,35, 20,14, 26,10, 27,6, 30,6, 30,9, 27,11, 21,16, 20,36],C.steel);
+      line(20,16,19,34,C.steelLight);line(24,11,27,8,C.glint);
+      rect(28,5,2,2,C.steelLight);rect(23,11,2,2,C.steelLight);rect(30,8,2,2,C.steelDark);
+      poly([13,34, 22,34, 25,38, 23,57, 20,61, 12,60, 9,56, 11,39],C.ink);
+      poly([14,36, 21,36, 23,40, 21,56, 18,59, 13,58, 11,55, 13,40],C.leather);
+      poly([14,38, 17,37, 15,55, 17,58, 13,57, 12,54],C.leatherLight);
+      poly([20,39, 22,40, 20,56, 18,58, 18,51],C.leatherDark);
+      line(13,42,21,40,C.leatherDark);line(12,48,21,46,C.leatherDark);line(12,54,20,52,C.leatherDark);
+      line(14,43,17,42,C.wood);line(13,49,16,48,C.wood);line(13,55,15,54,C.wood);
+      rect(13,35,9,3,C.copperDark);rect(13,35,8,1,C.brass);
+      rect(16,38,2,2,C.glint);rect(15,56,2,2,C.brass);
+    } else if (name === 'pry') {
+      // Thick bent copper stock, claw-shaped upper end and broad bevelled
+      // lower wedge. Green oxidation sits in recesses, not over the highlight.
+      poly([12,5, 23,3, 29,8, 28,16, 21,49, 30,52, 35,57, 33,61, 18,58, 13,53, 19,20, 16,17, 8,20, 6,16, 8,9],C.ink);
+      poly([12,7, 22,5, 27,9, 25,17, 18,50, 22,54, 31,55, 33,58, 31,59, 19,56, 15,52, 21,19, 17,14, 9,17, 9,12],C.copper);
+      poly([13,7, 22,6, 25,9, 23,12, 19,11, 13,13, 10,16, 9,13],C.copperLight);
+      line(23,18,16,50,C.brass,2);line(26,17,19,51,C.copperDark,2);
+      poly([17,51, 20,54, 30,56, 32,58, 22,56, 18,55],C.copperLight);
+      line(20,55,31,58,C.brass);rect(31,58,2,1,C.glint);
+      // Open claw notch and hammered wear on the bend.
+      poly([9,15, 16,12, 17,14, 10,18, 8,18],null);
+      line(11,9,16,7,C.glint);rect(21,8,3,1,C.brass);
+      poly([23,24, 25,21, 24,29, 21,33],C.patina);
+      rect(21,26,2,3,C.patinaLight);rect(18,43,2,4,C.patina);
+      line(18,35,20,34,C.copperDark);line(17,40,19,39,C.copperDark);line(21,54,24,55,C.rustDark);
+    } else if (name === 'match') {
+      // A single unused match: broad red mineral head, pale square-cut wood
+      // and a dark side plane. No flame, so it reads as an inventory item.
+      poly([17,17, 25,15, 35,55, 34,60, 28,61, 25,58],C.ink);
+      poly([19,18, 24,17, 33,56, 32,59, 29,59, 27,56],C.wood);
+      poly([19,18, 21,18, 30,56, 29,59, 27,56],C.woodLight);
+      line(24,23,31,53,C.woodDark);line(22,31,27,53,C.paper);
+      poly([10,6, 16,3, 22,4, 26,8, 28,17, 25,23, 18,25, 12,21, 8,12],C.ink);
+      poly([12,7, 16,5, 22,6, 25,10, 26,17, 23,21, 18,23, 13,19, 10,12],C.red);
+      poly([12,8, 16,6, 21,7, 23,10, 18,9, 14,12, 14,17, 12,15, 11,11],C.redLight);
+      poly([23,12, 25,12, 26,17, 23,21, 18,23, 16,20, 21,20],C.redDark);
+      rect(14,7,3,2,C.woodLight);rect(12,12,2,2,C.paper);rect(17,13,2,2,C.redDark);
+      rect(21,10,2,2,C.red);rect(16,18,2,2,C.redLight);rect(23,18,2,2,C.rustDark);
+      line(29,58,31,58,C.paperEdge);rect(29,48,1,3,C.woodDark);
+    } else if (name === 'flint') {
+      // Asymmetric, chipped flint on a small leather rest. Broad cool facets
+      // replace the old rectangular pebble; the chalky cortex gives a warm rim.
+      poly([7,46, 29,38, 42,46, 39,56, 16,61, 6,55],C.ink);
+      poly([9,47, 29,40, 40,47, 37,54, 16,59, 8,54],C.leather);
+      line(10,52,17,57,C.leatherLight);line(18,57,35,53,C.leatherLight);
+      rect(14,53,2,1,C.wood);rect(20,55,2,1,C.wood);rect(28,53,2,1,C.wood);
+      poly([14,7, 26,4, 37,12, 42,26, 38,42, 29,53, 14,50, 5,39, 6,22],C.ink);
+      poly([15,9, 26,6, 35,13, 40,26, 36,41, 28,51, 15,48, 7,38, 8,23],C.paperDark);
+      poly([16,10, 26,8, 34,14, 38,27, 34,40, 27,48, 16,46, 9,37, 10,23],C.steelDark);
+      poly([16,10, 26,8, 31,14, 22,22, 11,25],C.steelLight);
+      poly([11,25, 22,22, 26,32, 17,41, 9,36],C.steel);
+      poly([22,22, 31,14, 37,27, 26,32],C.steel);
+      poly([26,32, 37,27, 34,40, 27,48, 17,41],C.shade);
+      poly([17,41, 26,32, 23,42, 27,48, 16,46, 10,38],C.steelDark);
+      line(16,11,24,9,C.glint);line(12,23,21,21,C.glint);
+      line(22,23,25,29,C.steelLight);line(31,16,35,24,C.steelLight);
+      poly([8,29, 13,27, 10,32],C.glint);poly([30,44, 34,39, 32,45],C.paper);
+      line(17,29,14,34,C.steelDark);line(25,12,22,16,C.steel);rect(14,43,2,1,C.steelLight);
+    } else {
+      // Folded ochre paper, cinnabar seal and a branching flame sigil. Wide
+      // red strokes survive the small slot; paper fibres stay sparse.
+      poly([11,5, 32,3, 39,10, 37,53, 33,60, 27,57, 21,60, 17,56, 9,57, 7,48, 9,17],C.ink);
+      poly([12,7, 31,5, 37,11, 35,52, 32,57, 27,55, 21,57, 17,54, 11,55, 9,47, 11,18],C.paper);
+      poly([13,8, 29,6, 33,12, 31,52, 27,54, 21,56, 18,52, 12,53, 11,46],C.paperLight);
+      poly([30,5, 37,11, 30,13],C.paperEdge);
+      line(30,13,36,12,C.paperDark);line(12,10,11,43,C.paperEdge);
+      line(34,16,33,47,C.paperDark);line(14,36,31,34,C.paper);line(14,37,30,35,C.paperEdge);
+      rect(16,11,10,9,C.redDark);rect(17,12,8,7,C.red);rect(18,13,5,1,C.paper);
+      rect(18,15,2,3,C.paperLight);rect(22,14,1,4,C.paperLight);
+      // The motif is invented: an ember above a forked flame, not tiny text.
+      poly([23,22, 27,25, 23,29, 20,26],C.red);
+      line(23,28,22,43,C.red,3);line(17,30,29,29,C.red,2);
+      line(18,33,16,39,C.red,2);line(16,39,21,41,C.red,2);
+      line(28,33,30,39,C.redDark,2);line(29,40,24,43,C.red,2);
+      line(22,43,17,49,C.red,2);line(23,44,27,49,C.red,2);
+      rect(16,50,13,2,C.redDark);rect(16,50,7,1,C.redLight);
+      rect(13,24,2,1,C.paperDark);rect(29,17,1,3,C.paper);rect(31,42,1,4,C.paperDark);
+      line(12,49,15,48,C.paperDark);rect(29,53,2,1,C.paperDark);
+    }
+    // Horizontal runs keep construction cheap; the cache holds only six small
+    // canvases (72 KiB RGBA total). Transparent holes are never filled.
+    for (var y = 0; y < height; y++) for (var x = 0; x < width;) {
+      var color = pixels[y * width + x], end = x + 1;
+      while (end < width && pixels[y * width + end] === color) end++;
+      if (color) { ctx.fillStyle = color; ctx.fillRect(x, y, end - x, 1); }
+      x = end;
+    }
+    bitmapCache[name] = { canvas: off, w: width, h: height };
     return bitmapCache[name];
   }
 
-  /* 一个能直接塞进 DOM 的图标。点阵像素占几个 --u 由 CSS 的 --su 决定
-     （格子里的 1，词条卡里的 2），所以窗口一大它跟着一起长。 */
+  /* DOM 画像统一复制缓存；格子、详情和获得提示由现有 CSS 等比缩放。 */
   function icon(name) {
     var bm = bitmap(name);
     if (!bm) return null;
@@ -126,7 +212,9 @@
     el.setAttribute('aria-hidden', 'true');
     el.style.setProperty('--sw', String(bm.w));
     el.style.setProperty('--sh', String(bm.h));
-    el.getContext('2d').drawImage(bm.canvas, 0, 0);
+    var context = el.getContext('2d');
+    context.imageSmoothingEnabled = false;
+    context.drawImage(bm.canvas, 0, 0);
     return el;
   }
 

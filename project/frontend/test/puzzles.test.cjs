@@ -166,3 +166,15 @@ test('optional stamina checkpoints round-trip and invalid resource fields preser
     assert.equal(values.get('manual'),original);
   }
 });
+
+test('interaction history persists and rolls back with manual puzzle checkpoints',()=>{
+  const {saves,values}=storageFixture();
+  const snapshot={version:2,clues:[],items:[],solved:[],switches:{},interacted:['puzzle.lab:note']};
+  assert.equal(saves.write('manual',snapshot).status,'ok');
+  snapshot.interacted.push('puzzle.store:power');saves.write('auto',snapshot);
+  assert.deepEqual(copy(saves.read('manual').snapshot.interacted),['puzzle.lab:note']);
+  assert.deepEqual(copy(saves.read('auto').snapshot.interacted),snapshot.interacted);
+  const before=values.get('manual');
+  for(const interacted of [null,{},[3]])assert.equal(saves.write('manual',{...snapshot,interacted}).status,'invalid');
+  assert.equal(values.get('manual'),before);
+});

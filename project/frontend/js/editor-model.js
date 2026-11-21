@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   var TYPES = ['group', 'prop', 'spawn', 'marker', 'anchor', 'ui'];
-  var KINDS = ['crate', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil'];
+  var KINDS = ['crate', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner'];
   var ENEMIES = ['slime', 'crawler', 'shooter'];
   var COMPONENTS = {
     Appearance: { label: '外观', types: ['prop'], defaults: { kind: 'crate', color: '#897154', height: 24 } },
@@ -216,6 +216,11 @@
   function createNode(type, x, y, kind) {
     var n = node(type, { prop: '新道具', spawn: '敌人出生点', marker: '标记点', ui: '界面对象', group: '新分组' }[type] || type, x, y);
     if (type === 'prop') { n.components.Appearance = { kind: kind || 'crate', color: '', height: 24 }; n.components.Collision = clone(COMPONENTS.Collision.defaults); }
+    if (type === 'prop' && ['urn', 'planter', 'sack', 'books', 'rug', 'banner'].includes(kind)) {
+      delete n.components.Appearance.height;
+      n.components.Collision.solid = !['books', 'rug', 'banner'].includes(kind);
+      n.components.Collision.pad = kind === 'sack' ? 4.5 : 6;
+    }
     if (type === 'spawn') n.components.Spawn = clone(COMPONENTS.Spawn.defaults);
     if (type === 'marker') n.data.key = '标记-' + n.id.slice(-8);
     if (type === 'ui') { n.data.kind = kind || 'text'; n.width = 180; n.height = 48; n.components.UIStyle = clone(COMPONENTS.UIStyle.defaults); if (kind !== 'panel') n.components.Text = clone(COMPONENTS.Text.defaults); if (kind === 'button') n.components.Action = clone(COMPONENTS.Action.defaults); }

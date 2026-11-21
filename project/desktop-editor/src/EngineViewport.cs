@@ -657,6 +657,12 @@ namespace AbyssCode
                 case "stele": return Color.FromArgb(132, 138, 144);
                 case "altar": return Color.FromArgb(124, 104, 126);
                 case "sigil": return Color.FromArgb(88, 164, 184);
+                case "urn": return Color.FromArgb(151, 106, 77);
+                case "planter": return Color.FromArgb(101, 139, 78);
+                case "sack": return Color.FromArgb(151, 135, 98);
+                case "books": return Color.FromArgb(117, 83, 66);
+                case "rug": return Color.FromArgb(104, 65, 57);
+                case "banner": return Color.FromArgb(117, 72, 62);
                 default: return Color.FromArgb(140, 114, 84);
             }
         }
@@ -708,6 +714,26 @@ namespace AbyssCode
                 float inset = Math.Max(2f, rect.Width * 0.16f);
                 switch (kind)
                 {
+                    case "urn":
+                    case "sack":
+                        g.FillEllipse(darkBrush, rect.Left + rect.Width * .15f, rect.Top + rect.Height * .22f, rect.Width * .7f, rect.Height * .65f);
+                        g.DrawEllipse(pen, rect.Left + rect.Width * .30f, rect.Top + rect.Height * .10f, rect.Width * .4f, rect.Height * .25f);
+                        break;
+                    case "planter":
+                        g.FillEllipse(darkBrush, rect.Left + rect.Width * .28f, rect.Top + rect.Height * .50f, rect.Width * .44f, rect.Height * .42f);
+                        for (int leaf = 0; leaf < 3; leaf++)
+                            g.FillEllipse(brush, rect.Left + rect.Width * (.08f + leaf * .26f), rect.Top + rect.Height * .15f, rect.Width * .30f, rect.Height * .50f);
+                        break;
+                    case "books":
+                        for (int book = 0; book < 3; book++)
+                            g.DrawRectangle(pen, rect.Left + rect.Width * (.12f + book % 2 * .08f), rect.Top + rect.Height * (.15f + book * .22f), rect.Width * .68f, rect.Height * .18f);
+                        break;
+                    case "rug":
+                    case "banner":
+                        g.DrawRectangle(pen, rect.Left + rect.Width * .12f, rect.Top + rect.Height * .12f, rect.Width * .76f, rect.Height * .76f);
+                        g.DrawLine(pen, rect.Left + rect.Width * .3f, rect.Top + rect.Height * .5f, rect.Left + rect.Width * .7f, rect.Top + rect.Height * .5f);
+                        g.DrawLine(pen, rect.Left + rect.Width * .5f, rect.Top + rect.Height * .3f, rect.Left + rect.Width * .5f, rect.Top + rect.Height * .7f);
+                        break;
                     case "crate":
                         g.DrawRectangle(pen, rect.X + inset, rect.Y + inset, rect.Width - inset * 2, rect.Height - inset * 2);
                         g.DrawLine(pen, rect.X + inset, rect.Y + inset, rect.Right - inset, rect.Bottom - inset);

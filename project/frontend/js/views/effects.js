@@ -20,6 +20,8 @@
   var MARKER_LIMIT = 32;
   var markerEntries = [], markerById = Object.create(null);
   var markerGame = null, markerWorld = null, markerTime = 0, markerClock = 0, markerPoints = 0;
+  var markerRevision = -1;
+  var reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   var hintRoot = null, hintNodes = Object.create(null);
 
   function resetMarkers() {
@@ -27,11 +29,12 @@
     markerById = Object.create(null);
     markerGame = markerWorld = null;
     markerTime = markerClock = markerPoints = 0;
+    markerRevision = -1;
     if (hintRoot) hintRoot.textContent = '';
     hintNodes = Object.create(null);
   }
   function markerKey(m) {
-    return m.id || (m.kind + ':' + m.x + ':' + m.y + ':' + (m.label || ''));
+    return m.stateKey || m.id || (m.kind + ':' + m.x + ':' + m.y + ':' + (m.label || ''));
   }
   function markerEntry(m) {
     var key = markerKey(m), entry = markerById[key];
@@ -57,6 +60,10 @@
     entry.x = entry.targetX = m.x;
     entry.y = entry.targetY = m.y;
     entry.kind = m.kind;
+    // Restored/re-entered locations start at their saved brightness. Newly
+    // accepted interactions ease from the existing entry's current value.
+    entry.interacted = m.interacted === true;
+    entry.dim = entry.dimTarget = entry.interacted ? 1 : 0;
     entry.focused = false;
     entry.near = entry.nearTarget = entry.visibility = 0;
     entry.target = false;
@@ -72,11 +79,13 @@
   function drawStoryMarkers(game) {
     markerPoints = 0;
     if (!P || !game || !isFinite(game.time)) return;
-    if (markerGame !== game || markerWorld !== game.world || game.time < markerTime) {
+    var revision = G.Story && G.Story.interactionRevision ? G.Story.interactionRevision() : 0;
+    if (markerGame !== game || markerWorld !== game.world || game.time < markerTime || markerRevision !== revision) {
       resetMarkers();
       markerGame = game;
       markerWorld = game.world;
       markerTime = game.time;
+      markerRevision = revision;
     }
     // 不追赶后台积压时间，也不补发粒子；低帧率下每帧的视觉位移有界。
     var dt = Math.min(.05, Math.max(0, game.time - markerTime));
@@ -105,6 +114,9 @@
         if (!entry) continue;
         entry.target = true;
         entry.kind = m.kind;
+        entry.id = m.id || entry.key;
+        entry.interacted = m.interacted === true;
+        entry.dimTarget = entry.interacted ? 1 : 0;
         entry.focused = !!m.focused;
         entry.label = m.label || '交互';
         entry.hintZ = isFinite(m.hintZ) ? m.hintZ : 34;
@@ -120,6 +132,7 @@
       entry.visibility += ((entry.target ? 1 : 0) - entry.visibility) *
         (1 - Math.exp(-(entry.target ? 12 : 18) * dt));
       entry.near += (entry.nearTarget - entry.near) * response;
+      entry.dim += (entry.dimTarget - entry.dim) * (reducedMotion && reducedMotion.matches ? 1 : 1 - Math.exp(-7.5 * dt));
       entry.x += (entry.targetX - entry.x) * follow;
       entry.y += (entry.targetY - entry.y) * follow;
       if (!entry.target && entry.visibility < .005) {
@@ -149,7 +162,7 @@
           pz = z + Math.sin(a * 1.1 + ph) * 2.6;
         }
         var breath = .9 + Math.sin(time * 1.1 + ph) * .1;
-        var alpha = entry.visibility * envelope * breath * (j === 0 ? .78 : .52) * (1 + entry.near * .25);
+        var alpha = entry.visibility * envelope * breath * (j === 0 ? .78 : .52) * (1 + entry.near * .25) * (1 - .55 * entry.dim);
         // 低饱和冷白缓慢回到中性白，不新增抢眼的色相或瞬时白闪。
         var tone = envelope * (.7 + entry.near * .3);
         markerPoint(px, py, pz, 216 + 30 * tone, 224 + 22 * tone, 232 + 12 * tone,
@@ -210,19 +223,22 @@
       if (!node) {
         node = doc.createElement('div');
         node.innerHTML = '<span class="interaction-pin"><span class="interaction-key"></span></span><i class="interaction-stem"></i>';
-        node.setAttribute('data-marker-id', entry.key);
         hintRoot.appendChild(node);
         hintNodes[entry.key] = node;
       }
       var focused = entry.focused && entry.target;
-      var done = !!entry.hintStatus;
+      var done = entry.interacted;
       var className = 'interaction-marker' + (focused ? ' is-focused' : '') + (done ? ' is-complete' : '');
       if (node.className !== className) node.className = className;
       var key = focused ? 'E' : done ? '✓' : '';
       if (node.firstChild.firstChild.textContent !== key) node.firstChild.firstChild.textContent = key;
       node.setAttribute('data-label', entry.label);
+      node.setAttribute('data-marker-id', entry.id);
+      node.setAttribute('data-interacted', done ? 'true' : 'false');
+      node.setAttribute('aria-label', entry.label + (done ? '，已交互' : '，未交互'));
       node.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
-      node.style.opacity = (entry.visibility * (focused ? 1 : done ? .64 : .9)).toFixed(3);
+      node.style.opacity = (entry.visibility * (focused ? 1 : .9)).toFixed(3);
+      node.style.filter = 'brightness(' + (1 - .45 * entry.dim).toFixed(4) + ')';
     }
     Object.keys(hintNodes).forEach(function (key) {
       if (!alive[key]) { hintNodes[key].remove(); delete hintNodes[key]; }

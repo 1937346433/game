@@ -96,7 +96,31 @@
       this.pixelH = H * T;
 
       this.buildDecor(rnd);
+      this.buildProps();
       return this;
+    },
+
+    // Keep decoration out of combat's RNG stream. Up to two small objects per
+    // room occupy the north corners only when both supporting walls exist.
+    buildProps: function () {
+      this.props = []; this.blocks = [];
+      for (var i = 0; i < this.rooms.length; i++) {
+        var room = this.rooms[i];
+        for (var side = 0; side < 2; side++) {
+          var tx = side ? room.x + room.w - 1 : room.x, ty = room.y;
+          if (!this.isWall(tx, ty - 1) || !this.isWall(tx + (side ? 1 : -1), ty)) continue;
+          var x = tx * T + T * .5, y = ty * T + T * .5;
+          if (G.dist(x, y, this.spawn.x, this.spawn.y) < T * 2 || G.dist(x, y, this.portal.x, this.portal.y) < T * 2) continue;
+          var n = G.hash2(tx, ty, this.seed ^ 619);
+          var kind = n < .42 ? 'urn' : n < .82 ? 'sack' : 'books';
+          var solid = kind !== 'books';
+          var p = { kind: kind, x: x, y: y, tw: .7, th: .7, rot: n * .8 - .4,
+            solid: solid, solidNow: solid, pad: 5, lit: false, breakable: false };
+          this.props.push(p);
+          if (solid) this.blocks.push({ x0: x - 6.2, y0: y - 6.2, x1: x + 6.2, y1: y + 6.2, prop: p });
+        }
+      }
+      this.blockCount = this.blocks.length;
     },
 
     carveRect: function (x, y, w, h) {

@@ -193,6 +193,12 @@ namespace AbyssCode
                 case "stele": return "石碑";
                 case "altar": return "祭坛";
                 case "sigil": return "法阵";
+                case "urn": return "陶罐";
+                case "planter": return "盆栽";
+                case "sack": return "麻袋";
+                case "books": return "旧书堆";
+                case "rug": return "旧地毯";
+                case "banner": return "挂毯";
                 default: return kind;
             }
         }

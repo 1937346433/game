@@ -83,7 +83,7 @@
     if (G.HealthBar) G.HealthBar.init($('hp-bar'), $('hp-fill'));
     this.save = G.Save.read();
 
-    // 剧情层接管存档：进度（flags / seen）随存档走，跨局保留
+    // 剧情层接管存档：变量、一次性事件与地点交互记录随存档走，跨局保留
     if (G.Story) {
       G.Story.load(this.save);
       G.Story.onChange(function () {
@@ -199,7 +199,7 @@
 
   /* ---------------- 剧情存档 ---------------- */
   /* 剧情层只管改自己的状态，落盘时机由这里统一决定：
-     一次事件结束、玩家死亡、开局。写得太频繁没有意义，写得太少会丢进度。 */
+     首次接受地点交互、一次事件结束、玩家死亡、开局；不在渲染帧内写盘。 */
   Game.persist = function () {
     if (this.mode) return this.mode.persist();
     if (G.Story) G.Story.flush(this.save);

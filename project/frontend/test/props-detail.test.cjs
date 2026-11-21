@@ -39,7 +39,7 @@ function prop(kind, extra = {}) {
 
 test('detailed props submit finite, deterministic geometry without changing game data', () => {
   const r = runtime();
-  for (const kind of ['desk', 'shelf', 'crate', 'barrel', 'lamp', 'pillar', 'altar', 'stele', 'door']) {
+  for (const kind of ['desk', 'shelf', 'crate', 'barrel', 'lamp', 'pillar', 'altar', 'stele', 'door', 'urn', 'planter', 'sack', 'books', 'rug', 'banner']) {
     for (const yaw of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
       const p = prop(kind, { rot: yaw }), before = JSON.stringify(p);
       const first = r.draw(p);
@@ -87,7 +87,7 @@ test('an open door renders its two jambs and leaves no floating panels, hinges o
 
 test('cover redraw preserves all model details without casting the shadows a second time', () => {
   const r = runtime();
-  for (const kind of ['desk', 'shelf', 'crate', 'barrel', 'pillar', 'altar', 'stele', 'door']) {
+  for (const kind of ['desk', 'shelf', 'crate', 'barrel', 'pillar', 'altar', 'stele', 'door', 'urn', 'planter', 'sack', 'books']) {
     const p = prop(kind);
     r.ghost = false;
     const opaque = r.draw(p);
@@ -96,5 +96,19 @@ test('cover redraw preserves all model details without casting the shadows a sec
     const faded = r.draw(p);
     const geometry = opaque.filter(call => !['castShadow', 'shadowDisc'].includes(call.name));
     assert.deepEqual(faded, geometry, kind + ': cover fade must include every detail');
+  }
+});
+
+test('decorative models have bounded geometry, matte lighting and appropriate shadow behavior', () => {
+  const r=runtime();
+  for(const kind of ['urn','planter','sack','books','rug','banner']) {
+    const calls=r.draw(prop(kind));
+    const geometry=calls.filter(c=>!['castShadow','shadowDisc'].includes(c.name));
+    assert.ok(geometry.length>3&&geometry.length<=30,kind+': bounded primitives');
+    assert.ok(calls.every(c=>!c.emissive&&c.name!=='billboardQuad'),kind+': no additional glowing distractions');
+    if(kind==='rug'||kind==='banner') assert.ok(calls.every(c=>!['castShadow','shadowDisc'].includes(c.name)));
+    for(const c of calls)if(c.name==='tri'||c.name==='face') {
+      assert.ok(Math.abs(Math.hypot(...c.args.slice(0,3))-1)<.00001,kind+': normalized material normals');
+    }
   }
 });

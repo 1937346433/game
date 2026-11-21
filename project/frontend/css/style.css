@@ -883,7 +883,7 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   background: #10151ded;
   box-shadow: 0 0 0 3px #070a1099, 0 2px 8px #000b;
   transform: rotate(45deg);
-  transition: width .16s ease, height .16s ease, left .16s ease, color .16s ease, transform .16s ease;
+  transition: width .16s ease, height .16s ease, left .16s ease, color .4s ease, border-color .4s ease, transform .16s ease;
 }
 .interaction-key {
   display: block;

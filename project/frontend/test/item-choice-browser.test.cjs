@@ -195,6 +195,21 @@ async function main() {
       await click('#choice-cancel');
     }
     pass('Confirmed artwork and controls fit desktop and narrow native game windows');
+    const portraitFlags={ch1_钥匙:1,ch1_开锁器:2,ch1_撬棍:1,ch1_火柴:2,ch1_打火石:1,ch1_引火符:1};
+    for(const width of [1280,375]) {
+      await command('Emulation.setDeviceMetricsOverride',{width,height:width===375?760:720,deviceScaleFactor:1,mobile:false});
+      await setup(portraitFlags);await press('KeyB');
+      const portraits=await evaluate(`Array.from(document.querySelectorAll('#inventory-grid .inventory-item')).map(button=>{
+        const canvas=button.querySelector('canvas'),r=canvas.getBoundingClientRect(),b=button.getBoundingClientRect();
+        return {width:canvas.width,height:canvas.height,pixels:canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.filter((v,i)=>i%4===3&&v>0).length,
+          inside:r.left>=b.left&&r.right<=b.right&&r.top>=b.top&&r.bottom<=b.bottom};})`);
+      assert.equal(portraits.length,6);portraits.forEach(p=>{assert.equal(p.width,48);assert.equal(p.height,64);assert.ok(p.pixels>220&&p.inside);});
+      assert.equal(await evaluate(`new Set(Array.from(document.querySelectorAll('#inventory-grid canvas'),c=>c.toDataURL())).size`),6);
+      await click('[data-slot="5"]');
+      assert.equal(await evaluate(`document.querySelector('#inventory-art canvas').toDataURL()===G.Inventory.icon('talisman').toDataURL()`),true);
+      await press('KeyB');
+    }
+    pass('All six refined portraits keep transparent artwork, distinct pixels and matching detail images on desktop and narrow grids');
     assert.deepEqual(errors, []);
     assert.equal(await evaluate('G.Story.errors().length'), 0);
     console.log('VERIFIED ' + passed.length + ' production item-choice groups (' + (process.argv.includes('--file') ? 'file' : 'HTTP') + ')');

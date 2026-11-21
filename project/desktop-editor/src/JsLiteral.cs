@@ -83,7 +83,7 @@ namespace AbyssCode
             if (c == '{') return ParseObject();
             if (c == '[') return ParseArray();
             if (c == '"' || c == '\'') return ParseString();
-            if (c == '-' || c == '+' || (c >= '0' && c <= '9')) return ParseNumber();
+            if (c == '-' || c == '+' || c == '.' || (c >= '0' && c <= '9')) return ParseNumber();
             return ParseWord();
         }
 

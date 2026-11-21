@@ -102,6 +102,9 @@ namespace AbyssCode.Tests
             Equal(3, c.Count, "trailing comma array");
             Equal(true, (bool)c[0], "true literal");
             Equal(2.5, EngineModel.Num(EngineModel.AsObject(obj["d"]), "e"), "float");
+            var sizes = EngineModel.AsObject(JsLiteral.Parse("{tw:.85, th:.7, rot:-.3}"));
+            Equal(.85, EngineModel.Num(sizes, "tw"), "leading decimal map width");
+            Equal(-.3, EngineModel.Num(sizes, "rot"), "negative decimal rotation");
             Throws<JsParseException>(delegate { JsLiteral.Parse("{ a: 1, b: }"); });
         }
 
@@ -132,9 +135,9 @@ namespace AbyssCode.Tests
                 else if (type == "prop") props++;
                 else if (type == "spawn") spawns++;
             }
-            Equal(6, markers, "hall markers");
+            Equal(9, markers, "hall markers");
             Equal(3, anchors, "three anchors");
-            Equal(21, props, "hall props");
+            Equal(42, props, "hall props including 19 new decorations");
             Equal(3, spawns, "hall spawns");
 
             var desk = EngineModel.Nodes(hall).Find(delegate(Dictionary<string, object> n)
@@ -206,7 +209,7 @@ namespace AbyssCode.Tests
             Check(markers.ContainsKey("出生点"), "marker compiled");
             Equal(4 * 32 + 16.0, EngineModel.Num(EngineModel.AsObject(markers["出生点"]), "x"), "marker pixel x");
             var props = EngineModel.AsArray(map["props"]);
-            Equal(21, props.Count, "compiled props");
+            Equal(42, props.Count, "compiled props including decorations");
             var spawn = EngineModel.AsObject(map["spawn"]);
             Equal(4 * 32 + 16.0, EngineModel.Num(spawn, "x"), "spawn anchor compiled");
 

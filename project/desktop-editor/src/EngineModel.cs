@@ -21,7 +21,7 @@ namespace AbyssCode
     public static class EngineModel
     {
         public static readonly string[] Types = { "group", "prop", "spawn", "marker", "anchor", "ui" };
-        public static readonly string[] Kinds = { "crate", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil" };
+        public static readonly string[] Kinds = { "crate", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner" };
         public static readonly string[] Enemies = { "slime", "crawler", "shooter" };
 
         private static readonly Dictionary<string, ComponentSpec> Components = new Dictionary<string, ComponentSpec>(StringComparer.Ordinal)
@@ -466,6 +466,13 @@ namespace AbyssCode
                 ((Dictionary<string, object>)n["components"])["Appearance"] = appearance;
                 ((Dictionary<string, object>)n["components"])["Collision"] = (Dictionary<string, object>)Clone(Components["Collision"].Defaults);
                 if (kind != null) appearance["kind"] = kind;
+                if (Array.IndexOf(new[] { "urn", "planter", "sack", "books", "rug", "banner" }, kind) >= 0)
+                {
+                    appearance.Remove("height");
+                    var collision = (Dictionary<string, object>)((Dictionary<string, object>)n["components"])["Collision"];
+                    collision["solid"] = kind != "books" && kind != "rug" && kind != "banner";
+                    collision["pad"] = kind == "sack" ? 4.5 : 6.0;
+                }
             }
             if (type == "spawn") ((Dictionary<string, object>)n["components"])["Spawn"] = (Dictionary<string, object>)Clone(Components["Spawn"].Defaults);
             if (type == "marker") ((Dictionary<string, object>)n["data"])["key"] = "标记-" + AsString(n, "id").Substring(AsString(n, "id").Length - 8);
@@ -497,6 +504,12 @@ namespace AbyssCode
                 case "stele": return "石碑";
                 case "altar": return "祭坛";
                 case "sigil": return "法阵";
+                case "urn": return "陶罐";
+                case "planter": return "盆栽";
+                case "sack": return "麻袋";
+                case "books": return "旧书堆";
+                case "rug": return "旧地毯";
+                case "banner": return "挂毯";
                 default: return kind;
             }
         }

@@ -14,9 +14,10 @@
       与 3D 世界用世界坐标锚点绑定：房间中心 / 传送门 / 出生点 / 绝对坐标。
       手写地图接进来时，只要让新地图也提供 rooms / spawn / portal 即可。
 
-   状态分两份，都随存档持久化（跨局推进的剧情进度）：
+   状态随存档持久化（跨局推进的剧情进度）：
      flags —— 剧情变量。物品就是计数 flag（拿到钥匙 = flags.钥匙 = 1）
      seen  —— 一次性事件的触发记录
+     interactions —— 按地图与地点保存的交互记录，独立于事件能否再次触发
    ============================================================ */
 (function (window) {
   'use strict';
@@ -31,6 +32,8 @@
      ============================================================ */
   var flags = {};   // 剧情变量 / 物品计数
   var seen = {};    // 一次性事件的触发记录
+  var interactions = Object.create(null);
+  var interactionRevision = 0; // lets visual caches distinguish loading/resetting from a new interaction
   var events = [];  // 已注册事件，保持注册顺序（同层同触发时按此顺序判定）
   var byId = {};    // id -> event
   var pending = []; // 等状态切回 playing 后再触发的 auto 事件 id
@@ -545,7 +548,30 @@
      ============================================================ */
   var onChange = null;   // 事件结束时回调（game.js 用来落盘）
 
-  function start(idOrEvent, game) {
+  // Stable identity follows a place, not its translated label, list order, or
+  // open/closed event variant. Procedural floors also include their map seed.
+  function interactionKey(ev, game) {
+    var world = game && game.world;
+    var map = world && world.mapId || ev.map || '__global';
+    var at = ev.at, anchor;
+    if (ev.interactionId) anchor = ['id', ev.interactionId];
+    else if (typeof at === 'string') {
+      anchor = at;
+      if (at.indexOf('room:') === 0) anchor = ['room', /^room:\d+$/.test(at) ? Number(at.slice(5)) : at.slice(5), 0, 0];
+    }
+    else if (at && at.marker !== undefined) anchor = at.dx || at.dy ? ['marker:' + at.marker, at.dx || 0, at.dy || 0] : 'marker:' + at.marker;
+    else if (at && at.room !== undefined) anchor = ['room', at.room, at.dx || 0, at.dy || 0];
+    else if (at && at.x !== undefined) anchor = ['point', at.x, at.y || 0];
+    else anchor = ['event', ev.id];
+    return JSON.stringify([map, map === '__procedural' && world ? [world.seed, world.floor] : null, anchor]);
+  }
+
+  function hasInteracted(idOrEvent, game) {
+    var ev = typeof idOrEvent === 'string' ? byId[idOrEvent] : idOrEvent;
+    return !!(ev && interactions[interactionKey(ev, game)]);
+  }
+
+  function start(idOrEvent, game, committedItem) {
     var ev = typeof idOrEvent === 'string' ? byId[idOrEvent] : idOrEvent;
     if (!ev) { report('start 找不到事件："' + idOrEvent + '"'); return false; }
     if (Array.isArray(ev.itemChoices)) {
@@ -566,10 +592,7 @@
           for (var key in ev) if (Object.prototype.hasOwnProperty.call(ev, key)) chosen[key] = ev[key];
           delete chosen.itemChoices;
           chosen.cmds = (cost ? [{ t: 'add', flag: item.flag, value: -cost }] : []).concat(option.cmds || ev.cmds || []);
-          var accepted = start(chosen, game);
-          // Committed flags must reach collision, lighting and saves even if a say now pauses the VM.
-          if (accepted && vm.active && onChange) onChange();
-          return accepted;
+          return start(chosen, game, true);
         }
       });
     }
@@ -585,9 +608,18 @@
 
     // 开跑就记账：否则事件跑到一半被打断（切层/重开）会重复触发
     if (ev.once !== false) seen[ev.id] = 1;
+    var interactionChanged = false;
+    if (ev.trigger === 'interact') {
+      var key = interactionKey(ev, game);
+      interactionChanged = !interactions[key];
+      interactions[key] = true;
+    }
     if (game && game.state === 'playing') game.state = 'story';
 
     step(game);
+    // Save on acceptance, even while dialogue is open. Closing or refreshing
+    // that page must not lose the visit; cancelled item pickers never get here.
+    if (vm.active && onChange && (interactionChanged || committedItem)) onChange();
     return true;
   }
 
@@ -696,6 +728,11 @@
     return out;
   }
 
+  function matchesMap(e, game) {
+    if (e.map !== undefined && e.map !== null) return e.map === game.world.mapId;
+    return e.floor === undefined || e.floor === null || e.floor === game.floor;
+  }
+
   /* 进层时排队本层的 auto 事件。
      不在这里直接开跑：loadFloor 往往发生在 state 还没切回 playing 的时候
      （startRun / nextFloor），直接触发会被随后的 state 赋值顶掉。 */
@@ -750,7 +787,7 @@
     }
 
     var best = nearestInteract(game, world, p);
-    setPrompt(best ? (best.prompt || '按 E 交互') + (best.label ? '：' + best.label : '') : '', best);
+    setPrompt(best ? (best.prompt || '按 E 交互') + (best.label ? '：' + best.label : '') : '', best, game);
 
     if (best && G.Input.pressed('interact')) {
       // 消费掉这次按下：否则事件在同帧结束时，这个边沿会漏给"进入传送门"那套逻辑
@@ -765,15 +802,32 @@
     if (game.state !== 'playing') return [];
     if (game.mode && game.mode.markers) return game.mode.markers();
     var world = game.world, p = game.player;
-    var out = [], i, a;
+    var out = [], i, a, places = Object.create(null);
 
     var inter = candidates(game, 'interact', game.floor);
     for (i = 0; i < inter.length; i++) {
       a = anchorOf(inter[i].at, world);
       if (!a) continue;
+      var place = interactionKey(inter[i], game), visited = hasInteracted(inter[i], game);
+      if (places[place]) continue;
+      places[place] = true;
       out.push({ id: inter[i].id, x: a.x, y: a.y, kind: 'interact', label: inter[i].label || '',
+        stateKey: place, interacted: visited, actionable: true,
         near: G.dist(p.x, p.y, a.x, a.y) <= (inter[i].radius || 62),
-        focused: promptTarget === inter[i].id, hintZ: inter[i].hintZ, hintStatus: inter[i].hintStatus || '' });
+        focused: promptTarget === inter[i].id, hintZ: inter[i].hintZ, hintStatus: inter[i].hintStatus || (visited ? '已交互' : '') });
+    }
+
+    // Keep a subdued location marker after a one-shot action is consumed.
+    // It is display-only: candidates()/nearestInteract() still own the E key.
+    for (i = 0; i < events.length; i++) {
+      var event = events[i];
+      if (event.trigger !== 'interact' || !matchesMap(event, game) || !hasInteracted(event, game)) continue;
+      var retiredPlace = interactionKey(event, game);
+      if (places[retiredPlace]) continue;
+      a = anchorOf(event.at, world); if (!a) continue;
+      places[retiredPlace] = true;
+      out.push({ id: event.id, stateKey: retiredPlace, x: a.x, y: a.y, kind: 'interact', label: event.label || '',
+        interacted: true, actionable: false, near: false, focused: false, hintZ: event.hintZ, hintStatus: '已交互' });
     }
 
     var touch = candidates(game, 'touch', game.floor);
@@ -917,9 +971,9 @@
     setPrompt('');
   }
 
-  function setPrompt(text, target) {
+  function setPrompt(text, target, game) {
     var id = target && (target.markerId || target.id) || null;
-    var status = target && target.hintStatus || '';
+    var status = target && (target.hintStatus || (target.interacted || target.trigger === 'interact' && hasInteracted(target, game || G.Game) ? '已交互' : '')) || '';
     if (text === lastPrompt && id === promptTarget && status === promptStatus) return;
     lastPrompt = text;
     promptTarget = id;
@@ -959,16 +1013,31 @@
     if (G.ItemChoice) G.ItemChoice.dismiss();
     flags = {};
     seen = {};
+    interactions = Object.create(null);
+    interactionRevision++;
     if (save && save.story && typeof save.story === 'object') {
       if (save.story.flags && typeof save.story.flags === 'object') flags = save.story.flags;
       if (save.story.seen && typeof save.story.seen === 'object') seen = save.story.seen;
+      var savedInteractions = save.story.interactions;
+      if (savedInteractions && typeof savedInteractions === 'object' && !Array.isArray(savedInteractions)) {
+        Object.keys(savedInteractions).forEach(function (key) { if (savedInteractions[key] === true) interactions[key] = true; });
+      } else if (savedInteractions === undefined) {
+        // Older saves cannot reconstruct arbitrary repeatable inspections.
+        // Migrate only events with explicit evidence in the saved progress.
+        for (var i = 0; i < events.length; i++) {
+          var ev = events[i];
+          if (ev.trigger !== 'interact' || ev.map === '__procedural') continue;
+          if ((Object.prototype.hasOwnProperty.call(seen, ev.id) && seen[ev.id]) ||
+              (ev.interactedIf && testCond(ev.interactedIf, flags))) interactions[interactionKey(ev)] = true;
+        }
+      }
     }
-    return { flags: flags, seen: seen };
+    return { flags: flags, seen: seen, interactions: interactions };
   }
 
   function flush(save) {
     if (!save) return false;
-    save.story = { flags: flags, seen: seen };
+    save.story = { flags: flags, seen: seen, interactions: interactions };
     return true;
   }
 
@@ -976,6 +1045,8 @@
     if (G.ItemChoice) G.ItemChoice.dismiss();
     flags = {};
     seen = {};
+    interactions = Object.create(null);
+    interactionRevision++;
     pending.length = 0;
     anchorWarned = {};
     if (vm.active) finish(G.Game);
@@ -1018,6 +1089,8 @@
       return flags[k];
     },
     hasSeen: function (id) { return !!seen[id]; },
+    hasInteracted: hasInteracted,
+    interactionRevision: function () { return interactionRevision; },
     vars: function () { return flags; },
     progress: progress,
     test: function (cond) { return testCond(cond, flags); },
@@ -1093,7 +1166,8 @@
 
       /* 2. 解释器（无头） */
       var keepEvents = events, keepById = byId, keepSeen = seen, keepFlags = flags, keepOnChange = onChange;
-      events = []; byId = {}; seen = {}; flags = {}; onChange = null;
+      var keepInteractions = interactions, keepRevision = interactionRevision;
+      events = []; byId = {}; seen = {}; flags = {}; interactions = Object.create(null); onChange = null;
 
       var stub = { state: 'playing', floor: 1, time: 0, world: null, player: null };
 
@@ -1141,6 +1215,7 @@
       ok('[存] 空存档安全降级', (function () { load(undefined); return flags.钥匙 === undefined; })());
 
       events = keepEvents; byId = keepById; seen = keepSeen; flags = keepFlags; onChange = keepOnChange;
+      interactions = keepInteractions; interactionRevision = keepRevision;
       if (vm.active) finish(null);
 
       return { total: out.length, pass: countPass(out), cases: out };
