@@ -8,7 +8,8 @@ const {spawn} = require('node:child_process');
 const {createServer} = require('./serve-editor.cjs');
 const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const blood = process.argv.includes('--blood');
-const output = path.resolve(__dirname,'../../../.tmp-verify/',blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
+const wall = process.argv.includes('--wall');
+const output = path.resolve(__dirname,'../../../.tmp-verify/',wall?'wall-realism':blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
 const baseline = process.argv.includes('--baseline');
 const quality = (process.argv.find(arg=>arg.startsWith('--quality='))||'--quality=auto').split('=')[1];
 async function main() {
@@ -68,7 +69,7 @@ async function main() {
       G.Game.startStory('shadow.study');G.Game.time=3;G.Game.enemies=[];G.Game.resize();
       window.renderFrames=(n)=>{for(let i=0;i<n;i++)G.Game.render(1/60);}; renderFrames(30);`);
     fs.mkdirSync(output,{recursive:true});
-    const results={version:baseline?'baseline':quality,scenes:[]};
+    const results={version:baseline?(wall?'baseline-'+quality:'baseline'):quality,scenes:[]};
     for(const scene of (process.argv.includes('--validate-only')?[]:['normal','low-light','multiple-lights','hall','dungeon'])) {
       await evaluate(`if(G.Render3D.setQuality)G.Render3D.setQuality(${JSON.stringify(quality)})`);
       if(scene==='dungeon') await evaluate('G.Game.startRun();G.Game.seedBase=1701;G.Game.loadFloor(3);G.Story.clear();G.Input.clear();');
@@ -121,6 +122,47 @@ async function main() {
     }
     assert.deepEqual(errors,[]);
     if(results.scenes.length)fs.writeFileSync(path.join(output,results.version+'.json'),JSON.stringify(results,null,2));
+    if(!baseline || wall) {
+      await evaluate(`G.Map.define('wall.detail.study',{name:'墙体细节验证',seed:2819,light:.72,spawn:[13,18],
+        tiles:Array.from({length:26},(_,y)=>Array.from({length:26},(_,x)=>{
+          if(x===0||y===0||x===25||y===25)return '#';
+          if(y===5&&x>2&&x<23&&x!==13)return '#';
+          if(x===4&&y>5&&y<20)return '#';
+          if(x===21&&y>7&&y<22)return '#';
+          return 'A';
+        }).join(''))});
+        G.Game.startStory('wall.detail.study');G.Game.enemies=[];
+        if(G.Render3D.setQuality)G.Render3D.setQuality(${JSON.stringify(quality)});
+        window.setWallStudy=(x,y)=>{G.Game.player.x=x;G.Game.player.y=y;G.Render3D.snap(x,y);};`);
+      const wallViews=[['near',13*32,8*32],['far',13*32,11*32],['west-corner',7*32,13*32],['east-corner',18*32,13*32]];
+      const wallModes=quality==='auto'?['fine','balanced','performance']:[quality];
+      results.walls=[];
+      for(const mode of wallModes) {
+        await evaluate(`G.Render3D.setQuality(${JSON.stringify(mode)});`);
+        for(const [view,x,y] of wallViews) {
+          await evaluate(`setWallStudy(${x+16},${y+16});renderFrames(60);`);
+          const metrics=await evaluate(`(()=>{const times=[];for(let i=0;i<60;i++){const t=performance.now();G.Game.render(1/60);times.push(performance.now()-t);}times.sort((a,b)=>a-b);
+            return {medianMs:+times[30].toFixed(2),p95Ms:+times[57].toFixed(2),triangles:G.Render3D.stats().tris,
+              surfaces:G.Render3D.stats().wallSurfaces,pixels:G.Render3D.stats().wallPixels,
+              materials:G.Views.scene.wallMaterialStats?G.Views.scene.wallMaterialStats():null,
+              quality:G.Render3D.quality?G.Render3D.quality():{width:G.Render3D.SW,height:G.Render3D.SH}};})()`);
+          assert.ok(metrics.triangles>0&&metrics.triangles<6000,'wall view triangle budget: '+mode+'/'+view+' '+metrics.triangles);
+          assert.equal(metrics.quality.mode,mode,'wall view quality mode: '+view);
+          assert.ok(metrics.quality.width>=384&&metrics.quality.width<=640,'wall view resolution: '+mode+'/'+view);
+          assert.ok(metrics.medianMs<16.67,'60fps wall median budget: '+mode+'/'+view+' '+metrics.medianMs);
+          assert.ok(metrics.p95Ms<25,'wall tail latency budget: '+mode+'/'+view+' '+metrics.p95Ms);
+          if(!baseline&&wall){
+            assert.ok(metrics.surfaces>0&&metrics.pixels>0,'wall material path is visible');
+            assert.ok(metrics.materials.bytes<=393120,'bounded wall texture cache');
+          }
+          results.walls.push({mode,view,...metrics});
+          const shot=await command('Page.captureScreenshot',{format:'png'});
+          fs.writeFileSync(path.join(output,results.version+'-wall-'+mode+'-'+view+'.png'),Buffer.from(shot.data,'base64'));
+          console.log('wall-'+mode+'-'+view+': '+JSON.stringify(metrics));
+        }
+      }
+    }
+    if(results.scenes.length || results.walls)fs.writeFileSync(path.join(output,results.version+'.json'),JSON.stringify(results,null,2));
     if(!baseline)for(const page of ['selftest','perf']){
       await command('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/test/'+page+'.html'});
       await wait('/^(PASS|FAIL) /.test(document.title)');
@@ -129,6 +171,7 @@ async function main() {
       console.log(page+': '+title);
       assert.ok(title.startsWith('PASS '),page+': '+failures.join('\n'));
     }
+    assert.deepEqual(errors,[],'no browser exceptions during the wall and self-test passes');
   } finally {
     if(ws?.readyState===WebSocket.OPEN){await command('Browser.close').catch(()=>{});ws.close();}
     if(child.exitCode===null)child.kill();await Promise.race([exited,delay(1000)]);

@@ -41,6 +41,19 @@ test('marker bindings move props and story markers together', () => {
   assert.equal(map.markers['书桌'].x, marker.x);
   assert.equal(map.props.find(p => p.label === prop.name).at.x, before.x + 48);
 });
+test('conditional lamp light survives editing, map rebuilds and restored story flags', () => {
+  const r = runtime(), M = r.AbyssEditorModel;
+  const hall = r.project.scenes.find(scene => scene.id === 'ch1.hall');
+  const compiled = M.compileScene(hall);
+  const source = compiled.props.find(prop => prop.label === '书房立灯');
+  assert.equal(source.litIf, 'ch1_书房灯已点亮');
+  r.G.Map.replace('ch1.hall', compiled);
+  r.G.Story.setFlag('ch1_书房灯已点亮', 1);
+  const world = r.G.Map.build('ch1.hall');
+  assert.equal(world.props.find(prop => prop.label === '书房立灯').lit, true);
+  r.G.Story.setFlag('ch1_书房灯已点亮', 0); r.G.Map.refreshBlocks(world);
+  assert.equal(world.props.find(prop => prop.label === '书房立灯').lit, false);
+});
 test('history is transactional, immutable and monotonic', () => {
   const r = runtime(), M = r.AbyssEditorModel, store = new M.Store(r.project);
   const original = JSON.stringify(store.project);

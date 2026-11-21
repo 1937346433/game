@@ -70,6 +70,8 @@
   var bloodRowsValid = false, bloodRowX = new Float64Array(360), bloodRowY = new Float64Array(360);
   var bloodRowStep = new Float64Array(360), bloodRowDepth = new Float64Array(360);
   var bloodPixels = 0, bloodSamples = 0;
+  var wallSurfaces = 0, wallPixels = 0;
+  var wallLight = new Float32Array(24);
   var QUALITY = [{ name: 'performance', w: 384, h: 216 }, { name: 'balanced', w: 480, h: 270 },
     { name: 'fine', w: 640, h: 360 }];
   var buffers = [], qualityIndex = 2, qualityMode = 'auto', qualityChanges = 0;
@@ -443,7 +445,7 @@
   }
 
   /* 输入：世界坐标多边形（凸），自动近平面裁剪 + 投影 + 扇形三角化 */
-  function polygon(n) {
+  function projectPolygon(n) {
     // 1. 世界 → 相机空间
     var i, dx, dy, dz;
     for (i = 0; i < n; i++) {
@@ -461,7 +463,7 @@
     for (i = 0; i < n; i++) {
       if (cpZ[i] >= NEAR) { allBehind = false; break; }
     }
-    if (allBehind) { statCull++; return; }
+    if (allBehind) { statCull++; return 0; }
 
     for (i = 0; i < n; i++) {
       var j = (i + 1) % n;
@@ -478,7 +480,7 @@
         m++;
       }
     }
-    if (m < 3) { statCull++; return; }
+    if (m < 3) { statCull++; return 0; }
 
     // 3. 投影
     var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
@@ -492,10 +494,14 @@
       if (sy < minY) minY = sy;
       if (sy > maxY) maxY = sy;
     }
-    if (maxX < 0 || minX > SW || maxY < 0 || minY > SH) { statCull++; return; }
+    if (maxX < 0 || minX > SW || maxY < 0 || minY > SH) { statCull++; return 0; }
+    return m;
+  }
 
+  function polygon(n) {
+    var m = projectPolygon(n);
     // 4. 扇形三角化
-    for (i = 1; i < m - 1; i++) {
+    for (var i = 1; i < m - 1; i++) {
       rasterTri(spX[0], spY[0], spZ[0], spX[i], spY[i], spZ[i], spX[i + 1], spY[i + 1], spZ[i + 1]);
     }
   }
@@ -561,6 +567,112 @@
   function flatQuad(x0, y0, x1, y1, z, cr, cg, cb, alpha, mode) {
     face(0, 0, 1, cr, cg, cb,
       x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z, alpha, mode);
+  }
+
+  function wallLightSample(at, nx, ny, nz, cr, cg, cb, x, y, z) {
+    var depth = (x - eyeX) * fX + (y - eyeY) * fY + (z - eyeZ) * fZ;
+    var color = shadeCol(nx, ny, nz, cr, cg, cb, depth, x, y, z, false);
+    wallLight[at] = color & 255;
+    wallLight[at + 1] = (color >>> 8) & 255;
+    wallLight[at + 2] = (color >>> 16) & 255;
+  }
+
+  /* One perspective-correct plane replaces the many overlapping stone patches.
+     Eight light samples per visible wall; each pixel only samples cached albedo
+     and tangent-space height derivatives. Both mip levels blend continuously.
+     Ray/plane coordinates also handle clipped quads and grazing side views. */
+  function wallSurface(nx, ny, cr, cg, cb, ax, ay, bx, by, height, levels) {
+    var dx = bx - ax, dy = by - ay, length = Math.sqrt(dx * dx + dy * dy);
+    var plane = (ax - eyeX) * nx + (ay - eyeY) * ny;
+    statQuads++;
+    if (plane >= -.00001 || length <= 0 || height <= 0 || !levels) { statCull++; return; }
+    cpX[0] = ax; cpY[0] = ay; cpZ[0] = 0;
+    cpX[1] = bx; cpY[1] = by; cpZ[1] = 0;
+    cpX[2] = bx; cpY[2] = by; cpZ[2] = height;
+    cpX[3] = ax; cpY[3] = ay; cpZ[3] = height;
+    var count = projectPolygon(4);
+    if (!count) return;
+    statTris += count - 2; wallSurfaces++;
+    var minY = SH, maxY = 0;
+    for (var i = 0; i < count; i++) { minY = Math.min(minY, spY[i]); maxY = Math.max(maxY, spY[i]); }
+    minY = Math.max(0, Math.ceil(minY - .5)); maxY = Math.min(SH - 1, Math.floor(maxY - .5));
+
+    var tx = dx / length, ty = dy / length, cx = (ax + bx) * .5, cy = (ay + by) * .5;
+    // Sample just inside the cell, outside the solid wall, to keep corner
+    // visibility on the correct side of the existing wall-shadow cache.
+    for (var corner = 0; corner < 4; corner++) {
+      var u = corner & 1 ? .9 : .1, v = corner > 1 ? .9 : .1;
+      wallLightSample(corner * 3, nx, ny, 0, cr, cg, cb,
+        ax + dx * u + nx * .15, ay + dy * u + ny * .15, height * v);
+    }
+    var tilt = .4, straight = Math.sqrt(1 - tilt * tilt);
+    wallLightSample(12, nx * straight + tx * tilt, ny * straight + ty * tilt, 0, cr, cg, cb, cx + nx * .15, cy + ny * .15, height * .5);
+    wallLightSample(15, nx * straight - tx * tilt, ny * straight - ty * tilt, 0, cr, cg, cb, cx + nx * .15, cy + ny * .15, height * .5);
+    wallLightSample(18, nx * straight, ny * straight, tilt, cr, cg, cb, cx + nx * .15, cy + ny * .15, height * .5);
+    wallLightSample(21, nx * straight, ny * straight, -tilt, cr, cg, cb, cx + nx * .15, cy + ny * .15, height * .5);
+    var nrU = (wallLight[12] - wallLight[15]) / (2 * tilt * 127);
+    var ngU = (wallLight[13] - wallLight[16]) / (2 * tilt * 127);
+    var nbU = (wallLight[14] - wallLight[17]) / (2 * tilt * 127);
+    var nrV = (wallLight[18] - wallLight[21]) / (2 * tilt * 127);
+    var ngV = (wallLight[19] - wallLight[22]) / (2 * tilt * 127);
+    var nbV = (wallLight[20] - wallLight[23]) / (2 * tilt * 127);
+    var r0 = wallLight[0], g0 = wallLight[1], b0 = wallLight[2];
+    var ru = wallLight[3] - r0, gu = wallLight[4] - g0, bu = wallLight[5] - b0;
+    var rv = wallLight[6] - r0, gv = wallLight[7] - g0, bv = wallLight[8] - b0;
+    var ruv = wallLight[9] - r0 - ru - rv, guv = wallLight[10] - g0 - gu - gv, buv = wallLight[11] - b0 - bu - bv;
+
+    var nf = nx * fX + ny * fY, nr = nx * rX + ny * rY, nu = nx * uX + ny * uY;
+    var tf = (tx * fX + ty * fY) / length, tr = (tx * rX + ty * rY) / length, tu = (tx * uX + ty * uY) / length;
+    var originU = ((eyeX - ax) * tx + (eyeY - ay) * ty) / length, originV = eyeZ / height;
+    var ddx = nr / (FSCALE * plane), ddy = -nu / (FSCALE * plane);
+    var dudx = originU * ddx + tr / FSCALE, dudy = originU * ddy - tu / FSCALE;
+    var dvdx = originV * ddx + rZ / (height * FSCALE), dvdy = originV * ddy - uZ / (height * FSCALE);
+    for (var py = minY; py <= maxY; py++) {
+      var yc = py + .5, left = SW, right = -1;
+      for (var edge = 0; edge < count; edge++) {
+        var next = (edge + 1) % count, ya = spY[edge], yb = spY[next];
+        if ((yc >= ya && yc < yb) || (yc >= yb && yc < ya)) {
+          var cross = spX[edge] + (spX[next] - spX[edge]) * (yc - ya) / (yb - ya);
+          left = Math.min(left, cross); right = Math.max(right, cross);
+        }
+      }
+      left = Math.max(0, Math.ceil(left - .5)); right = Math.min(SW - 1, Math.ceil(right - .5) - 1);
+      if (left > right) continue;
+      var sx = (left + .5 - HW) / FSCALE, sy = (HH - yc) / FSCALE;
+      var iz = (nf + nr * sx + nu * sy) / plane;
+      var uz = originU * iz + tf + tr * sx + tu * sy;
+      var vz = originV * iz + (fZ + rZ * sx + uZ * sy) / height;
+      // Conservative footprint at the row centre filters both distance and
+      // foreshortening; tangent slopes are averaged along with base colour.
+      var middle = (right - left) * .5, midZ = iz + ddx * middle;
+      var midU = (uz + dudx * middle) / midZ, midV = (vz + dvdx * middle) / midZ;
+      var footprintU = Math.max(Math.abs(dudx - midU * ddx), Math.abs(dudy - midU * ddy)) / midZ * levels[0].width;
+      var footprintV = Math.max(Math.abs(dvdx - midV * ddx), Math.abs(dvdy - midV * ddy)) / midZ * levels[0].height;
+      var lod = Math.max(0, Math.min(levels.length - 1, Math.log2(Math.max(1, footprintU, footprintV))));
+      var lo = Math.floor(lod), blend = lod - lo, fine = levels[lo], coarse = levels[Math.min(lo + 1, levels.length - 1)];
+      var rowInvZ = ddx === 0 ? 1 / iz : 0;
+      for (var px = left, index = py * SW + left; px <= right; px++, index++, iz += ddx, uz += dudx, vz += dvdx) {
+        if (iz <= zBuf[index] || iz <= 0) continue;
+        var invZ = rowInvZ || 1 / iz, pu = uz * invZ, pv = vz * invZ;
+        if (pu < 0) pu = 0; else if (pu >= 1) pu = .999999;
+        if (pv < 0) pv = 0; else if (pv >= 1) pv = .999999;
+        var a = (pv * fine.height | 0) * fine.width + (pu * fine.width | 0);
+        var c = (pv * coarse.height | 0) * coarse.width + (pu * coarse.width | 0);
+        var material = (fine.albedo[a] + (coarse.albedo[c] - fine.albedo[a]) * blend) / 128;
+        var bumpU = fine.normalU[a] + (coarse.normalU[c] - fine.normalU[a]) * blend;
+        var bumpV = fine.normalV[a] + (coarse.normalV[c] - fine.normalV[a]) * blend;
+        var red = q4((r0 + ru * pu + (rv + ruv * pu) * pv + nrU * bumpU + nrV * bumpV) * material);
+        var green = q4((g0 + gu * pu + (gv + guv * pu) * pv + ngU * bumpU + ngV * bumpV) * material);
+        var blue = q4((b0 + bu * pu + (bv + buv * pu) * pv + nbU * bumpU + nbV * bumpV) * material);
+        if (_coverDrawing) {
+          var dest = pxBuf[index];
+          pxBuf[index] = pack((dest & 255) + (red - (dest & 255)) * _coverAlpha,
+            ((dest >>> 8) & 255) + (green - ((dest >>> 8) & 255)) * _coverAlpha,
+            ((dest >>> 16) & 255) + (blue - ((dest >>> 16) & 255)) * _coverAlpha);
+        } else { pxBuf[index] = pack(red, green, blue); zBuf[index] = iz; }
+        wallPixels++;
+      }
+    }
   }
 
   /* 水平石板专用扫描：每格只采样四次光照，纹理按世界位置取样。
@@ -1311,6 +1423,7 @@
 
     statTris = 0; statQuads = 0; statCull = 0;
     stoneTiles = 0;
+    wallSurfaces = 0; wallPixels = 0;
     bloodPixels = bloodSamples = 0;
     groundShadowCount = 0; deferShadows = true; groundWorld = game.world || null;
 
@@ -1576,6 +1689,7 @@
     softPixelAdd: softPixelAdd,
     flatQuad: flatQuad,
     stoneTile: stoneTile,
+    wallSurface: wallSurface,
     bloodDecal: bloodDecal,
     face: face,
     tri: tri,
@@ -1667,7 +1781,7 @@
     /* 暗角参数：氛围强度的唯一真源，测试直接读它 */
     vignetteInfo: vignetteInfo,
     stats: function () {
-      return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles,
+      return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles, wallSurfaces: wallSurfaces, wallPixels: wallPixels,
         shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY, bloodPixels: bloodPixels, bloodSamples: bloodSamples };
     },
     /* 掩体透视开关与自检接口。enabled=false 时走完全旧的绘制路径，

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "game": "深渊回响",
-  "status": "background_integrated_remaining_assets_planned",
-  "description": "主菜单素材清单；BG-01 已使用用户提供的背景原图接入主菜单，其余图片仍为计划条目；提示词见 main-menu-ui-prompts.md。",
+  "status": "background_emblem_particles_integrated",
+  "description": "主菜单素材清单；BG-01 背景、BG-03 灯尘和 BR-02 提灯徽记已使用用户原图接入主菜单，其余图片仍为计划条目；提示词见 main-menu-ui-prompts.md。",
   "prompt_document": "main-menu-ui-prompts.md",
   "planned_output_root": "project/frontend/assets/ui/main-menu",
   "design_viewport": [1920, 1080],
@@ -37,9 +37,9 @@
   "assets": [
     {"id": "BG-01", "file": "backgrounds/bg_main.png", "source_px": [1672, 941], "aspect": "1672:941", "planned_source_px": [3840, 2160], "planned_aspect": "16:9", "display_px": [1920, 1080], "format": "PNG", "alpha": "opaque", "status": "integrated", "origin": "user_supplied_image", "runtime_fit": "center_cover", "optional": false},
     {"id": "BG-02", "file": "backgrounds/bg_mist.png", "source_px": [3840, 2160], "aspect": "16:9", "display_px": [1920, 1080], "format": "PNG RGBA", "alpha": "transparent_effect", "max_alpha_target": 0.18, "optional": true},
-    {"id": "BG-03", "file": "backgrounds/particle_ember.png", "source_px": [128, 128], "aspect": "1:1", "format": "PNG RGBA", "alpha": "transparent_art", "art_bounds_px": [52, 52, 76, 76], "optional": true},
+    {"id": "BG-03", "file": "backgrounds/particle_ember.png", "source_px": [1254, 1254], "aspect": "1:1", "planned_source_px": [128, 128], "format": "PNG RGBA", "alpha": "transparent_art", "status": "integrated", "origin": "user_supplied_image", "runtime_crop": "centered_css_background_350_percent", "runtime_count": 16, "animation": "css_drift_and_fade_12_to_20_seconds", "reduced_motion": "hidden", "optional": true},
     {"id": "BR-01", "file": "branding/logo_title.png", "source_px": [1536, 384], "aspect": "4:1", "display_px": [768, 192], "format": "PNG RGBA", "alpha": "transparent_art", "text": "深渊回响", "text_requires_manual_validation": true},
-    {"id": "BR-02", "file": "branding/logo_emblem.png", "source_px": [512, 512], "aspect": "1:1", "format": "PNG RGBA", "alpha": "transparent_art", "art_bounds_px": [48, 48, 464, 464]},
+    {"id": "BR-02", "file": "branding/logo_emblem.png", "source_px": [1672, 941], "aspect": "1672:941", "planned_source_px": [512, 512], "planned_aspect": "1:1", "format": "PNG RGBA", "alpha": "transparent_art", "status": "integrated", "origin": "user_supplied_image", "runtime_viewbox": [384, 8, 904, 904], "display": "responsive_above_buttons_or_beside_buttons_in_short_viewports", "animation": {"type": "alpha_masked_svg_irregular_golden_sweep", "period_seconds": 8, "active_seconds": 1.84, "scale": "svg_user_space", "reduced_motion": "disabled"}},
     {"id": "BR-03", "file": "branding/frame_subtitle.png", "source_px": [1024, 160], "aspect": "32:5", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "content_bounds_px": [160, 44, 864, 116]},
     {"id": "BR-04", "file": "branding/ornament_divider.png", "source_px": [1024, 64], "aspect": "16:1", "format": "PNG RGBA", "alpha": "transparent_art"},
     {"id": "BT-01", "file": "buttons/button_primary_normal.png", "source_px": [768, 160], "aspect": "24:5", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "primary", "state": "normal"},
@@ -95,6 +95,6 @@
     "SVG 需要人工矢量重绘或可靠字体排版，不能直接把生成的位图改后缀。",
     "尺寸是最终导出目标；模型不支持时按相近比例生成并后期裁切整理。",
     "art_bounds_px 和 content_bounds_px 均采用 [left, top, right, bottom]。",
-    "未写 optional 的条目默认纳入完整套装；BG-01 已接入，其余资源目前为设计条目。"
+    "未写 optional 的条目默认纳入完整套装；BG-01、BG-03、BR-02 已接入，其余资源目前为设计条目。"
   ]
 }

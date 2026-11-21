@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>交互道具选择 · 预览</title>
+  <style>
+    @font-face {
+      font-family: GamePixel;
+      src: url('../assets/fonts/game-pixel.ttf') format('truetype');
+      font-display: swap;
+    }
+    :root {
+      font-family: GamePixel, "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: #eee6cf;
+      --gold: #e5cf98;
+      --muted: #b0b9a7;
+      --green: #25392f;
+      --line: #b6c19a50;
+    }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; min-width: 320px; height: 100%; margin: 0; overflow: hidden; }
+    body { background: #0b1412; }
+
+    /* A quiet mock dungeon gives the selection panel its real game context. */
+    .scene { position: fixed; inset: 0; overflow: hidden; background: #111c19; }
+    .scene-wall {
+      position: absolute; inset: 0 0 auto; height: 58%;
+      background-color: #172420;
+      background-image:
+        linear-gradient(#0a120f68 1px, transparent 1px),
+        linear-gradient(90deg, #0a120f62 1px, transparent 1px),
+        linear-gradient(165deg, #41504328, transparent 58%);
+      background-size: 70px 35px, 140px 70px, 100% 100%;
+      box-shadow: inset 0 -24px 34px #090f0dc9;
+    }
+    .scene-floor {
+      position: absolute; left: -24%; top: 48%; width: 148%; height: 85%;
+      transform: perspective(500px) rotateX(50deg);
+      transform-origin: center top;
+      background-color: #202923;
+      background-image: linear-gradient(#82907830 1px, transparent 1px), linear-gradient(90deg, #82907830 1px, transparent 1px);
+      background-size: 64px 54px;
+    }
+    .scene-light {
+      position: absolute; top: 18%; left: 49%; width: 170px; height: 170px; border-radius: 50%;
+      transform: translateX(-50%); background: radial-gradient(circle, #e0b76d24 0, #d69b3810 24%, transparent 70%);
+      filter: blur(10px);
+    }
+    .scene-shadow { position: absolute; inset: 0; background: radial-gradient(ellipse at 52% 46%, transparent 5%, #07100ded 100%); }
+    .topline {
+      position: absolute; top: 22px; left: 24px; right: 24px; display: flex; align-items: center; justify-content: space-between;
+      color: #d7ddc5; font-size: 12px; letter-spacing: .12em;
+    }
+    .location { padding: 9px 14px; border: 1px solid #aebd9561; border-radius: 5px 9px 5px 8px; background: #16271fd9; }
+    .health { display: flex; gap: 4px; }
+    .health i { display: block; width: 24px; height: 9px; border: 1px solid #d8a394b5; border-radius: 2px; background: linear-gradient(#d75850, #851f24); box-shadow: 0 0 9px #a52e2a40; }
+    .door {
+      position: absolute; top: 27%; left: 50%; width: min(26vw, 300px); height: min(38vh, 320px); min-width: 180px; min-height: 200px;
+      transform: translateX(-50%); border: 8px solid #26322a; border-bottom: 13px solid #4a3b27; border-radius: 8px 8px 0 0;
+      background: repeating-linear-gradient(0deg, #342d24 0 42px, #171d18 43px 49px);
+      box-shadow: inset 9px 0 0 #a3783a1b, inset -9px 0 0 #c19a4b1a, 0 18px 44px #0307068c;
+    }
+    .door::before { content: ''; position: absolute; left: 50%; top: 46%; width: 32px; height: 42px; border: 3px solid #9e8148; border-radius: 4px; background: linear-gradient(140deg, #4f442d, #18211a); box-shadow: 0 0 18px #d2ad5e22; }
+    .door::after { content: ''; position: absolute; right: 16%; top: 54%; width: 8px; height: 8px; border-radius: 50%; background: #d1b26a; box-shadow: 0 0 7px #e0bd7480; }
+    .player { position: absolute; left: 50%; top: 68%; width: 23px; height: 43px; transform: translateX(-50%); border-radius: 8px 8px 3px 3px; background: linear-gradient(90deg, #253c46, #71828a 45%, #384d53 72%, #182c35); box-shadow: 0 10px 20px #000a; }
+    .player::after { content: ''; position: absolute; right: -5px; top: 19px; width: 5px; height: 25px; background: #913b31; }
+    .world-prompt { position: absolute; bottom: 23px; left: 50%; transform: translateX(-50%); color: #d5ddc5; background: #14231ddd; border: 1px solid #aebd954d; border-radius: 5px; padding: 8px 14px; font-size: 11px; white-space: nowrap; }
+
+    .scrim {
+      position: fixed; inset: 0; z-index: 3; display: grid; place-items: center; padding: 22px;
+      background: #07100caa; backdrop-filter: blur(2px);
+    }
+    .dialog {
+      position: relative; width: min(700px, 100%); max-height: min(650px, 92dvh); overflow: auto;
+      padding: clamp(22px, 4vw, 36px); border: 1px solid #c1ba9069; border-radius: 11px 15px 9px 13px;
+      background: radial-gradient(ellipse at 8% 0, #99a67419, transparent 54%), linear-gradient(145deg, #2d4035f5, #192923f7 66%, #202b24f8);
+      box-shadow: inset 0 1px #efe4c921, 0 24px 74px #000b; animation: appear 180ms ease-out;
+    }
+    .dialog::before { content: ''; position: absolute; top: 0; left: 9%; right: 9%; height: 1px; background: linear-gradient(90deg, transparent, #e6cf9d88, transparent); }
+    @keyframes appear { from { opacity: 0; transform: translateY(7px) scale(.992); } to { opacity: 1; transform: none; } }
+    .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 21px; }
+    .eyebrow { color: #c4a96e; font-size: 10px; letter-spacing: .26em; text-transform: uppercase; }
+    h1 { margin: 9px 0 0; color: #f0e3c3; font-size: clamp(21px, 3vw, 28px); font-weight: 600; letter-spacing: .1em; }
+    .target-tag { flex: none; margin-top: 2px; padding: 7px 10px; border: 1px solid #b9a16c58; border-radius: 4px 7px 4px 6px; color: #ddc690; background: #111e18b0; font-size: 11px; }
+    .instruction { margin: 0; color: #c0c8b6; font-size: 13px; line-height: 1.85; }
+    .step-label { display: flex; align-items: center; gap: 10px; margin: 21px 0 11px; color: #ded1ad; font-size: 12px; letter-spacing: .13em; }
+    .step-label::before { content: ''; width: 3px; height: 14px; background: #d0b371; box-shadow: 0 0 8px #c9aa5b6b; }
+    .count { margin-left: auto; color: #8d9b87; font-size: 11px; letter-spacing: 0; }
+    .item-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+    .item-option {
+      position: relative; display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: center; gap: 11px;
+      width: 100%; min-height: 92px; padding: 10px; text-align: left; cursor: pointer;
+      color: #e8e2cc; border: 1px solid #b9c29b42; border-radius: 6px 10px 6px 9px;
+      background: linear-gradient(135deg, #324337df, #192820ee); transition: border-color .16s, background .16s, transform .16s, box-shadow .16s;
+    }
+    .item-option:hover { border-color: #dbc78f9c; transform: translateY(-1px); background: linear-gradient(135deg, #3d4d3ce8, #213328f5); }
+    .item-option[aria-pressed="true"] { border-color: #e6d296; box-shadow: inset 0 0 0 1px #dfce9952, 0 0 17px #ceb56c20; background: linear-gradient(140deg, #49513ab8, #26362bf5); }
+    .item-option:focus-visible, .action:focus-visible, .scenario:focus-visible, .reopen:focus-visible { outline: 2px solid #f1dca2; outline-offset: 3px; }
+    .slot { position: relative; width: 56px; height: 56px; display: grid; place-items: center; background: url('../assets/ui/inventory-slot.png') center/100% 100% no-repeat; }
+    .item-option[aria-pressed="true"] .slot { background-image: url('../assets/ui/inventory-slot-selected.png'); }
+    .item-name { display: block; color: #f1e7cc; font-size: 12px; line-height: 1.65; }
+    .item-sub { display: block; margin-top: 4px; color: #9eaf99; font-size: 10px; line-height: 1.5; }
+    .glyph { position: relative; display: block; width: 34px; height: 34px; }
+    .glyph-key::before { content: ''; position: absolute; left: 2px; top: 4px; width: 11px; height: 11px; border: 4px solid #d5bc7c; border-radius: 50%; box-shadow: 0 0 8px #d3b36636; }
+    .glyph-key::after { content: ''; position: absolute; left: 14px; top: 17px; width: 18px; height: 5px; transform: rotate(-43deg); background: #b89958; box-shadow: 2px 4px 0 -1px #d2ba7a; }
+    .glyph-pick::before { content: ''; position: absolute; left: 2px; top: 3px; width: 30px; height: 26px; clip-path: polygon(0 18%, 100% 0, 72% 100%, 56% 47%, 0 18%); background: linear-gradient(135deg, #d8c69a, #767d6e 55%, #414b42); }
+    .glyph-charm::before { content: '✦'; position: absolute; inset: 0; display: grid; place-items: center; color: #93b0a0; font-size: 32px; text-shadow: 0 0 12px #8bb69d70; }
+    .choice-hint { min-height: 36px; margin: 14px 0 0; color: #9da891; font-size: 11px; line-height: 1.65; }
+    .choice-hint.ready { color: #ddcc98; }
+    .empty-state { display: none; align-items: center; gap: 14px; min-height: 102px; padding: 19px; border: 1px dashed #aebd8a61; border-radius: 6px 10px; background: #101b16a8; }
+    .empty-state.show { display: flex; }
+    .empty-symbol { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid #c0a86955; border-radius: 50%; color: #d0b77d; font-size: 20px; }
+    .empty-title { margin: 0 0 5px; color: #e3d6b1; font-size: 13px; }
+    .empty-copy { margin: 0; color: #9eab98; font-size: 11px; line-height: 1.7; }
+    .separator { height: 1px; margin: 19px 0 15px; background: linear-gradient(90deg, transparent, #aab3925e, transparent); }
+    .feedback { min-height: 23px; margin: 0; color: #c9cfb7; font-size: 11px; line-height: 1.7; }
+    .feedback.success { color: #d9cb92; }
+    .feedback.cancelled { color: #c5b99c; }
+    .feedback.no-items { color: #c8b48b; }
+    .dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 16px; }
+    .key-hint { color: #869485; font-size: 10px; }
+    .buttons { display: flex; gap: 9px; }
+    .action { min-width: 116px; min-height: 39px; padding: 8px 13px; border-radius: 5px 8px 5px 7px; font: inherit; font-size: 11px; letter-spacing: .06em; cursor: pointer; transition: .16s ease; }
+    .action.primary { color: #322b1c; border: 1px solid #efe0ad; background: linear-gradient(#e7d39f, #bda671); box-shadow: 0 4px 14px #080e0a70; }
+    .action.primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+    .action.primary:disabled { color: #929582; border-color: #88917c44; background: #25322acc; box-shadow: none; cursor: not-allowed; }
+    .action.secondary { color: #e2dec9; border: 1px solid #b5c09665; background: #202f27e0; }
+    .action.secondary:hover { border-color: #dad09d; background: #334236; }
+    .preview-tools { position: fixed; z-index: 4; left: 50%; top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: min(94vw, 640px); transform: translateX(-50%); }
+    .scenario { padding: 8px 11px; color: #bfc9ae; border: 1px solid #aaba8857; border-radius: 4px 7px 4px 6px; background: #12221dcc; font: inherit; font-size: 10px; cursor: pointer; backdrop-filter: blur(8px); }
+    .scenario[aria-pressed="true"] { color: #f0e1b8; border-color: #e0cd93b8; background: #394437e8; box-shadow: inset 0 0 0 1px #e4d2a035; }
+    .scene-toast {
+      position: fixed; z-index: 5; left: 50%; bottom: 74px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px;
+      transform: translate(-50%, 10px); opacity: 0; pointer-events: none; text-align: center; color: #e9dbad;
+      border: 1px solid #ceb97981; border-radius: 5px 9px 5px 8px; background: #18281feF; box-shadow: 0 8px 24px #0008;
+      font-size: 11px; line-height: 1.6; transition: opacity .18s ease, transform .18s ease;
+    }
+    .scene-toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .reopen {
+      position: fixed; z-index: 2; right: 24px; bottom: 23px; min-height: 38px; padding: 8px 13px; display: none;
+      color: #eee3c7; border: 1px solid #c1b78370; border-radius: 5px 8px 5px 7px; background: #18271fe8;
+      font: inherit; font-size: 11px; cursor: pointer;
+    }
+    .reopen.show { display: block; }
+    @media (max-width: 680px) {
+      .topline { top: 72px; left: 15px; right: 15px; }
+      .scrim { padding: 13px; }
+      .dialog { padding: 20px 17px; max-height: 84dvh; }
+      .dialog-header { margin-bottom: 15px; }
+      .target-tag { font-size: 9px; }
+      .item-list { grid-template-columns: 1fr; gap: 7px; }
+      .item-option { min-height: 69px; grid-template-columns: 48px 1fr; gap: 9px; padding: 6px 9px; }
+      .slot { width: 44px; height: 44px; }
+      .glyph { transform: scale(.8); }
+      .choice-hint { margin-top: 10px; }
+      .dialog-footer { align-items: flex-end; }
+      .key-hint { max-width: 100px; line-height: 1.6; }
+      .buttons { gap: 6px; }
+      .action { min-width: 0; padding: 8px 10px; }
+      .reopen { right: 14px; bottom: 15px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="scene" aria-label="机关门前的预览场景">
+    <div class="scene-wall" aria-hidden="true"></div>
+    <div class="scene-light" aria-hidden="true"></div>
+    <div class="door" aria-hidden="true"></div>
+    <div class="scene-floor" aria-hidden="true"></div>
+    <div class="player" aria-hidden="true"></div>
+    <div class="scene-shadow" aria-hidden="true"></div>
+    <div class="topline"><span class="health" aria-label="生命值"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="location">一层 · 机关门前</span></div>
+    <div class="world-prompt">E　交互：检查封印门</div>
+  </main>
+
+  <nav class="preview-tools" aria-label="预览场景">
+    <button class="scenario" type="button" data-mode="many" aria-pressed="true">有可用道具 · 多项选择</button>
+    <button class="scenario" type="button" data-mode="none" aria-pressed="false">无可用道具</button>
+  </nav>
+
+  <section class="scrim" id="scrim" aria-label="交互道具选择窗口">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="instruction">
+      <header class="dialog-header">
+        <div><div class="eyebrow">互动 · 道具选择</div><h1 id="title">封印门</h1></div>
+        <span class="target-tag">场景对象　›　机关</span>
+      </header>
+      <p class="instruction" id="instruction">选择一个你要尝试使用的道具。只有确认使用后，才会执行本次互动。</p>
+
+      <div class="step-label"><span>可用于此互动</span><span class="count" id="count">已选 0 / 3</span></div>
+      <div class="item-list" id="item-list" role="radiogroup" aria-label="可选道具"></div>
+      <div class="empty-state" id="empty-state" role="status">
+        <div class="empty-symbol" aria-hidden="true">—</div>
+        <div><p class="empty-title">没有可用道具</p><p class="empty-copy">背包中没有能用于封印门的道具。场景保持原样，本次互动不会执行。</p></div>
+      </div>
+      <p class="choice-hint" id="choice-hint" aria-live="polite">尚未选择道具。你可以选择一项、确认使用，或取消返回探索。</p>
+
+      <div class="separator"></div>
+      <p class="feedback" id="feedback" role="status" aria-live="polite">等待你的选择；此时机关尚未触发。</p>
+      <footer class="dialog-footer">
+        <span class="key-hint">方向键选择 · Enter 确认 · Esc 取消</span>
+        <div class="buttons">
+          <button class="action secondary" id="cancel" type="button">取消并返回</button>
+          <button class="action primary" id="confirm" type="button" disabled>确认使用道具</button>
+        </div>
+      </footer>
+    </div>
+  </section>
+  <div class="scene-toast" id="toast" role="status" aria-live="polite"></div>
+  <button class="reopen" id="reopen" type="button">重新互动</button>
+
+  <script>
+    (function () {
+      'use strict';
+      var scenarios = {
+        many: [
+          { id: 'copper', name: '旧铜钥匙', note: '任务道具 · 可开此门', icon: 'key' },
+          { id: 'pick', name: '细齿开锁器', note: '工具 · 可尝试开锁', icon: 'pick' },
+          { id: 'charm', name: '守门人护符', note: '护符 · 可回应封印', icon: 'charm' }
+        ],
+        none: []
+      };
+      var mode = 'many', selected = null, closed = false, completed = false, toastTimer = 0;
+      var list = document.getElementById('item-list');
+      var count = document.getElementById('count');
+      var hint = document.getElementById('choice-hint');
+      var feedback = document.getElementById('feedback');
+      var empty = document.getElementById('empty-state');
+      var confirm = document.getElementById('confirm');
+      var scrim = document.getElementById('scrim');
+      var toast = document.getElementById('toast');
+      var reopen = document.getElementById('reopen');
+
+      function showToast(text) {
+        toast.textContent = text;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 2600);
+      }
+      function setMode(next) {
+        mode = next;
+        selected = null;
+        completed = false;
+        closed = false;
+        scrim.hidden = false;
+        scrim.style.display = 'grid';
+        reopen.classList.remove('show');
+        document.querySelectorAll('.scenario').forEach(function (button) {
+          button.setAttribute('aria-pressed', button.dataset.mode === mode ? 'true' : 'false');
+        });
+        render();
+      }
+      function render() {
+        var items = scenarios[mode];
+        list.textContent = '';
+        list.hidden = items.length === 0 || completed;
+        empty.classList.toggle('show', items.length === 0 && !completed);
+        count.textContent = items.length ? '已选 ' + (selected ? '1' : '0') + ' / ' + items.length : '可用 0 件';
+        hint.classList.toggle('ready', !!selected);
+        confirm.disabled = !selected || completed;
+        confirm.textContent = selected ? '确认使用「' + selected.name + '」' : '确认使用道具';
+
+        if (completed) {
+          count.textContent = '互动已完成';
+          hint.textContent = '本次互动已由你选择的「' + selected.name + '」完成。';
+          feedback.textContent = '封印解除，门已经开启。';
+          feedback.className = 'feedback success';
+          return;
+        }
+        if (!items.length) {
+          hint.textContent = '你可以取消返回探索，之后获得合适道具再来。';
+          feedback.textContent = '互动未执行 · 未消耗或自动使用任何物品';
+          feedback.className = 'feedback no-items';
+          return;
+        }
+        hint.textContent = selected
+          ? '已选中「' + selected.name + '」。确认后才会尝试操作封印门。'
+          : '尚未选择道具。你可以选择一项、确认使用，或取消返回探索。';
+        if (!selected) {
+          feedback.textContent = '等待你的选择；此时机关尚未触发。';
+          feedback.className = 'feedback';
+        }
+
+        items.forEach(function (item) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'item-option';
+          button.dataset.itemId = item.id;
+          button.setAttribute('role', 'radio');
+          button.setAttribute('aria-checked', selected === item ? 'true' : 'false');
+          button.setAttribute('aria-pressed', selected === item ? 'true' : 'false');
+          button.setAttribute('aria-label', item.name + '，' + item.note);
+          button.innerHTML = '<span class="slot"><span class="glyph glyph-' + item.icon + '" aria-hidden="true"></span></span>' +
+            '<span><span class="item-name"></span><span class="item-sub"></span></span>';
+          button.querySelector('.item-name').textContent = item.name;
+          button.querySelector('.item-sub').textContent = item.note;
+          button.addEventListener('click', function () {
+            selected = item;
+            feedback.textContent = '已选择「' + item.name + '」。机关仍未执行，按“确认使用”才会继续。';
+            feedback.className = 'feedback';
+            render();
+            var current = list.querySelector('[data-item-id="' + item.id + '"]');
+            if (current) current.focus();
+          });
+          list.appendChild(button);
+        });
+      }
+      function cancelInteraction() {
+        if (completed || closed) return;
+        closed = true;
+        selected = null;
+        scrim.style.display = 'none';
+        reopen.classList.add('show');
+        showToast('已取消互动 · 没有使用道具，场景未改变');
+      }
+      function confirmInteraction() {
+        if (!selected || completed || mode !== 'many') return;
+        completed = true;
+        feedback.textContent = '已使用「' + selected.name + '」；互动现在才执行。';
+        feedback.className = 'feedback success';
+        render();
+        showToast('已选择「' + selected.name + '」· 封印门开启');
+      }
+
+      document.querySelectorAll('.scenario').forEach(function (button) {
+        button.addEventListener('click', function () { setMode(button.dataset.mode); });
+      });
+      document.getElementById('cancel').addEventListener('click', cancelInteraction);
+      confirm.addEventListener('click', confirmInteraction);
+      reopen.addEventListener('click', function () { closed = false; scrim.style.display = 'grid'; reopen.classList.remove('show'); });
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && scrim.style.display !== 'none' && !completed) { event.preventDefault(); cancelInteraction(); }
+        if (event.key === 'Enter' && selected && !completed && scrim.style.display !== 'none') { event.preventDefault(); confirmInteraction(); }
+      });
+      setMode('many');
+    })();
+  </script>
+</body>
+</html>

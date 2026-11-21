@@ -428,6 +428,11 @@
     row(!w.document.getElementById('prompt').classList.contains('hidden'), '门前也有交互提示');
 
     tap('KeyE');
+    row(G2.ItemChoice && G2.ItemChoice.isOpen(), '交互先显示道具列表，不自动使用钥匙');
+    row(!G2.Story.flag('ch1_开门次数') && Game.world.blocks.length === 19, '尚未选择道具时门仍然关闭');
+    G2.ItemChoice.choose('rust-key');
+    row(!G2.Story.flag('ch1_开门次数'), '仅选中钥匙仍不执行开门');
+    G2.ItemChoice.confirm();
     drainIn();
     row(G2.Story.flag('ch1_开门次数') === 1, '在门前交互后记录开门动作',
       'ch1_开门次数=' + G2.Story.flag('ch1_开门次数'));

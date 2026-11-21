@@ -66,7 +66,7 @@
             n.components.Appearance = { kind: raw.kind || 'crate', color: raw.color || '', height: raw.h === undefined ? 24 : raw.h };
             if (raw.h === undefined) delete n.components.Appearance.height;
             if (raw.solid !== false) n.components.Collision = { solid: true, pad: raw.pad === undefined ? 1.5 : raw.pad, condition: raw.solidIf || '' };
-            if (raw.lit === true) n.components.PointLight = { enabled: true };
+            if (raw.lit === true || raw.litIf) n.components.PointLight = { enabled: raw.lit === true, condition: raw.litIf || '' };
           } else n.components.Spawn = { kind: raw.kind || 'slime', condition: raw.cond || '' };
           scene.nodes.push(n);
         });
@@ -202,6 +202,8 @@
         raw.solid = !!(c.Collision && c.Collision.solid); raw.pad = c.Collision ? c.Collision.pad : 1.5;
         raw.solidIf = c.Collision ? c.Collision.condition || null : null;
         raw.lit = !!(c.PointLight && c.PointLight.enabled); raw.label = n.name;
+        if (c.PointLight && c.PointLight.condition) raw.litIf = c.PointLight.condition;
+        else delete raw.litIf;
         map.props.push(raw);
       }
       if (n.type === 'spawn') {

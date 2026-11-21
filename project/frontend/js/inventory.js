@@ -10,7 +10,19 @@
     { id: 'rust-key', flag: 'ch1_钥匙', name: '生锈的钥匙', type: '任务物品',
       tier: 'quest', icon: 'key',
       description: '一把沉甸甸的铁钥匙。齿槽里积着细灰，握柄却像被人反复攥过。',
-      note: '在书房的书桌上找到。可以打开通往地窖的门。' }
+      note: '在书房的书桌上找到。可以打开通往地窖的门。' },
+    { id: 'lockpick', flag: 'ch1_开锁器', name: '细齿开锁器', type: '开锁工具', icon: 'pick',
+      description: '用细齿挑动锈锁里的锁舌。机关松开的同时，纤细的齿尖也会折断。',
+      note: '在储藏间的工具箱里找到。可以开门，使用后消耗一件。' },
+    { id: 'prybar', flag: 'ch1_撬棍', name: '铜撬棍', type: '工具', icon: 'pry',
+      description: '一端扁平的旧铜撬棍。足够结实，能撬开锈蚀的锁扣。',
+      note: '在储藏间的工具箱里找到。使用后仍可保留。' },
+    { id: 'match', flag: 'ch1_火柴', name: '火柴', type: '消耗品', icon: 'match',
+      description: '干燥的火柴。划亮一根，便能点燃灯芯。', note: '在储藏间的引火用品箱里找到。每次点灯消耗一根。' },
+    { id: 'flint', flag: 'ch1_打火石', name: '打火石', type: '工具', icon: 'flint',
+      description: '边角磨得光滑的打火石，敲击时会迸出细小的火星。', note: '在储藏间的引火用品箱里找到。使用后仍可保留。' },
+    { id: 'fire-charm', flag: 'ch1_引火符', name: '引火符', type: '消耗品', icon: 'talisman',
+      description: '一张写着朱红纹路的符纸。贴近灯芯后，会化作一簇微火。', note: '在储藏间的引火用品箱里找到。使用后消耗一张。' }
   ];
 
   var COLS = 10, ROWS = 4;   // 格子数：横排的腰带式背包
@@ -55,10 +67,34 @@
 
   var bitmapCache = {};
 
+  // 与已确认的实机预览共用点阵造型，背包、获得提示和交互窗口使用同一缓存。
+  function toolBitmap(name) {
+    if (['pick', 'pry', 'match', 'flint', 'talisman'].indexOf(name) < 0) return null;
+    var off = document.createElement('canvas'); off.width = 18; off.height = 28;
+    var c = off.getContext('2d'); if (!c) return null;
+    function rect(x, y, w, h, color) { c.fillStyle = color; c.fillRect(x, y, w, h); }
+    if (name === 'pick') {
+      rect(6, 3, 3, 19, '#a1aa9a'); rect(7, 1, 9, 3, '#d5d6ba'); rect(3, 19, 7, 7, '#796344'); rect(4, 19, 2, 7, '#b2945d');
+    } else if (name === 'pry') {
+      rect(6, 3, 4, 23, '#937b4d'); rect(4, 1, 6, 4, '#c0a76d'); rect(2, 3, 4, 5, '#a69364'); rect(7, 5, 1, 19, '#d4b676'); rect(9, 23, 6, 3, '#bca16d');
+    } else if (name === 'match') {
+      rect(7, 5, 3, 21, '#c8ac74'); rect(6, 2, 5, 6, '#ac4b36'); rect(7, 2, 2, 3, '#dd7951');
+    } else if (name === 'flint') {
+      rect(5, 5, 8, 17, '#737e76'); rect(3, 9, 12, 10, '#94a191'); rect(6, 5, 5, 3, '#b9c1ab'); rect(5, 11, 3, 7, '#c4c8aa'); rect(11, 12, 3, 8, '#4d5e56');
+    } else {
+      rect(3, 2, 12, 24, '#c7b47e'); rect(4, 3, 9, 21, '#e2ce96'); rect(8, 5, 2, 16, '#a95b3b'); rect(6, 7, 6, 2, '#a95b3b'); rect(5, 13, 7, 2, '#a95b3b'); rect(6, 19, 5, 2, '#a95b3b');
+    }
+    return { canvas: off, w: 18, h: 28 };
+  }
+
   /* 点阵只画一次，之后每次用都是从这张离屏图拷一份 */
   function bitmap(name) {
     if (bitmapCache[name]) return bitmapCache[name];
-    if (!SPRITES[name]) return null;
+    if (!SPRITES[name]) {
+      var tool = toolBitmap(name);
+      if (tool) bitmapCache[name] = tool;
+      return tool;
+    }
     var spec = SPRITES[name], art = spec.art;
     var h = art.length, w = art[0].length;
     var off = document.createElement('canvas');
@@ -108,7 +144,8 @@
     if (itemSource) return itemSource().slice(0, CAPACITY);
     var found = [];
     for (var i = 0; i < ITEMS.length; i++) {
-      if (G.Story && G.Story.flag(ITEMS[i].flag)) found.push(ITEMS[i]);
+      var quantity = G.Story && Math.max(0, Math.floor(Number(G.Story.flag(ITEMS[i].flag)) || 0));
+      if (quantity) found.push(Object.assign({}, ITEMS[i], { quantity: quantity }));
     }
     return found.length > CAPACITY ? found.slice(0, CAPACITY) : found;
   }
@@ -152,7 +189,7 @@
     name.className = 'inventory-tip-name';
     description.textContent = item ? item.description : '调查房间里的东西，线索会留在这里。';
     note.textContent = item ? item.note : '';
-    if (use) use.textContent = item && item.tier === 'quest' ? '靠近对应机关，按 E 交互。' : '';
+    if (use) use.textContent = item ? '携带 ' + (item.quantity || 1) + ' 件。靠近对应物件，按 E 选择道具并确认使用。' : '';
     page.textContent = item ? '物品 ' + pad(index + 1) + ' / ' + pad(laid.length) : '尚未收纳物品';
     for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('previewed', i === hovered);
     for (var c = 0; c < cells.length; c++) {

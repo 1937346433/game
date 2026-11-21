@@ -364,6 +364,7 @@
   }
 
   function clear() {
+    if (G.ItemChoice) G.ItemChoice.dismiss();
     events.length = 0;
     byId = {};
     pending.length = 0;
@@ -487,6 +488,7 @@
       case 'call': {
         var callee = byId[cmd.id];
         if (!callee) { report('call 指向不存在的事件："' + cmd.id + '"'); return false; }
+        if (Array.isArray(callee.itemChoices)) { report('call 不能绕过道具选择："' + cmd.id + '"'); return false; }
         vm.stack.push({ cmds: callee.cmds, i: 0 });
         return false;
       }
@@ -494,6 +496,7 @@
       case 'goto': {
         var target = byId[cmd.id];
         if (!target) { report('goto 指向不存在的事件："' + cmd.id + '"'); vm.stack.length = 0; return false; }
+        if (Array.isArray(target.itemChoices)) { report('goto 不能绕过道具选择："' + cmd.id + '"'); return false; }
         // goto 是尾调用：丢掉当前栈，包括调用自己的那一帧
         vm.stack.length = 0;
         vm.stack.push({ cmds: target.cmds, i: 0 });
@@ -545,6 +548,31 @@
   function start(idOrEvent, game) {
     var ev = typeof idOrEvent === 'string' ? byId[idOrEvent] : idOrEvent;
     if (!ev) { report('start 找不到事件："' + idOrEvent + '"'); return false; }
+    if (Array.isArray(ev.itemChoices)) {
+      // Opening a selector is not starting the event: no seen flags, commands or costs yet.
+      if (vm.active || !game || !G.ItemChoice || !G.ItemChoice.open) return false;
+      var world = game.world;
+      function validInteraction() {
+        if (game.world !== world || !testCond(ev.cond, flags) || (ev.once !== false && seen[ev.id])) return false;
+        var anchor = ev.at && anchorOf(ev.at, world);
+        return !ev.at || !!(anchor && game.player && G.dist(game.player.x, game.player.y, anchor.x, anchor.y) <= (ev.radius || 62) + 1);
+      }
+      return G.ItemChoice.open(game, {
+        label: ev.label || '当前物件', items: ev.itemChoices, validate: validInteraction,
+        onConfirm: function (option, item) {
+          var cost = Math.max(0, Math.floor(Number(option.consume) || 0));
+          if (!validInteraction() || (cost && (!item.flag || numOf(flags[item.flag]) < cost))) return false;
+          var chosen = {};
+          for (var key in ev) if (Object.prototype.hasOwnProperty.call(ev, key)) chosen[key] = ev[key];
+          delete chosen.itemChoices;
+          chosen.cmds = (cost ? [{ t: 'add', flag: item.flag, value: -cost }] : []).concat(option.cmds || ev.cmds || []);
+          var accepted = start(chosen, game);
+          // Committed flags must reach collision, lighting and saves even if a say now pauses the VM.
+          if (accepted && vm.active && onChange) onChange();
+          return accepted;
+        }
+      });
+    }
     setPrompt('');
 
     vm.active = true;
@@ -928,6 +956,7 @@
      存档
      ============================================================ */
   function load(save) {
+    if (G.ItemChoice) G.ItemChoice.dismiss();
     flags = {};
     seen = {};
     if (save && save.story && typeof save.story === 'object') {
@@ -944,6 +973,7 @@
   }
 
   function reset() {
+    if (G.ItemChoice) G.ItemChoice.dismiss();
     flags = {};
     seen = {};
     pending.length = 0;

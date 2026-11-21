@@ -584,7 +584,7 @@ kbd {
 .btn-row { display: flex; gap: 10px; }
 .btn-row .btn { flex: 1; }
 
-/* 主菜单只展示入口按钮，直接置于场景背景上。 */
+/* 主菜单入口按钮直接置于场景背景上，装饰在主题样式中布局。 */
 #menu .actions {
   width: min(300px, 100%);
   margin: 0;

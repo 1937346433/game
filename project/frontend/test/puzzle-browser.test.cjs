@@ -297,7 +297,10 @@ async function main() {
     await includes('#map-text', '测试房');
     assert.equal(await lamp(), true);
     await walk('KeyA', 63.333333); await walk('KeyW', 47.5); await press('KeyE');
-    await choice('使用铜钥匙');
+    assert.equal(await evaluate('G.ItemChoice.isOpen() && G.ItemChoice.ui().selected === null'), true);
+    assert.equal(await evaluate('document.querySelector("#choice-confirm").disabled'), true);
+    await click('[data-choice-item="key"]');
+    await click('#choice-confirm');
     await evaluate('document.querySelector("#dlg-input").value="111"');
     await choice('尝试开门'); await includes('#dlg-text', '密码不正确');
     const inputPose = await pose();

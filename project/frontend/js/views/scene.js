@@ -19,6 +19,83 @@
   var P = null;
   var bandX0 = new Int32Array(64), bandX1 = new Int32Array(64);
   var wallBandY0 = 0, wallBandY1 = 0;
+  // Mortar courses use the same world-space heights across adjacent wall cells.
+  // Breaks alternate so vertical seams do not form continuous columns.
+  var WALL_COURSES = [
+    { bottom: 4.5, top: 14, cuts: [0, .5, 1] },
+    { bottom: 16, top: 29.5, cuts: [0, 1] },
+    { bottom: 31.5, top: 43.5, cuts: [0, .5, 1] }
+  ];
+
+  // Sixteen reusable 64x96 stone/height materials, including all six mip levels.
+  // The four horizontal phases join across cells; the other four variants are
+  // selected per wall plane. No frame-time randomness or per-map texture growth.
+  var wallTextures = [], wallTextureBytes = 0;
+  function wallTexture(variant) {
+    if (wallTextures[variant]) return wallTextures[variant];
+    var width = 64, height = 96, phase = variant & 3, style = variant >> 2;
+    var albedo = new Uint8Array(width * height);
+    function noise(x, y, period, salt) {
+      return G.hash2((x % period + period) % period, y, 991 + style * 157 + salt);
+    }
+    function cloud(x, y, step, salt) {
+      var gx = Math.floor(x / step), gy = Math.floor(y / step), fx = x / step - gx, fy = y / step - gy;
+      fx *= fx * (3 - 2 * fx); fy *= fy * (3 - 2 * fy);
+      var a = noise(gx, gy, 256 / step, salt), b = noise(gx + 1, gy, 256 / step, salt);
+      var c = noise(gx, gy + 1, 256 / step, salt), d = noise(gx + 1, gy + 1, 256 / step, salt);
+      return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+    }
+    // Generate a one-texel apron too, so height derivatives meet at tile edges.
+    var apron = new Float32Array((width + 2) * (height + 2));
+    for (var y = -1; y <= height; y++) for (var x = -1; x <= width; x++) {
+      var wx = x + phase * width + .5, wz = G.clamp(y + .5, .5, height - .5);
+      var row = Math.floor(wz / 32), cy = wz - row * 32;
+      var bx = Math.floor((wx + (row % 2 ? 0 : 32)) / 64);
+      var cx = wx + (row % 2 ? 0 : 32) - bx * 64;
+      var stone = noise(bx, row, 4, 17), broad = cloud(wx, wz, 32, 29), grain = cloud(wx, wz, 8, 43);
+      var edge = Math.min(cx, 64 - cx, cy, 32 - cy) - .85 - (grain - .5) * 1.2;
+      // Uneven, rounded mortar lips, plus occasional small missing edge chips.
+      if (edge < 4 && cloud(wx, wz, 2, 59) > .65) edge -= 1.5;
+      var bevel = G.clamp(edge / 2, 0, 1); bevel *= bevel * (3 - 2 * bevel);
+      var value = (.86 + stone * .16 + (broad - .5) * .18 + (grain - .5) * .11) * (.60 + .40 * bevel);
+      var h = bevel * (.80 + broad * .14 + grain * .13);
+      // Short, irregular hairline fractures occupy only a minority of stones.
+      var fracture = noise(bx, row, 4, 71), crackX = 17 + fracture * 29 + Math.sin(cy * .6 + stone * 8) * 1.1;
+      var crack = Math.abs(cx - crackX);
+      if (fracture > .68 && cy > 4 && cy < 17 + fracture * 9 && crack < 1.1 && edge > 2) {
+        var damage = (1 - crack / 1.1) * .20; value -= damage; h -= damage * 1.8;
+      }
+      // Broad damp staining at the foot stays readable after mip filtering.
+      value *= 1 - .16 * Math.pow(1 - wz / height, 3) * (.5 + broad);
+      apron[(y + 1) * (width + 2) + x + 1] = h;
+      if (x >= 0 && x < width && y >= 0 && y < height) {
+        var at = y * width + x;
+        albedo[at] = G.clamp(Math.round(value * 128), 32, 160);
+      }
+    }
+    var normalU = new Int8Array(width * height), normalV = new Int8Array(width * height);
+    for (var py = 0; py < height; py++) for (var px = 0; px < width; px++) {
+      var p = py * width + px, a = (py + 1) * (width + 2) + px + 1;
+      normalU[p] = Math.round(G.clamp((apron[a - 1] - apron[a + 1]) * .8, -.65, .65) * 127);
+      normalV[p] = Math.round(G.clamp((apron[a - width - 2] - apron[a + width + 2]) * .8, -.65, .65) * 127);
+    }
+    var levels = [{ width: width, height: height, albedo: albedo, normalU: normalU, normalV: normalV }];
+    while (width > 2) {
+      var previous = levels[levels.length - 1], halfW = width >> 1, halfH = height >> 1;
+      var next = { width: halfW, height: halfH, albedo: new Uint8Array(halfW * halfH),
+        normalU: new Int8Array(halfW * halfH), normalV: new Int8Array(halfW * halfH) };
+      for (var my = 0; my < halfH; my++) for (var mx = 0; mx < halfW; mx++) {
+        var src = my * 2 * width + mx * 2, dst = my * halfW + mx;
+        next.albedo[dst] = Math.round((previous.albedo[src] + previous.albedo[src + 1] + previous.albedo[src + width] + previous.albedo[src + width + 1]) / 4);
+        next.normalU[dst] = Math.round((previous.normalU[src] + previous.normalU[src + 1] + previous.normalU[src + width] + previous.normalU[src + width + 1]) / 4);
+        next.normalV[dst] = Math.round((previous.normalV[src] + previous.normalV[src + 1] + previous.normalV[src + width] + previous.normalV[src + width + 1]) / 4);
+      }
+      levels.push(next); width = halfW; height = halfH;
+    }
+    for (var l = 0; l < levels.length; l++) wallTextureBytes += levels[l].albedo.byteLength * 3;
+    wallTextures[variant] = levels;
+    return levels;
+  }
 
   // 16 种 32×32 索引石材，只生成一次；纹理和 mip 共 21KiB，不读取外部贴图。
   // 数值代表材质明暗，实际颜色仍由地图色调与场景灯光提供。
@@ -88,6 +165,17 @@
       ax + dx * u0 + ox, ay + dy * u0 + oy, z1);
   }
 
+  function wallCourseTop(nx, ny, ax, ay, bx, by, u0, u1, z, back, front, r, g, b) {
+    var dx = bx - ax, dy = by - ay;
+    var x0 = ax + dx * u0, y0 = ay + dy * u0;
+    var x1 = ax + dx * u1, y1 = ay + dy * u1;
+    P.face(0, 0, 1, r, g, b,
+      x0 + nx * back, y0 + ny * back, z,
+      x1 + nx * back, y1 + ny * back, z,
+      x1 + nx * front, y1 + ny * front, z,
+      x0 + nx * front, y0 + ny * front, z);
+  }
+
   function wallVine(nx, ny, ax, ay, bx, by, zt, seed) {
     var dx = bx - ax, dy = by - ay;
     var u = .22 + seed * .54, lastU = u, lastZ = zt - 1;
@@ -119,26 +207,68 @@
     }
   }
 
-  function wallSide(nx, ny, r, g, b, ax, ay, bx, by, zt) {
-    var ix = bx - ax, iy = by - ay;
-    var il = Math.sqrt(ix * ix + iy * iy) || 1;
-    var jx = ix / il * .65, jy = iy / il * .65;
+  function wallSide(nx, ny, r, g, b, ax, ay, bx, by, zt, seed) {
+    var dx = bx - ax, dy = by - ay;
     var wash = G.hash2(Math.round(ax), Math.round(ay), 318);
+    var sideSeed = G.hash2(Math.round(ax), Math.round(ay), 407);
 
-    // 灰绿石基、旧灰泥与薄压顶。降低砖缝反差，形成连续的大色面。
-    P.face(nx, ny, 0, r * .63, g * .68, b * .65,
+    if (P.wallSurface) {
+      var along = nx ? ay * nx : ax * ny;
+      var phase = ((Math.round(along / G.TILE) % 4) + 4) % 4;
+      var style = Math.min(3, Math.floor(G.hash2(nx ? ax : ay, seed, 853) * 4));
+      P.wallSurface(nx, ny, r, g, b, ax, ay, bx, by, zt, wallTexture(style * 4 + phase));
+      // Vines stay above the opaque surface and share the cover-fade pass.
+      if (wash > .68) wallVine(nx, ny, ax, ay, bx, by, zt, wash);
+      return;
+    }
+
+    // Dark recessed backing remains visible through the narrow mortar joints.
+    P.face(nx, ny, 0, r * .55, g * .59, b * .57,
       ax, ay, 0, bx, by, 0, bx, by, zt, ax, ay, zt);
-    // 饰面略微离开底面，避免同平面写深度时出现横向条纹。
-    var ox = nx * .16, oy = ny * .16;
-    P.face(nx, ny, 0, r, g, b,
-      ax + jx + ox, ay + jy + oy, 9, bx - jx + ox, by - jy + oy, 9,
-      bx - jx + ox, by - jy + oy, zt - 2, ax + jx + ox, ay + jy + oy, zt - 2);
-    wallPatch(nx, ny, ax, ay, bx, by, .025, .975, 2, 8, r * .69, g * .74, b * .66, .1);
-    // 固定在世界坐标的浅色斑，不把屏幕噪点当成手绘纹理。
-    wallPatch(nx, ny, ax, ay, bx, by, .08 + wash * .12, .55 + wash * .27,
-      14 + wash * 9, 25 + wash * 11, r * 1.04, g * 1.035, b * 1.02, .23);
-    if (wash > .56) wallPatch(nx, ny, ax, ay, bx, by, .60, .93, 10, 16 + wash * 4,
-      r * .91, g * .96, b * .91, .25);
+    wallPatch(nx, ny, ax, ay, bx, by, .01, .99, 2.5, 4.4,
+      r * .70, g * .72, b * .68, .14);
+
+    // Each stone is a small lit face, offset from the mortar bed. Narrow top
+    // bevels use an upward normal so existing directional and point lights add
+    // real relief without texture sampling or per-pixel work.
+    var joint = 1.1 / (Math.sqrt(dx * dx + dy * dy) || 1);
+    for (var course = 0; course < WALL_COURSES.length; course++) {
+      var row = WALL_COURSES[course], cuts = row.cuts;
+      for (var brick = 0; brick < cuts.length - 1; brick++) {
+        var u0 = cuts[brick] + (brick ? joint * .5 : .008);
+        var u1 = cuts[brick + 1] - (brick < cuts.length - 2 ? joint * .5 : .008);
+        var stone = G.hash2(Math.round(ax + dx * (u0 + u1) * .5),
+          Math.round(ay + dy * (u0 + u1) * .5), 521 + course * 31);
+        var relief = .48 + stone * .34;
+        var tone = .84 + stone * .16;
+        // One short, world-anchored bevel per face carries the raised-stone cue
+        // without multiplying geometry across every brick at every quality.
+        if (course === 2 && brick === (sideSeed > .5 ? 0 : cuts.length - 2)) {
+          wallCourseTop(nx, ny, ax, ay, bx, by, u0, u1, row.top - .45,
+            .12, relief, r * tone * 1.08, g * tone * 1.09, b * tone * 1.10);
+        }
+        wallPatch(nx, ny, ax, ay, bx, by, u0, u1,
+          row.bottom + .3, row.top - .45,
+          r * tone, g * tone * 1.015, b * tone * 1.025, relief);
+      }
+    }
+
+    // A pair of deterministic chips and rubbed edges break up the regular
+    // stonework. Their world-space positions do not shimmer with the camera.
+    for (var chip = 0; chip < 1; chip++) {
+      var wear = G.hash2(Math.round(ax), Math.round(ay), 613);
+      var u = .16 + wear * .68, half = .018 + G.hash2(Math.round(bx), Math.round(by), 619 + chip) * .025;
+      var z = 7 + G.hash2(Math.round(ax), Math.round(ay), 631) * 4;
+      wallPatch(nx, ny, ax, ay, bx, by, u - half, u + half,
+        z, z + 2.4 + wear * 1.4, r * .53, g * .53, b * .51, .91);
+      wallPatch(nx, ny, ax, ay, bx, by, u - half * .8, u - half * .35,
+        z + .35, z + 2.0, r * .77, g * .78, b * .76, .98);
+    }
+
+    // A sparse cool scuff keeps damp walls varied without the old broad,
+    // floating-looking paint swaths.
+    if (wash > .70) wallPatch(nx, ny, ax, ay, bx, by, .72, .91,
+      20 + wash * 5, 24 + wash * 5, r * .84, g * .91, b * .88, .96);
     if (wash > .68) wallVine(nx, ny, ax, ay, bx, by, zt, wash);
   }
 
@@ -241,27 +371,27 @@
     var wh = G.hash2(tx, ty, seed + 13);
     var wh2 = G.hash2(tx, ty, seed + 19);
     var wPat = G.hash2(tx >> 1, ty >> 1, seed + 29);
-    var wb = 139 + wh * 13 + wPat * 17;
+    var wb = P.wallSurface ? 155 : 139 + wh * 13 + wPat * 17;
     var x0 = tx * T, y0 = ty * T;
     var x1 = x0 + T, y1 = y0 + T;
     var zt = P.WALL_H;
 
     // 只画与空地相邻的侧面，避免内部面互相打架
     if (!world.isWall(tx, ty + 1)) {
-      wallSide(0, 1, wb * 1.04, wb * 1.04, wb * .89, x0, y1, x1, y1, zt);
+      wallSide(0, 1, wb * 1.04, wb * 1.04, wb * .89, x0, y1, x1, y1, zt, seed);
       if (collectTorch && P.torch.count() < 24) {
         var tp = P.torchSpot(world, tx, ty, seed);
         if (tp) P.torch.add(tp.x, tp.y, tp.ph);
       }
     }
     if (!world.isWall(tx, ty - 1)) {
-      wallSide(0, -1, wb * .94, wb * 1.02, wb * .94, x1, y0, x0, y0, zt);
+      wallSide(0, -1, wb * .94, wb * 1.02, wb * .94, x1, y0, x0, y0, zt, seed);
     }
     if (!world.isWall(tx + 1, ty)) {
-      wallSide(1, 0, wb, wb * 1.04, wb * .92, x1, y0, x1, y1, zt);
+      wallSide(1, 0, wb, wb * 1.04, wb * .92, x1, y0, x1, y1, zt, seed);
     }
     if (!world.isWall(tx - 1, ty)) {
-      wallSide(-1, 0, wb, wb * 1.04, wb * .92, x0, y1, x0, y0, zt);
+      wallSide(-1, 0, wb, wb * 1.04, wb * .92, x0, y1, x0, y0, zt, seed);
     }
 
     // 顶面：深色石基上加微抬高的灰绿压顶，留窄缝且避免同面深度冲突。
@@ -269,8 +399,18 @@
     P.face(0, 0, 1, tb * .65, tb * .73, tb * .66,
       x0, y0, zt, x1, y0, zt, x1, y1, zt, x0, y1, zt);
     P.face(0, 0, 1, tb * .94, tb * 1.04, tb * .93,
-      x0 + 1, y0 + 1, zt + .12, x1 - 1, y0 + 1, zt + .12,
-      x1 - 1, y1 - 1, zt + .12, x0 + 1, y1 - 1, zt + .12);
+      x0 + 1, y0 + 1, zt + .65, x1 - 1, y0 + 1, zt + .65,
+      x1 - 1, y1 - 1, zt + .65, x0 + 1, y1 - 1, zt + .65);
+    // Actual bevel geometry catches light at the skyline and at wall returns.
+    var nz = 1 / Math.sqrt(1 + .65 * .65), ns = .65 * nz;
+    P.face(0, ns, nz, tb * .90, tb * .99, tb * .88,
+      x0, y1, zt, x1, y1, zt, x1 - 1, y1 - 1, zt + .65, x0 + 1, y1 - 1, zt + .65);
+    P.face(0, -ns, nz, tb * .90, tb * .99, tb * .88,
+      x1, y0, zt, x0, y0, zt, x0 + 1, y0 + 1, zt + .65, x1 - 1, y0 + 1, zt + .65);
+    P.face(ns, 0, nz, tb * .90, tb * .99, tb * .88,
+      x1, y1, zt, x1, y0, zt, x1 - 1, y0 + 1, zt + .65, x1 - 1, y1 - 1, zt + .65);
+    P.face(-ns, 0, nz, tb * .90, tb * .99, tb * .88,
+      x0, y0, zt, x0, y1, zt, x0 + 1, y1 - 1, zt + .65, x0 + 1, y0 + 1, zt + .65);
   }
 
   /* 主 pass 之后、火焰之前回绘淡出的墙。alpha 由渲染器逐块设置，
@@ -361,6 +501,7 @@
   G.Views.scene = {
     init: function (prim) { P = prim; },
     ready: function () { return !!P; },
+    wallMaterialStats: function () { return { variants: wallTextures.filter(Boolean).length, bytes: wallTextureBytes, budget: 393120 }; },
     drawWorld: drawWorld,
     drawFadedWalls: drawFadedWalls,
     drawPortal: drawPortal,

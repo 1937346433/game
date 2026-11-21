@@ -78,6 +78,9 @@
       书房门口: [26, 14],
       储藏间门口: [5, 9],
       书桌: [25, 12],
+      工具箱: [4, 11],
+      引火用品箱: [6, 12],
+      书房立灯: [27, 13],
       地窖门: [26, 17]
     },
 
@@ -99,11 +102,11 @@
       { kind: 'desk', at: '书桌', label: '书桌' },
       { kind: 'shelf', at: [23, 11] },
       { kind: 'shelf', at: [29, 12] },
-      { kind: 'lamp', at: [27, 13] },
+      { kind: 'lamp', at: '书房立灯', label: '书房立灯', litIf: 'ch1_书房灯已点亮' },
 
       // 储藏间：堆满箱子，留一条能侧身过的缝
-      { kind: 'crate', at: [4, 11] },
-      { kind: 'crate', at: [6, 12] },
+      { kind: 'crate', at: '工具箱', label: '工具箱' },
+      { kind: 'crate', at: '引火用品箱', label: '引火用品箱' },
       { kind: 'crate', at: [5, 13], tw: 1.4, th: 1.4 },
       { kind: 'barrel', at: [7, 10], tw: .8, th: .8, h: 18 },
 
@@ -254,22 +257,23 @@
       ]
     },
 
-    /* ---- 门厅：还锁着的时候，给一句"为什么过不去" ---- */
+    /* ---- 已开启的门可复查，不再使用道具或累加开门次数 ---- */
     {
-      id: 'hall.door_locked',
+      id: 'hall.door_already_open',
       map: 'ch1.hall',
       trigger: 'interact',
       at: 'marker:地窖门',
       radius: 54,
       label: '地窖门',
       once: false,
-      cond: '!ch1_钥匙',
+      cond: 'ch1_开门次数',
+      hintStatus: '已开启',
       cmds: [
-        { t: 'say', text: '铁门锁着。锁扣锈得很重，徒手推不动。' }
+        { t: 'say', text: '地窖门已经开了。下面有风，带着铁锈味。' }
       ]
     },
 
-    /* ---- 门厅：拿到钥匙之后再去看那扇门 ---- */
+    /* ---- 持有道具只取得选择资格；确认之前不执行任何指令 ---- */
     {
       id: 'hall.door_open',
       map: 'ch1.hall',
@@ -278,12 +282,66 @@
       radius: 54,
       label: '地窖门',
       once: false,
-      cond: 'ch1_钥匙',
+      cond: '!ch1_开门次数',
+      itemChoices: [
+        { item: 'rust-key', use: '将钥匙插入锁孔，转动后推开地窖门。' },
+        { item: 'lockpick', consume: 1, use: '挑开锁舌。开锁器的细齿会折断，消耗一件。' },
+        { item: 'prybar', use: '撬开锈蚀的锁扣，推开地窖门。' }
+      ],
       cmds: [
-        { t: 'say', text: '钥匙转了两圈，门往里开了一条缝。\n下面有风，带着铁锈味。' },
+        { t: 'set', flag: 'ch1_开门次数', value: 1 },
         { t: 'play', sfx: 'door' },
-        { t: 'add', flag: 'ch1_开门次数', value: 1 }
+        { t: 'say', text: '锁扣松动，门往里开了一条缝。\n下面有风，带着铁锈味。' }
       ]
+    },
+
+    {
+      id: 'hall.tools', map: 'ch1.hall', trigger: 'interact', at: 'marker:工具箱',
+      radius: 50, label: '工具箱', prompt: '按 E 查看', once: false,
+      cmds: [{ t: 'if', cond: 'ch1_工具箱已取',
+        then: [{ t: 'say', text: '工具箱已经空了。' }],
+        else: [
+          { t: 'set', flag: 'ch1_工具箱已取', value: 1 },
+          { t: 'add', flag: 'ch1_开锁器', value: 2 },
+          { t: 'add', flag: 'ch1_撬棍', value: 1 },
+          { t: 'play', sfx: 'pickup' },
+          { t: 'say', text: '箱子里有两件细齿开锁器和一根旧铜撬棍。\n这些东西也许能对付锈蚀的锁扣。' }
+        ]
+      }]
+    },
+    {
+      id: 'hall.fire-supplies', map: 'ch1.hall', trigger: 'interact', at: 'marker:引火用品箱',
+      radius: 50, label: '引火用品箱', prompt: '按 E 查看', once: false,
+      cmds: [{ t: 'if', cond: 'ch1_引火用品已取',
+        then: [{ t: 'say', text: '引火用品已经收进了行囊，箱子里没有别的东西。' }],
+        else: [
+          { t: 'set', flag: 'ch1_引火用品已取', value: 1 },
+          { t: 'add', flag: 'ch1_火柴', value: 2 },
+          { t: 'add', flag: 'ch1_打火石', value: 1 },
+          { t: 'add', flag: 'ch1_引火符', value: 1 },
+          { t: 'play', sfx: 'pickup' },
+          { t: 'say', text: '你收起了火柴、打火石和一张引火符。\n书房里那盏熄灭的灯，也许还能点亮。' }
+        ]
+      }]
+    },
+    {
+      id: 'hall.lamp', map: 'ch1.hall', trigger: 'interact', at: 'marker:书房立灯',
+      radius: 55, label: '书房立灯', once: false, cond: '!ch1_书房灯已点亮',
+      itemChoices: [
+        { item: 'match', consume: 1, use: '划燃一根火柴，点亮书房立灯。' },
+        { item: 'flint', use: '用打火石敲出火星，点燃灯芯。' },
+        { item: 'fire-charm', consume: 1, use: '让引火符化作微火，点亮书房立灯。' }
+      ],
+      cmds: [
+        { t: 'set', flag: 'ch1_书房灯已点亮', value: 1 },
+        { t: 'play', sfx: 'pickup' },
+        { t: 'say', text: '灯芯亮了起来。暖光照亮了桌沿，也照见了纸上的灰。' }
+      ]
+    },
+    {
+      id: 'hall.lamp_lit', map: 'ch1.hall', trigger: 'interact', at: 'marker:书房立灯',
+      radius: 55, label: '书房立灯', once: false, cond: 'ch1_书房灯已点亮', hintStatus: '已点亮',
+      cmds: [{ t: 'say', text: '书房立灯正安静地亮着，不需要再使用引火道具。' }]
     },
 
     /* ---- 地窖：第一次下来 ---- */

@@ -37,6 +37,81 @@ body {
   background: #0c1415 url("../assets/ui/main-menu/backgrounds/bg_main.png") center / cover no-repeat;
   backdrop-filter: none;
 }
+.menu-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(12px, 3cqh, 28px);
+  width: min(300px, 100%);
+}
+.menu-emblem {
+  --emblem-sweep-period: 8s;
+  display: block;
+  flex: none;
+  width: clamp(88px, 24cqh, 200px);
+  max-width: 100%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  user-select: none;
+  isolation: isolate;
+}
+.menu-emblem-sheen { mix-blend-mode: screen; }
+.menu-emblem-sweep {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: menuEmblemSweep var(--emblem-sweep-period) linear infinite;
+}
+/* SVG 坐标随徽记一起缩放；光带弯曲且倾角、宽度、速度变化，扫过后留出静止间隔。 */
+@keyframes menuEmblemSweep {
+  0% { opacity: 0; transform: translate(120px, 500px) rotate(-28deg) scaleX(.76); }
+  3% { opacity: .12; transform: translate(275px, 468px) rotate(-24deg) scaleX(.92); }
+  7% { opacity: .6; transform: translate(580px, 438px) rotate(-17deg) scaleX(1.05); }
+  11% { opacity: .8; transform: translate(820px, 505px) rotate(-29deg) scaleX(.84); }
+  15% { opacity: .6; transform: translate(1010px, 428px) rotate(-13deg) scaleX(1.14); }
+  19% { opacity: .32; transform: translate(1250px, 475px) rotate(-22deg) scaleX(.86); }
+  23%, 100% { opacity: 0; transform: translate(1520px, 450px) rotate(-26deg) scaleX(.78); }
+}
+.menu-dust {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.menu-dust-particle {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--size);
+  height: var(--size);
+  /* 原始粒子画布留白较多，用背景取中部光点，不修改透明源图。 */
+  background: url("../assets/ui/main-menu/backgrounds/particle_ember.png") center / 350% no-repeat;
+  opacity: 0;
+  animation: menuDustRise var(--duration) linear var(--delay) infinite;
+}
+@keyframes menuDustRise {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(.75); }
+  18% { opacity: var(--alpha); }
+  55% { opacity: var(--alpha); }
+  82% { opacity: calc(var(--alpha) * .5); }
+  100% { opacity: 0; transform: translate3d(var(--drift), var(--lift), 0) scale(1); }
+}
+@container game (max-height: 320px) {
+  #menu { padding: 10px; }
+  .menu-content { flex-direction: row; justify-content: center; gap: clamp(8px, 3cqw, 20px); width: auto; max-width: 100%; }
+  .menu-emblem { width: clamp(48px, 24cqh, 72px); }
+  #menu .actions { width: min(240px, 64cqw); gap: 10px; }
+  #menu .btn-row { gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-dust { display: none; }
+  .menu-dust-particle { animation: none; }
+  .menu-emblem-sweep { animation: none; opacity: 0; }
+}
 #menu .btn-primary {
   color: #302b1d;
   background: linear-gradient(#e2ce9b, #bda875);

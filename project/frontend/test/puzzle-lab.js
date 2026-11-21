@@ -125,10 +125,12 @@
     if (state.isSolved(id)) { present(lock.name, '门已打开，可以通过。'); return; }
     if (state.missingSwitches(id).length) { present(lock.name, '电源未接通，请先到器材间操作供电开关。'); return; }
     var owned = state.snapshot().items;
-    if (!owned.length) { present(lock.name, '门上有一个锁孔和三位密码盘，需要合适的钥匙。'); return; }
-    present(lock.name, '供电正常。选择要插入锁孔的物品。', owned.map(function (itemId) {
-      return { label: '使用' + definition.items[itemId].name, onSelect: function () { showPassword(id, itemId); } };
-    }).concat([{ label: '暂时离开', onSelect: leave }]));
+    G.ItemChoice.open(game, {
+      label: lock.name,
+      items: (lock.item ? [lock.item] : owned).map(function (itemId) { return { item: itemId, use: '将选中的物品插入锁孔，再输入机关编号。' }; }),
+      validate: function () { return !state.isSolved(id) && !state.missingSwitches(id).length; },
+      onConfirm: function (option) { showPassword(id, option.item); return true; }
+    });
   }
   function showSwitch(id) {
     present(definition.switches[id].name, (state.isOn(id) ? '供电：已接通。' : '供电：已切断。') +

@@ -108,6 +108,7 @@
 
     this.bindUI();
     if (G.Inventory) G.Inventory.init(this);
+    if (G.ItemChoice) G.ItemChoice.init(this);
     if (this.mode) this.mode.init(this);
     this.lastTs = performance.now();
     requestAnimationFrame(this.frame.bind(this));
@@ -309,6 +310,7 @@
 
   // hpOverride：本层起始血量。跨层由 nextFloor 传入，重开本层沿用进入时的血量。
   Game.loadFloor = function (floor, hpOverride, movement) {
+    if (G.ItemChoice) G.ItemChoice.dismiss();
     this.floor = floor;
     var seed = (this.seedBase + floor * 7919) >>> 0;
 
@@ -414,6 +416,7 @@
       showRuntimeError('地图 "' + id + '" 载入失败：' + G.Map.errors().join('；'));
       return false;
     }
+    if (G.ItemChoice) G.ItemChoice.dismiss();
 
     // 地图定义里报出来的问题（悬空锚点、出生点埋在墙里……）照样要浮上来，
     // 否则作者只会看到"某个道具不见了"，查半天。
@@ -526,6 +529,7 @@
   };
 
   Game.onPlayerDeath = function () {
+    if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     this.state = 'over';
     G.Audio.play('over');
@@ -608,6 +612,7 @@
   };
 
   Game.toMenu = function () {
+    if (G.ItemChoice) G.ItemChoice.dismiss();
     if (this.mode) this.mode.persist();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     // 剧情必须先收摊：否则解释器还活着，它结束时会把 state 又写回 playing
@@ -645,6 +650,10 @@
 
   Game.update = function (dt) {
     if (G.EditorRuntime && G.EditorRuntime.isEditing()) return;
+    if (G.ItemChoice && G.ItemChoice.isOpen()) {
+      G.ItemChoice.update(this);
+      if (G.ItemChoice.isOpen()) return;
+    }
     this.time += dt;
     if (this.mode && this.mode.beforeUpdate()) return;
 

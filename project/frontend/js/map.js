@@ -206,6 +206,7 @@
         solidIf: pr.solidIf || null,   // 条件挡路：复用剧情层的条件表达式
         label: pr.label || null,
         lit: pr.lit === true,          // 自带光源（渲染成加法光晕）
+        litIf: pr.litIf || null,
         breakable: pr.kind === 'barrel' && pr.breakable !== false,
         // 碰撞盒按格算，再往内收 1.5px：贴着道具滑动时不会被卡住
         pad: pr.pad === undefined ? 1.5 : pr.pad
@@ -404,7 +405,7 @@
       w.props.push({
         kind: p.kind, x: p.x, y: p.y, tw: p.tw, th: p.th, rot: p.rot,
         h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf,
-        label: p.label, lit: p.lit, pad: p.pad, breakable: p.breakable,
+        label: p.label, lit: p.lit, litIf: p.litIf, pad: p.pad, breakable: p.breakable,
         open: false
       });
     }
@@ -429,6 +430,7 @@
     var t = 0;
     for (var i = 0; i < w.props.length; i++) {
       var p = w.props[i];
+      if (p.litIf && G.Story) p.lit = G.Story.test(p.litIf);
       p.solidNow = propSolid(p);
       if (!p.solidNow) continue;
       var hw = p.tw * T / 2 - p.pad;
