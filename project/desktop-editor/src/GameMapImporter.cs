@@ -118,7 +118,12 @@ namespace AbyssCode
                     var app = EngineModel.Obj();
                     app["kind"] = EngineModel.AsString(raw, "kind") ?? "crate";
                     app["color"] = EngineModel.AsString(raw, "color") ?? "";
-                    if (raw.ContainsKey("h")) app["height"] = raw["h"];
+                    if (raw.ContainsKey("h") && raw["h"] != null) app["height"] = raw["h"];
+                    if (EngineModel.AsString(raw, "kind") == "chest")
+                    {
+                        app["chestStyle"] = EngineModel.AsString(raw, "chestStyle") ?? "oak";
+                        app["emptyIf"] = EngineModel.AsString(raw, "emptyIf") ?? "";
+                    }
                     comps["Appearance"] = app;
                     var collision = EngineModel.Obj();
                     collision["solid"] = !raw.ContainsKey("solid") || !(raw["solid"] is bool) || (bool)raw["solid"];
@@ -331,6 +336,10 @@ namespace AbyssCode
                 prop["solid"] = !pr.ContainsKey("solid") || !(pr["solid"] is bool) || (bool)pr["solid"];
                 prop["solidIf"] = EngineModel.AsString(pr, "solidIf") ?? null;
                 prop["label"] = EngineModel.AsString(pr, "label") ?? null;
+                prop["chestStyle"] = EngineModel.AsString(pr, "chestStyle") ?? "oak";
+                prop["emptyIf"] = EngineModel.AsString(pr, "emptyIf") ?? null;
+                prop["chestEmpty"] = EngineModel.AsBool(pr, "chestEmpty");
+                prop["open"] = EngineModel.AsBool(pr, "open");
                 prop["lit"] = pr.ContainsKey("lit") && pr["lit"] is bool && (bool)pr["lit"];
                 prop["pad"] = pr.ContainsKey("pad") ? pr["pad"] : 1.5;
                 props.Add(prop);

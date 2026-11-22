@@ -106,9 +106,9 @@
       { kind: 'lamp', at: '书房立灯', label: '书房立灯', litIf: 'ch1_书房灯已点亮' },
 
       // 储藏间：堆满箱子，留一条能侧身过的缝
-      { kind: 'crate', at: '工具箱', label: '工具箱' },
-      { kind: 'crate', at: '引火用品箱', label: '引火用品箱' },
-      { kind: 'crate', at: '萤火虫匣', label: '萤火虫匣', tw: 1.4, th: 1.4 },
+      { kind: 'chest', chestStyle: 'oak', at: '工具箱', label: '工具箱', emptyIf: 'ch1_工具箱已取' },
+      { kind: 'chest', chestStyle: 'oak', at: '引火用品箱', label: '引火用品箱', emptyIf: 'ch1_引火用品已取' },
+      { kind: 'chest', chestStyle: 'oak', at: '萤火虫匣', label: '萤火虫匣', tw: 1.4, th: 1.4, emptyIf: 'ch1_萤火虫已取' },
       { kind: 'barrel', at: [7, 10], tw: .8, th: .8, h: 18 },
 
       // 走廊：血迹是纯装饰，不挡路
@@ -208,7 +208,7 @@
       { kind: 'barrel', at: [11, 15], tw: .8, th: .8, h: 18 },
       { kind: 'barrel', at: [6, 2], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
       { kind: 'barrel', at: [3, 5], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
-      { kind: 'crate', at: '封火匣', label: '封火匣' },
+      { kind: 'chest', chestStyle: 'oak', at: '封火匣', label: '封火匣', emptyIf: 'ch1_瓶装火焰已取' },
 
       // 囚室：铁栏换成矮箱 + 血迹，够读就行
       { kind: 'crate', at: [3, 12], tw: 1.2, th: 1.2 },

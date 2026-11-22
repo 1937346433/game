@@ -26,12 +26,12 @@
     { id: 'bottled-fireflies', flag: 'ch1_瓶装萤火虫', name: '瓶装萤火虫', type: '消耗品', icon: 'firefly-bottle',
       maxStack: 9, usable: true, effect: 'Fireflies', duration: 60,
       activeMessage: '萤火虫仍在飞舞，暂不能重复使用。', useMessage: '已放出 5 只萤火虫，微光持续 60 秒。',
-      description: '打开瓶塞，5 只萤火虫会在身边约一格内飞舞，提供微弱黄绿光，持续 60 秒，最后 3 秒逐渐消散。',
+      description: '打开瓶塞，5 只萤火虫会在身边约一格内飞舞，移动和奔跑时轻轻落后并平滑追随，最远不超过两格。提供微弱黄绿光，持续 60 秒，最后 3 秒逐渐消散。',
       note: '第一章储藏间的「萤火虫匣」首次调查可获得 3 瓶，不会重复补充。同类最多叠 9 瓶，占 1 格。每次消耗 1 瓶；效果存在期间不能重复使用。暂停、背包及对话时停止计时；切换地图、死亡或返回菜单时消散。' },
     { id: 'bottled-flame', flag: 'ch1_瓶装火焰', name: '瓶装火焰', type: '消耗品', icon: 'flame-bottle',
       maxStack: 5, usable: true, effect: 'BottledFlame', duration: 120,
       activeMessage: '火球仍在燃烧，暂不能重复使用。', useMessage: '瓶中火焰已释放，随身照明持续 120 秒。',
-      description: '使用后打开瓶塞，立即释放一个燃烧的小火球。火球悬浮在身旁右侧，随移动与跳跃同步跟随，照亮约 4.5 格内可照到的区域，持续 120 秒，最后 2 秒淡出。只提供照明，不造成伤害。',
+      description: '使用后打开瓶塞，立即释放一个燃烧的小火球。火球悬浮在身旁右侧，随移动、奔跑与跳跃带着惯性平滑跟随，照亮约 4.5 格内可照到的区域，持续 120 秒，最后 2 秒淡出。只提供照明，不造成伤害。',
       note: '第一章地窖南侧的「封火匣」首次调查可获得 2 瓶，不会重复补充。同类最多叠 5 瓶，占 1 格；每次消耗 1 瓶。同类效果不能叠加，可与萤火虫共存。暂停、背包及对话冻结计时；切图、死亡、回菜单或读档时熄灭，已用瓶子不退回。' }
   ];
 
@@ -517,6 +517,18 @@
     contextMenu.hidden = true; contextMenu.tabIndex = -1;
     contextMenu.setAttribute('role', 'menu'); contextMenu.setAttribute('aria-label', '物品操作');
     contextMenu.setAttribute('aria-describedby', 'inventory-context-status');
+    // Nine viewports share the original bitmap: fixed-ratio corners, stretched
+    // edges and a proportionally scaled centre. Artwork never changes layout.
+    var contextArt = document.createElement('div');
+    contextArt.className = 'inventory-context-art'; contextArt.setAttribute('aria-hidden', 'true');
+    var sourceX = [26, 346, 1324], sourceY = [150, 390, 500];
+    var sourceWidth = [320, 978, 320], sourceHeight = [240, 110, 240], slices = '';
+    for (var row = 0; row < 3; row++) for (var col = 0; col < 3; col++) {
+      slices += '<svg viewBox="' + sourceX[col] + ' ' + sourceY[row] + ' ' + sourceWidth[col] + ' ' + sourceHeight[row] +
+        '" preserveAspectRatio="' + (row === 1 && col === 1 ? 'xMidYMid slice' : 'none') + '" focusable="false">' +
+        '<image href="assets/ui/inventory-context-frame.png" width="1672" height="941" /></svg>';
+    }
+    contextArt.innerHTML = slices; contextMenu.appendChild(contextArt);
     contextButton = document.createElement('button'); contextButton.type = 'button';
     contextButton.id = 'inventory-context-use'; contextButton.setAttribute('role', 'menuitem'); contextButton.textContent = '使用';
     contextStatus = document.createElement('p'); contextStatus.id = 'inventory-context-status';

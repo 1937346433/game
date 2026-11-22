@@ -642,6 +642,17 @@ namespace AbyssCode
 
         private static Color PropColor(string kind, Dictionary<string, object> appearance)
         {
+            if (kind == "chest")
+            {
+                switch (appearance == null ? "oak" : EngineModel.AsString(appearance, "chestStyle"))
+                {
+                    case "velvet": return Color.FromArgb(134, 60, 69);
+                    case "verdigris": return Color.FromArgb(67, 127, 112);
+                    case "moonstone": return Color.FromArgb(184, 188, 178);
+                    case "cinder": return Color.FromArgb(70, 77, 80);
+                    default: return Color.FromArgb(154, 112, 73);
+                }
+            }
             string raw = appearance == null ? null : EngineModel.AsString(appearance, "color");
             if (!string.IsNullOrEmpty(raw)) { try { return ColorTranslator.FromHtml(raw); } catch { } }
             switch (kind)
@@ -733,6 +744,12 @@ namespace AbyssCode
                         g.DrawRectangle(pen, rect.Left + rect.Width * .12f, rect.Top + rect.Height * .12f, rect.Width * .76f, rect.Height * .76f);
                         g.DrawLine(pen, rect.Left + rect.Width * .3f, rect.Top + rect.Height * .5f, rect.Left + rect.Width * .7f, rect.Top + rect.Height * .5f);
                         g.DrawLine(pen, rect.Left + rect.Width * .5f, rect.Top + rect.Height * .3f, rect.Left + rect.Width * .5f, rect.Top + rect.Height * .7f);
+                        break;
+                    case "chest":
+                        g.DrawLine(pen, rect.Left + rect.Width * .25f, rect.Top + 2, rect.Left + rect.Width * .25f, rect.Bottom - 2);
+                        g.DrawLine(pen, rect.Left + rect.Width * .75f, rect.Top + 2, rect.Left + rect.Width * .75f, rect.Bottom - 2);
+                        g.DrawLine(pen, rect.Left + 2, rect.Top + rect.Height * .6f, rect.Right - 2, rect.Top + rect.Height * .6f);
+                        g.FillRectangle(brush, rect.Left + rect.Width * .43f, rect.Top + rect.Height * .5f, rect.Width * .14f, rect.Height * .3f);
                         break;
                     case "crate":
                         g.DrawRectangle(pen, rect.X + inset, rect.Y + inset, rect.Width - inset * 2, rect.Height - inset * 2);

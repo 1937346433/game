@@ -490,7 +490,18 @@
       p.runExhausted = p.stamina === 0 || !!(saved && saved.exhausted);
       p.runBlend = 0;
       p.running = false;
+      p.knockX = p.knockY = 0;
+      p.knockHitStrength = 0;
+      p.knockHitPending = false;
     }
+  });
+
+  G.PlayerKnockback = Object.freeze({
+    speedPerDamage: 35,
+    minSpeed: 180,
+    maxSpeed: 360,
+    decayPerSecond: 10,
+    stopSpeed: 2
   });
 
   /* ------------------------------------------------------------
@@ -501,6 +512,8 @@
       kind: 'player',
       x: x, y: y,
       vx: 0, vy: 0,
+      knockX: 0, knockY: 0,
+      knockHitStrength: 0, knockHitPending: false,
       z: 0, vz: 0, grounded: true,
       justLanded: false, landImpact: 0, movementState: 'idle',
       r: 11,

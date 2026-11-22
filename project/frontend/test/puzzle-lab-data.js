@@ -51,12 +51,12 @@
     ],
     markers: { key: [3, 3], power: [1, 3], passage: [3, 6] },
     props: [
-      { kind: 'crate', at: 'key', tw: .75, th: .75 },
+      { kind: 'chest', chestStyle: 'oak', at: 'key', label: '钥匙箱', tw: .75, th: .75 },
       { kind: 'door', at: 'passage', th: .4, solid: false },
       { kind: 'crate', at: 'power', label: '供电开关', tw: .5, th: .45, h: 18 },
       { kind: 'lamp', at: [5, 2], label: '供电灯', tw: .5, th: .5, solid: false }
     ],
-    bindings: [{ prop: '供电开关', indicator: 'power' }, { prop: '供电灯', light: 'power' }],
+    bindings: [{ prop: '钥匙箱', item: 'key' }, { prop: '供电开关', indicator: 'power' }, { prop: '供电灯', light: 'power' }],
     targets: [
       { type: 'item', id: 'key', at: 'key', label: '检查木箱', dy: 14, radius: 35 },
       { type: 'switch', id: 'power', at: 'power', label: '操作供电开关', dy: 14, radius: 35 },

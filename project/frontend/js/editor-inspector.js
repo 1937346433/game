@@ -73,8 +73,15 @@
         function cf(label, key, inputType, options) { field(f, label, c[key], inputType, function (v) { update('components.' + type + '.' + key, v); }, options); }
         if (type === 'Appearance') {
           cf('道具类型', 'kind', 'select', { full: true, choices: M.KINDS });
-          cf('颜色覆盖（留空为原生）', 'color', 'text', { full: true, maxLength: 7 });
-          cf('3D 高度（可选）', 'height', 'number', { min: 0, max: 512 });
+          if (c.kind === 'chest') {
+            field(f, '箱子款式', c.chestStyle || 'oak', 'select', function (v) { update('components.Appearance.chestStyle', v); }, { full: true, choices: M.CHEST_STYLES });
+            cf('取空条件（剧情变量）', 'emptyIf', 'text', { full: true });
+            field(f, '3D 高度（0 为自动）', c.height || 0, 'number', function (v) { update('components.Appearance.height', v); }, { min: 0, max: 512 });
+            f.appendChild(el('p', 'field-note', 'A–E 使用各自材质。取空条件成立时开启箱盖；道具奖励由剧情设置。'));
+          } else {
+            cf('颜色覆盖（留空为原生）', 'color', 'text', { full: true, maxLength: 7 });
+            cf('3D 高度（可选）', 'height', 'number', { min: 0, max: 512 });
+          }
         }
         if (type === 'Collision') { cf('启用碰撞', 'solid', 'checkbox'); cf('收缩边距', 'pad', 'number', { min: 0, max: 16 }); cf('生效条件', 'condition', 'text', { full: true }); }
         if (type === 'PointLight') cf('启用发光', 'enabled', 'checkbox');

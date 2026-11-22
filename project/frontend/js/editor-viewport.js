@@ -6,6 +6,7 @@
     var ctx = canvas.getContext('2d'), overlay = document.getElementById('ui-overlay'), surface = document.getElementById('game-surface');
     var camera = { x: 0, y: 0, scale: 1 }, gesture = null, scratch = null, uiScale = 1;
     var colors = { prop: '#b79b6c', spawn: '#d88f97', marker: '#73bdb3', anchor: '#91d6a5', group: '#739ac6' };
+    var chestColors = { oak: '#9a7049', velvet: '#863c45', verdigris: '#437f70', moonstone: '#b8bcb2', cinder: '#464d50' };
     function state() { var s = api.state(); return { scene: scratch || s.scene, selected: s.selected, view: s.view, playing: s.playing }; }
     function box() { return host.getBoundingClientRect(); }
     function toWorld(event) { var b = box(); return { x: (event.clientX - b.left - camera.x) / camera.scale, y: (event.clientY - b.top - camera.y) / camera.scale }; }
@@ -37,7 +38,8 @@
         var p = M.point(s.scene, n), selected = n.id === s.selected;
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(n.rotation * Math.PI / 180);
         ctx.globalAlpha = M.active(s.scene, n) ? 1 : .25;
-        ctx.fillStyle = n.components.Appearance && n.components.Appearance.color || colors[n.type];
+        var appearance = n.components.Appearance;
+        ctx.fillStyle = appearance && appearance.kind === 'chest' ? chestColors[appearance.chestStyle] || chestColors.oak : appearance && appearance.color || colors[n.type];
         ctx.strokeStyle = selected ? '#a2efca' : colors[n.type]; ctx.lineWidth = (selected ? 2 : 1) / camera.scale;
         if (n.type === 'prop') {
           ctx.fillRect(-n.width / 2, -n.height / 2, n.width, n.height); ctx.strokeStyle = '#e3d8be55'; ctx.strokeRect(-n.width / 2 + 3, -n.height / 2 + 3, Math.max(1, n.width - 6), Math.max(1, n.height - 6));

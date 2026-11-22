@@ -18,17 +18,18 @@ function runtime(){
     light(x=440,y=400){G.Lights.accum(x,y,.6,0,0,1);return G.Lights.r;}};
 }
 
-test('one flame stays at a fixed player offset, bobs with jumps and remains within its lighting budget',()=>{
+test('one flame follows its resting offset with inertia and remains within its lighting budget',()=>{
   const r=runtime(),F=r.G.BottledFlame;assert.equal(F.start(r.game),true);
   const orb=F.items(r.game)[0];assert.equal(F.items(r.game).length,1);
   assert.deepEqual([orb.x,orb.y,orb.z,orb.R],[424,388,32,144]);
   assert.equal(F.start(r.game),false);assert.equal(F.remaining(r.game),120);
   for(let i=0;i<600;i++){
-    r.game.player.x+=.3;r.game.player.y+=.1;r.game.player.z=i%30;r.game.player.face=i;
+    r.game.player.x+=.3;r.game.player.y+=.1;r.game.player.z=10+10*Math.sin(i/30);r.game.player.face=i;
     F.update(r.game,1/60);
     assert.equal(F.items(r.game)[0],orb,'the bounded pool reuses its one orb');
-    assert.ok(Math.abs(orb.x-r.game.player.x-24)<1e-9&&Math.abs(orb.y-r.game.player.y+12)<1e-9);
-    assert.ok(orb.z>=r.game.player.z+30&&orb.z<=r.game.player.z+34);
+    assert.ok(orb.x<r.game.player.x+24&&orb.x>r.game.player.x+21,'the orb lags without losing its player');
+    assert.ok(orb.y<r.game.player.y-12&&orb.y>r.game.player.y-13);
+    assert.ok(orb.z>=30&&orb.z<=54,'jump height is smoothed along with the hovering motion');
     assert.ok(orb.k>0&&orb.k<=.34&&orb.alpha<=1);
     assert.ok(Math.abs(orb.k-orb.alpha*.34)<1e-12);
   }
@@ -88,7 +89,11 @@ test('flame contracts before a thin door or wall and never emits light from the 
   r.game.world.blocks=[{x0:417.1,y0:350,x1:426.9,y1:450}];
   F.start(r.game);assert.ok(F.items(r.game)[0].x+5<417.1,'the orb radius stays away from the thin door');
   r.game.world.blocks=[];F.update(r.game,0);
-  assert.equal(F.items(r.game)[0].x,424,'opening the door restores the intended offset');
+  const contracted=F.items(r.game)[0].x;
+  assert.ok(contracted<424,'opening the door does not teleport the orb to its resting offset');
+  F.update(r.game,1/60);assert.ok(F.items(r.game)[0].x>contracted&&F.items(r.game)[0].x<424);
+  for(let i=0;i<60;i++)F.update(r.game,1/60);
+  assert.ok(Math.abs(F.items(r.game)[0].x-424)<.001,'the orb eases back after the door opens');
   for(let y=0;y<32;y++)r.game.world.grid[y*32+13]=1;
   F.update(r.game,0);assert.ok(F.items(r.game)[0].x+5<416);
   r.frame();assert.equal(r.light(460,400),0,'the sealed room behind the wall receives no flame illumination');

@@ -182,6 +182,7 @@ namespace AbyssCode
             switch (kind)
             {
                 case "crate": return "木箱";
+                case "chest": return "道具箱 · A–E";
                 case "barrel": return "木桶";
                 case "desk": return "书桌";
                 case "shelf": return "书架";

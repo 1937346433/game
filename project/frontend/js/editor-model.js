@@ -1,7 +1,12 @@
 (function (root) {
   'use strict';
   var TYPES = ['group', 'prop', 'spawn', 'marker', 'anchor', 'ui'];
-  var KINDS = ['crate', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner'];
+  var KINDS = ['crate', 'chest', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner'];
+  var CHEST_STYLES = [
+    { value: 'oak', label: 'A · 旧橡木补给箱' }, { value: 'velvet', label: 'B · 绯绒贵族宝匣' },
+    { value: 'verdigris', label: 'C · 苔铜炼金匣' }, { value: 'moonstone', label: 'D · 月纹石质遗匣' },
+    { value: 'cinder', label: 'E · 灰烬封印铁箱' }
+  ];
   var ENEMIES = ['slime', 'crawler', 'shooter'];
   var COMPONENTS = {
     Appearance: { label: '外观', types: ['prop'], defaults: { kind: 'crate', color: '#897154', height: 24 } },
@@ -64,7 +69,11 @@
           }
           if (n.type === 'prop') {
             n.components.Appearance = { kind: raw.kind || 'crate', color: raw.color || '', height: raw.h === undefined ? 24 : raw.h };
-            if (raw.h === undefined) delete n.components.Appearance.height;
+            if (raw.h == null) delete n.components.Appearance.height;
+            if (raw.kind === 'chest') {
+              n.components.Appearance.chestStyle = raw.chestStyle || 'oak';
+              n.components.Appearance.emptyIf = raw.emptyIf || '';
+            }
             if (raw.solid !== false) n.components.Collision = { solid: true, pad: raw.pad === undefined ? 1.5 : raw.pad, condition: raw.solidIf || '' };
             if (raw.lit === true || raw.litIf) n.components.PointLight = { enabled: raw.lit === true, condition: raw.litIf || '' };
           } else n.components.Spawn = { kind: raw.kind || 'slime', condition: raw.cond || '' };
@@ -140,6 +149,10 @@
           var spec = COMPONENTS[type], c = n.components[type];
           assert(spec && spec.types.includes(n.type) && c && typeof c === 'object', '组件与对象类型不匹配：' + type);
           if (type === 'Appearance') { assert(KINDS.includes(c.kind), '不支持的道具外观'); if (c.color) assert(/^#[\da-f]{6}$/i.test(c.color), '颜色必须为六位十六进制'); if (c.height !== undefined) number(c.height, 0, 512, '道具高度'); }
+          if (type === 'Appearance' && c.kind === 'chest') {
+            assert(!c.chestStyle || CHEST_STYLES.some(function (s) { return s.value === c.chestStyle; }), '不支持的箱子款式');
+            if (c.emptyIf !== undefined) text(c.emptyIf, 2000, '取空条件');
+          }
           if (type === 'Collision') { assert(typeof c.solid === 'boolean', '碰撞开关无效'); number(c.pad, 0, 16, '碰撞收缩'); }
           if (type === 'PointLight') assert(typeof c.enabled === 'boolean', '发光开关无效');
           if (type === 'Spawn') assert(ENEMIES.includes(c.kind), '不支持的敌人类型');
@@ -198,6 +211,11 @@
         raw = clone(n.source); raw.at = p; delete raw.dx; delete raw.dy;
         var appearance = c.Appearance || { kind: 'crate' };
         raw.kind = appearance.kind; raw.color = appearance.color || null; raw.h = appearance.height;
+        if (raw.kind === 'chest') {
+          raw.chestStyle = appearance.chestStyle || raw.chestStyle || 'oak';
+          raw.emptyIf = appearance.emptyIf === undefined ? raw.emptyIf || null : appearance.emptyIf || null;
+          raw.color = null;
+        } else { delete raw.chestStyle; delete raw.emptyIf; delete raw.chestEmpty; delete raw.open; }
         raw.tw = n.width / 32; raw.th = n.height / 32; raw.rot = n.rotation * Math.PI / 180;
         raw.solid = !!(c.Collision && c.Collision.solid); raw.pad = c.Collision ? c.Collision.pad : 1.5;
         raw.solidIf = c.Collision ? c.Collision.condition || null : null;
@@ -216,6 +234,10 @@
   function createNode(type, x, y, kind) {
     var n = node(type, { prop: '新道具', spawn: '敌人出生点', marker: '标记点', ui: '界面对象', group: '新分组' }[type] || type, x, y);
     if (type === 'prop') { n.components.Appearance = { kind: kind || 'crate', color: '', height: 24 }; n.components.Collision = clone(COMPONENTS.Collision.defaults); }
+    if (type === 'prop' && kind === 'chest') {
+      n.name = '道具箱'; delete n.components.Appearance.height;
+      n.components.Appearance.chestStyle = 'oak'; n.components.Appearance.emptyIf = '';
+    }
     if (type === 'prop' && ['urn', 'planter', 'sack', 'books', 'rug', 'banner'].includes(kind)) {
       delete n.components.Appearance.height;
       n.components.Collision.solid = !['books', 'rug', 'banner'].includes(kind);
@@ -237,7 +259,7 @@
   Store.prototype.redo = function () { if (!this.redoStack.length) return false; this.undoStack.push(this.project); this.project = this.redoStack.pop(); this.revision++; return true; };
   function parse(json) { assert(json.length <= 4 * 1024 * 1024, '工程文件不能超过 4 MB'); return validate(JSON.parse(json)); }
   function bundle(project) { validate(project); return { format: 'abyss-runtime', version: 1, project: clone(project) }; }
-  var api = { COMPONENTS: COMPONENTS, KINDS: KINDS, ENEMIES: ENEMIES, DRAFT_KEY: DRAFT_KEY, PUBLISHED_KEY: PUBLISHED_KEY,
+  var api = { COMPONENTS: COMPONENTS, KINDS: KINDS, CHEST_STYLES: CHEST_STYLES, ENEMIES: ENEMIES, DRAFT_KEY: DRAFT_KEY, PUBLISHED_KEY: PUBLISHED_KEY,
     clone: clone, uid: uid, node: createNode, byId: byId, point: point, active: active, validate: validate, fromCatalog: fromCatalog,
     compileScene: compileScene, parse: parse, bundle: bundle, Store: Store };
   root.AbyssEditorModel = api;

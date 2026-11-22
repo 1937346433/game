@@ -178,7 +178,51 @@ async function main() {
     assert.ok(oldLight>0);assert.equal(await evaluate('G.Lights.accum(oldFlamePlayer.x,oldFlamePlayer.y,.6,0,0,1);G.Lights.r'),0);
     await evaluate('G.Fireflies.start(G.Game);G.Game.render(1/60)');assert.equal(await evaluate('G.Lights.activeCount()'),6);
     await evaluate('G.Fireflies.update(G.Game,60);G.Game.render(1/60)');assert.equal(await evaluate('G.Lights.activeCount()'),1);
-    pass('The orb follows movement and jumps, old light positions darken, and fireflies keep an independent lifetime');
+    pass('Teleportation rebases the orb, old light positions darken, and fireflies keep an independent lifetime');
+
+    await evaluate(`G.Game.player.x=368;G.Game.player.y=336;G.Game.player.z=0;
+      G.Game.player.stamina=100;G.Game.player.staminaDelay=0;G.Game.player.runExhausted=false;
+      G.Input.clear();G.Fireflies.start(G.Game);G.Game.render(1/60);
+      window.followSnapshot=()=>[...G.Fireflies.items(G.Game),...G.BottledFlame.items(G.Game)]
+        .map(f=>({x:f.x,y:f.y,z:f.z,vx:f.vx,vy:f.vy,vz:f.vz,lag:f.targetX-f.x}));`);
+    const keys={KeyD:{code:'KeyD',key:'d',windowsVirtualKeyCode:68},
+      KeyA:{code:'KeyA',key:'a',windowsVirtualKeyCode:65},
+      ShiftLeft:{code:'ShiftLeft',key:'Shift',windowsVirtualKeyCode:16}};
+    const key=(code,down)=>command('Input.dispatchKeyEvent',{...keys[code],type:down?'rawKeyDown':'keyUp'});
+    async function followScreenshot(name){
+      // 批量模拟期间未逐帧渲染；截图时对齐相机，完整呈现玩家与全部跟随光源。
+      await evaluate('G.Render3D.snap(G.Game.player.x,G.Game.player.y);G.Game.render(1/60)');
+      await screenshot(name);
+    }
+    await key('KeyD',true);await step(60);
+    const walking=await evaluate('followSnapshot()');
+    walking.forEach(f=>assert.ok(f.vx>110&&f.vx<175&&f.lag>12&&f.lag<25,'walk follows with bounded lag'));
+    await followScreenshot('inertia-walk');
+    await key('ShiftLeft',true);await step(45);
+    const running=await evaluate('followSnapshot()');
+    running.forEach((f,i)=>{
+      assert.ok(f.vx>165&&f.vx<235,'running keeps following');
+      assert.ok(f.lag>walking[i].lag+3&&f.lag<34,'run lag increases continuously with speed');
+    });
+    await followScreenshot('inertia-run');
+    await key('KeyD',false);await key('ShiftLeft',false);await step();
+    const stopping=await evaluate('followSnapshot()');
+    stopping.forEach((f,i)=>assert.ok(f.x>running[i].x&&f.vx>0,'light momentum survives player stop'));
+    await step(60);
+    assert.equal(await evaluate('followSnapshot().every(f=>Math.abs(f.vx)<35&&Math.abs(f.lag)<5)'),true);
+    await key('KeyA',true);await key('ShiftLeft',true);await step(45);
+    await key('KeyA',false);await key('KeyD',true);await step();
+    assert.equal(await evaluate('followSnapshot().every(f=>f.vx<0)'),true,'a reversal retains the previous velocity before turning');
+    await step(18);
+    assert.equal(await evaluate('followSnapshot().every(f=>f.vx>110)'),true,'all lights turn and chase the player again');
+    const rendered=await evaluate('JSON.stringify(followSnapshot())');
+    await evaluate('for(let i=0;i<6;i++)G.Game.render(1/60)');
+    assert.equal(await evaluate('JSON.stringify(followSnapshot())'),rendered,'rendering does not overwrite the simulated positions');
+    assert.equal(await evaluate('G.Lights.activeCount()'),6);
+    await followScreenshot('inertia-turn');
+    await key('KeyD',false);await key('ShiftLeft',false);await step(60);
+    await evaluate('G.Fireflies.reset();G.Game.render(1/60)');
+    pass('Real WASD and Shift input preserves inertia through walking, running, stops and reversals for all six lights');
 
     await evaluate(`G.Game.update(G.BottledFlame.remaining(G.Game)-2);G.Input.endFrame();G.Game.render(1/60)`);
     assert.equal(await evaluate('document.querySelector("#flame-time").textContent'),'00:02');
@@ -218,7 +262,8 @@ async function main() {
     assert.equal(await evaluate('document.querySelector("#flame-chip").classList.contains("hidden")'),true);
     pass('The use menu and countdown fit a narrow viewport, and death clears the entire effect');
     assert.deepEqual(errors,[]);
-    fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({checks,off,on,initialStats:active,fadeAlpha:fade},null,2));
+    fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({checks,off,on,initialStats:active,
+      follow:{walking,running,stopping},fadeAlpha:fade},null,2));
     console.log('VERIFIED '+checks.length+' bottled flame browser groups');
   } finally {
     if (ws?.readyState === WebSocket.OPEN) { await command('Browser.close').catch(() => {}); ws.close(); }

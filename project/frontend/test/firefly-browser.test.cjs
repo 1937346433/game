@@ -203,6 +203,8 @@ async function main() {
     await evaluate('G.Game.player.x+=48;G.Game.player.y+=16'); await step(10);
     const afterMove = await evaluate('G.Fireflies.items(G.Game).map(f=>[f.x,f.y,f.z])');
     assert.notDeepEqual(afterMove, beforeMove);
+    assert.equal(await evaluate('G.Fireflies.items(G.Game).every(f=>Math.hypot(f.x-G.Game.player.x,f.y-G.Game.player.y)<=64)'), true);
+    await step(60);
     assert.equal(await evaluate('G.Fireflies.items(G.Game).every(f=>Math.hypot(f.x-G.Game.player.x,f.y-G.Game.player.y)<=32)'), true);
     await evaluate(`while(G.Fireflies.remaining(G.Game)>3.01){G.Game.update(Math.min(.05,G.Fireflies.remaining(G.Game)-3));G.Input.endFrame();}
       G.Game.render(1/60);`);

@@ -507,8 +507,17 @@ namespace AbyssCode
             if (key == "Appearance")
             {
                 Row("样式", ComboField(EngineModel.Kinds, EngineModel.AsString(component, "kind"), delegate(string v) { set("kind", v); }));
-                Row("颜色", ColorField(EngineModel.AsString(component, "color"), delegate(string v) { set("color", v); }));
-                Row("高度", NumberField(component.ContainsKey("height") ? EngineModel.Num(component, "height") : 24, 0, 512, 1, delegate(double v) { set("height", v); }));
+                if (EngineModel.AsString(component, "kind") == "chest")
+                {
+                    Row("箱子款式", ComboField(EngineModel.ChestStyleLabels, EngineModel.ChestStyles, EngineModel.AsString(component, "chestStyle") ?? "oak", delegate(string v) { set("chestStyle", v); }));
+                    Row("取空条件", TextField(EngineModel.AsString(component, "emptyIf"), delegate(string v) { set("emptyIf", v ?? ""); }, false));
+                    Row("高度 (0 自动)", NumberField(component.ContainsKey("height") ? EngineModel.Num(component, "height") : 0, 0, 512, 1, delegate(double v) { set("height", v); }));
+                }
+                else
+                {
+                    Row("颜色", ColorField(EngineModel.AsString(component, "color"), delegate(string v) { set("color", v); }));
+                    Row("高度", NumberField(component.ContainsKey("height") ? EngineModel.Num(component, "height") : 24, 0, 512, 1, delegate(double v) { set("height", v); }));
+                }
             }
             else if (key == "Collision")
             {

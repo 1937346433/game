@@ -5,12 +5,14 @@
   var G = window.G;
   var COUNT = 5, DURATION = 60, FADE = 3;
   var RADIUS = 32, LIGHT_RADIUS = 64, INTENSITY = .018;
-  var swarm = [], pool = [], session = null, world = null, player = null, age = 0;
+  // response=14/s：持续移动滞后约 143ms，静止目标的 95% 位移响应约 339ms。
+  var FOLLOW = Object.freeze({ response: 14, maxDistance: 64, teleportDistance: 96, padding: 0 });
+  var swarm = [], pool = [], session = null, world = null, grid = null, player = null, age = 0;
   for (var i = 0; i < COUNT; i++) pool.push({});
 
   function reset() {
     swarm.length = 0;
-    session = world = player = null;
+    session = world = grid = player = null;
     age = 0;
   }
 
@@ -21,7 +23,9 @@
   }
 
   function items(game) {
-    if (swarm.length && (game !== session || !valid(game) || game.world !== world || game.player !== player)) reset();
+    if (swarm.length && (game !== session || !valid(game) || game.world !== world ||
+        game.world.grid !== grid || game.player !== player)) reset();
+    if (swarm.length && G.LightFollow.needsSnap(swarm[0], player, FOLLOW, game.state !== 'playing')) position(0, true);
     return swarm;
   }
 
@@ -29,7 +33,7 @@
     return valid(game) && !game.mode && (game.state === 'playing' || game.state === 'inventory') && !items(game).length;
   }
 
-  function position() {
+  function position(dt, snap) {
     var fade = Math.min(1, (DURATION - age) / FADE);
     fade = fade * fade * (3 - 2 * fade);
     for (var i = 0; i < swarm.length; i++) {
@@ -38,9 +42,9 @@
       var angle = phase + age * (.65 + i * .045) + Math.sin(age * .8 + phase) * .23;
       var radius = 18 + i * 1.8 + Math.sin(age * 1.1 + phase) * 4;
       var dx = Math.cos(angle) * radius, dy = Math.sin(angle) * radius;
-      // 在墙角或家具旁缩回可达空间，避免萤火虫本身穿墙成为另一侧光源。
-      G.clampLightOffset(world, player, dx, dy, f);
-      f.z = 19 + Math.sin(age * 1.7 + phase * 1.3) * 7 + (player.z || 0);
+      var z = 19 + Math.sin(age * 1.7 + phase * 1.3) * 7 + (player.z || 0);
+      // 每只虫体独立保存位置/速度；轨道是吸引目标，不直接叠加到玩家坐标上。
+      G.LightFollow.step(f, world, player, dx, dy, z, dt, FOLLOW, snap);
       var pulse = .82 + Math.sin(age * 2.1 + phase) * .18;
       f.alpha = fade * pulse;
       f.k = INTENSITY * f.alpha;
@@ -50,9 +54,9 @@
 
   function start(game) {
     if (!canUse(game)) return false;
-    session = game; world = game.world; player = game.player; age = 0;
+    session = game; world = game.world; grid = world.grid; player = game.player; age = 0;
     for (var i = 0; i < COUNT; i++) swarm.push(pool[i]);
-    position();
+    position(0, true);
     return true;
   }
 
@@ -61,15 +65,15 @@
     age += dt;
     // 防止 60/120 FPS 累计误差使最后一帧多留一群无光的粒子。
     if (age >= DURATION - 1e-8) { reset(); return; }
-    position();
+    position(dt, false);
   }
 
   G.Fireflies = {
-    start: start, canUse: canUse, update: update, reset: reset, items: items,
+    start: start, canUse: canUse, update: update, reset: reset, items: items, follow: FOLLOW,
     remaining: function (game) { return items(game).length ? Math.max(0, DURATION - age) : 0; },
     stats: function (game) {
       return { active: items(game).length, remaining: this.remaining(game), duration: DURATION,
-        radius: RADIUS, lightRadius: LIGHT_RADIUS, maxIntensity: INTENSITY, fade: FADE };
+        radius: RADIUS, lightRadius: LIGHT_RADIUS, maxIntensity: INTENSITY, fade: FADE, follow: FOLLOW };
     }
   };
 })(window);

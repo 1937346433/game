@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>道具箱设计室 · 深渊回响</title>
+<link rel="stylesheet" href="chest-preview.css">
+</head>
+<body>
+<main>
+  <header class="page-head">
+    <div class="masthead"><a href="chest-preview.html" class="wordmark"><span class="brand-mark" aria-hidden="true">◇</span> 深渊回响 <span class="wordmark-separator">/</span> 道具设计室</a><span class="edition">MATERIAL STUDIES <b>01—05</b></span></div>
+    <div class="heading-row"><div><p class="eyebrow">拾起线索之前，先看见它的容器。</p><h1>藏于旧宅的<span>五种秘密</span></h1></div><div class="intro"><p>为获取道具而设计的五款箱子。<br>在同一个房间、同一种光线里，比较轮廓与材质。</p><span class="live-label"><i></i> 游戏原生像素 3D 渲染</span></div></div>
+    <div class="reading-note"><span>01 查看材质</span><span>02 切换开合与光线</span><span>03 按用途挑选箱子款式</span></div>
+  </header>
+
+  <section class="toolbar" aria-label="统一预览条件">
+    <div class="tool-group"><span class="tool-label">场景光线</span><div class="segmented" id="light-controls" role="group" aria-label="场景光线">
+      <button type="button" data-light="study" aria-pressed="true">材质观察</button><button type="button" data-light="room" aria-pressed="false">旧宅暗光</button><button type="button" data-light="dark" aria-pressed="false">灯火熄灭</button>
+    </div></div>
+    <div class="tool-group"><span class="tool-label">统一朝向</span><select id="angle-control" aria-label="统一箱体朝向"><option value="-30">左前 30°</option><option value="0">正面</option><option value="30">右前 30°</option><option value="150">背面 150°</option></select></div>
+    <div class="tool-group"><span class="tool-label">一起切换</span><div class="segmented" id="all-state-controls" role="group" aria-label="所有箱子的状态"><button type="button" data-all-state="closed" aria-pressed="true">合上</button><button type="button" data-all-state="open" aria-pressed="false">打开</button><button type="button" data-all-state="empty" aria-pressed="false">取空</button></div></div>
+    <button class="text-button reset-button" id="reset-view" type="button">重置预览 ↺</button>
+  </section>
+  <div class="preview-caption"><p id="light-description">三盏游戏内立灯共同照亮材质。切到「旧宅暗光」可观察单灯下的辨识度。</p><span>拖动箱子旋转 · 点击状态按钮开合</span></div>
+  <p id="load-status" class="load-status" role="status">正在载入箱体与场景…</p>
+  <noscript><p class="error-message">此预览需要浏览器启用 JavaScript。</p></noscript>
+  <section id="style-grid" class="style-grid" aria-label="五款道具箱对比"></section>
+
+  <section class="selection-panel" aria-labelledby="selection-title">
+    <div><p class="eyebrow">YOUR CHOICE</p><h2 id="selection-title">为每一件道具，挑选它的容器。</h2><p id="selection-copy" aria-live="polite">五款均可在游戏中使用，当前领取箱统一为 A 款。点击「选择此款」记录下一次使用的偏好。</p></div>
+    <div class="selection-actions"><button id="copy-choice" type="button" disabled>复制选择</button><a class="all-link" href="chest-preview.html">查看全部方案 ↗</a></div>
+  </section>
+  <footer class="page-foot"><span>低饱和材质 / 旧金属细节 / 可开启的立体箱盖</span><span>A–E 均已接入 · 当前道具箱使用 A 款</span></footer>
+</main>
+
+<template id="style-template">
+  <article class="style-card">
+    <div class="card-heading"><div class="card-number"></div><div><p class="card-english"></p><h2 class="card-name"></h2></div><div class="palette" aria-label="材质配色"></div></div>
+    <div class="close-view"><canvas class="detail-canvas" width="608" height="456" tabindex="0" role="img"></canvas><span class="view-label">实机局部 · 像素放大</span><span class="state-label">待开启</span><span class="rotate-hint" aria-hidden="true">↔ 拖动旋转</span></div>
+    <div class="state-row"><div class="state-buttons" role="group" aria-label="箱子状态"><button type="button" data-state="closed" aria-pressed="true">待开启</button><button type="button" data-state="open" aria-pressed="false">已打开</button><button type="button" data-state="empty" aria-pressed="false">已取空</button></div><button type="button" class="rotate-button" title="旋转 45 度" aria-label="旋转箱子 45 度">↻</button></div>
+    <div class="card-copy"><p class="material-label"></p><p class="card-description"></p><div class="tags"></div></div>
+    <div class="context-row"><div class="scene-view"><canvas class="scene-canvas" width="640" height="360" role="img"></canvas><button class="context-toggle" type="button" aria-pressed="false">游戏机位 / 放大 ↗</button></div><div class="context-copy"><span class="small-label">细节辨识</span><p class="detail-copy"></p><span class="small-label">适用场景</span><p class="use-copy"></p></div></div>
+    <div class="card-footer"><a class="solo-link">单独预览 ↗</a><button class="choose-button" type="button" aria-pressed="false">选择此款 <span aria-hidden="true">＋</span></button></div>
+  </article>
+</template>
+
+<!-- Classic local scripts keep this page runnable via file:// as well as HTTP.
+     Only rendering modules are loaded; no game loop, story or save writes. -->
+<script src="../js/core.js"></script>
+<script src="../js/player-rig.js"></script>
+<script src="../js/cape.js"></script>
+<script src="../js/lights.js"></script>
+<script src="../js/chests.js"></script>
+<script src="../js/views/props.js"></script>
+<script src="../js/views/entities.js"></script>
+<script src="../js/views/scene.js"></script>
+<script src="chest-preview-models.js"></script>
+<script src="../js/render3d.js"></script>
+<script src="../js/world.js"></script>
+<script src="../js/map.js"></script>
+<script src="chest-preview.js"></script>
+</body>
+</html>

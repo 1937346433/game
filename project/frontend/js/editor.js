@@ -265,6 +265,7 @@
   });
   window.addEventListener('beforeunload', function (event) { if (store && JSON.stringify(store.project) !== savedJSON) { event.preventDefault(); event.returnValue = ''; } });
   var assets = [
+    { type: 'prop', kind: 'chest', label: '道具箱 · A–E', icon: '▣' },
     { type: 'prop', kind: 'crate', label: '木箱', icon: '◇' }, { type: 'prop', kind: 'desk', label: '书桌', icon: '▱' },
     { type: 'prop', kind: 'shelf', label: '书架', icon: '▥' }, { type: 'prop', kind: 'lamp', label: '壁灯', icon: '◉' },
     { type: 'prop', kind: 'urn', label: '陶罐', icon: '◒' }, { type: 'prop', kind: 'planter', label: '盆栽', icon: '♣' },

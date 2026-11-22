@@ -1228,6 +1228,15 @@
         var p = world.props[i];
         if (!p || p.broken || p.kind === 'blood' || p.kind === 'sigil' || p.kind === 'rug' || p.kind === 'banner') continue;
         if (p.solidNow === false) continue;       // 开着的门不再是掩体
+        if (p.kind === 'chest' && G.Chests) {
+          var chest = G.Chests.bounds(p);
+          var chestX = Math.abs(chest.c) * chest.hw + Math.abs(chest.s) * chest.hh;
+          var chestY = Math.abs(chest.s) * chest.hw + Math.abs(chest.c) * chest.hh;
+          var chestHit = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
+            chest.x - chestX, chest.y - chestY, 0, chest.x + chestX, chest.y + chestY, chest.top);
+          if (chestHit >= 0) hits[propCoverKey(p, i)] = chestHit;
+          continue;
+        }
         var k = PROP_KINDS[p.kind] || PROP_KINDS.crate;
         var sx = (p.tw === undefined ? 1 : p.tw) * T * k.fw * 0.5;
         var sy = (p.th === undefined ? 1 : p.th) * T * k.fd * 0.5;
@@ -1467,6 +1476,7 @@
   var PROP_KINDS = {
     //         宽/深是格宽的倍数   高    基色              顶面提亮  固体
     crate:  { fw: 0.80, fd: 0.80, h: 18, r: 148, g: 117, b: 76,  top: 1.12 },
+    chest:  { fw: 0.80, fd: 0.80, h: 18, r: 159, g: 119, b: 72,  top: 1.12 },
     barrel: { fw: 0.66, fd: 0.66, h: 22, r: 126, g: 102, b: 71,  top: 1.10 },
     desk:   { fw: 0.92, fd: 0.60, h: 20, r: 146, g: 111, b: 72,  top: 1.12 },
     shelf:  { fw: 0.94, fd: 0.42, h: 42, r: 112, g: 94,  b: 66,  top: 1.10 },
@@ -1486,6 +1496,7 @@
 
   function propOccluder(p) {
     if (p.broken) return null;
+    if (p.kind === 'chest' && G.Chests) return G.Chests.bounds(p);
     var k = PROP_KINDS[p.kind];
     if (!k || k.flat || k.mounted || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
     var height = p.h === undefined ? k.h : p.h;

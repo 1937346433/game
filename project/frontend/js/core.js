@@ -72,6 +72,57 @@
     out.x = px + dx * fraction; out.y = py + dy * fraction;
   };
 
+  // 随身光源的世界空间弹簧。单位质量：刚度 response²，阻尼 2*response（临界阻尼）。
+  // 对一帧内线性移动的目标精确积分，保留独立速度，避免固定 lerp 系数随帧率改变手感。
+  var lightTarget = {}, lightPrevious = {};
+  function lightSpringAxis(f, axis, velocity, previousTarget, target, dt, response, decay) {
+    var speed = (target - f[previousTarget]) / dt;
+    var offset = f[axis] - f[previousTarget] + 2 * speed / response;
+    var relativeVelocity = f[velocity] - speed, impulse = relativeVelocity + response * offset;
+    f[axis] = target - 2 * speed / response + (offset + impulse * dt) * decay;
+    f[velocity] = speed + (relativeVelocity - response * impulse * dt) * decay;
+    f[previousTarget] = target;
+  }
+  G.LightFollow = {
+    needsSnap: function (f, player, config, frozen) {
+      var dx = player.x - f.playerX, dy = player.y - f.playerY, dz = (player.z || 0) - f.playerZ;
+      return (frozen && (dx !== 0 || dy !== 0 || dz !== 0)) ||
+        dx * dx + dy * dy + dz * dz > config.teleportDistance * config.teleportDistance;
+    },
+    step: function (f, world, player, dx, dy, z, dt, config, snap) {
+      G.clampLightOffset(world, player, dx, dy, lightTarget, config.padding);
+      lightPrevious.x = f.x; lightPrevious.y = f.y;
+      if (snap) {
+        f.x = f.targetX = lightTarget.x; f.y = f.targetY = lightTarget.y; f.z = f.targetZ = z;
+        f.vx = f.vy = f.vz = 0;
+      } else if (dt > 0) {
+        var decay = Math.exp(-config.response * dt);
+        lightSpringAxis(f, 'x', 'vx', 'targetX', lightTarget.x, dt, config.response, decay);
+        lightSpringAxis(f, 'y', 'vy', 'targetY', lightTarget.y, dt, config.response, decay);
+        lightSpringAxis(f, 'z', 'vz', 'targetZ', z, dt, config.response, decay);
+      }
+      if (snap || dt > 0) {
+        f.playerX = player.x; f.playerY = player.y; f.playerZ = player.z || 0;
+      }
+      var nx = f.x, ny = f.y;
+      if (!snap) G.clampLightOffset(world, lightPrevious, f.x - lightPrevious.x, f.y - lightPrevious.y, f, config.padding);
+      dx = f.x - player.x; dy = f.y - player.y;
+      var distance = Math.sqrt(dx * dx + dy * dy);
+      // 正常走跑不会触及此上限；异常外力也不能把照明遗留在远处。
+      if (distance > config.maxDistance) {
+        f.x = player.x + dx * config.maxDistance / distance;
+        f.y = player.y + dy * config.maxDistance / distance;
+      }
+      // 同时检查飞行线段与玩家到光源的线段，转过墙角后仍留在玩家可照到的一侧。
+      G.clampLightOffset(world, player, f.x - player.x, f.y - player.y, f, config.padding);
+      var cx = f.x - nx, cy = f.y - ny, correction = cx * cx + cy * cy;
+      var intoWall = f.vx * cx + f.vy * cy;
+      if (correction > 1e-12 && intoWall < 0) {
+        f.vx -= cx * intoWall / correction; f.vy -= cy * intoWall / correction;
+      }
+    }
+  };
+
   /* mulberry32：小而稳定的确定性伪随机，用于地图生成与掉落重放 */
   G.mulberry32 = function (seed) {
     var a = seed >>> 0;

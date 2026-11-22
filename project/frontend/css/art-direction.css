@@ -197,7 +197,7 @@ body {
 .interaction-pin { background: #1e3028ed; box-shadow: 0 0 0 3px #101e1999, 0 2px 8px #0006; }
 .interaction-marker.is-focused { color: #f2d698; }
 .is-focused .interaction-pin { background: #3b4225f5; border-color: #f2d698; box-shadow: 0 0 0 3px #14251ccc, 0 0 14px #e4cf8d30; }
-.prompt { color: #f4e9ca; background: linear-gradient(115deg, #384630f5, #1b3029f5); border-color: #b7bb8e; box-shadow: 0 5px 20px #0006, inset 0 1px #f0e2ae18; }
+.prompt { color: #f4e9ca; }
 .prompt-key { color: #ffebbc; background: #7c77472b; border-color: #d9cc94; }
 .prompt-action { color: #c2c9ad; }
 .prompt-status { color: #b5c6ad; }

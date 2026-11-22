@@ -34,12 +34,13 @@
     return { id: id, name: spec.name, description: spec.text, note: spec.note || '',
       type: '任务物品', tier: 'quest', icon: spec.icon || 'key' };
   }
-  function syncWorld() {
+  function syncWorld(immediate) {
     rooms[game.world.mapId].bindings.forEach(function (binding) {
       var prop = game.world.props.find(function (p) { return p.label === binding.prop; });
       if (binding.lock) prop.solid = !state.isSolved(binding.lock);
       if (binding.light) prop.lit = state.isOn(binding.light);
       if (binding.indicator) prop.color = state.isOn(binding.indicator) ? [92, 180, 135] : [160, 79, 67];
+      if (binding.item && G.Chests) G.Chests.setEmpty(prop, state.snapshot().items.indexOf(binding.item) !== -1, immediate);
     });
     G.Map.refreshBlocks(game.world);
     G.Lights.reset();
@@ -48,7 +49,7 @@
   function enterRoom(id, arrival, pose, movement) {
     if (!game.loadMap(id, { at: arrival ? 'marker:' + arrival : null, fullHp: true,
       movement: movement === undefined ? G.Movement.capture(game.player) : movement })) return false;
-    syncWorld();
+    syncWorld(true);
     var p = game.player, w = game.world;
     if (pose && pose.x >= p.r && pose.y >= p.r && pose.x <= w.pixelW - p.r && pose.y <= w.pixelH - p.r) {
       var safe = w.resolveCircle(pose.x, pose.y, p.r);
@@ -164,6 +165,7 @@
       present(clue.name, clue.text);
     } else if (target.type === 'item') {
       if (state.collect(target.id)) {
+        syncWorld();
         var gained = item(target.id);
         game.showItemGet(gained); G.Audio.play('pickup'); save(gained.name + '已放入背包。');
       } else present('木箱', '木箱已经空了。');

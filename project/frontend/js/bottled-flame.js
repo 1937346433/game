@@ -4,6 +4,8 @@
   var G = window.G;
   var DURATION = 120, FADE = 2, OFFSET_X = 24, OFFSET_Y = -12, HEIGHT = 32;
   var LIGHT_RADIUS = 144, INTENSITY = .34;
+  // 比虫群略紧：持续移动滞后约 111ms，静止目标的 95% 位移响应约 264ms。
+  var FOLLOW = Object.freeze({ response: 18, maxDistance: 64, teleportDistance: 96, padding: 5 });
   var list = [], orb = {}, session = null, world = null, grid = null, player = null, age = 0;
 
   function reset() {
@@ -18,17 +20,16 @@
   function items(game) {
     if (list.length && (game !== session || !valid(game) || game.world !== world ||
         game.world.grid !== grid || game.player !== player)) reset();
-    // 同图剧情传送可能发生在冻结的对白中；坐标同步，但不推进寿命和火焰动画。
-    if (list.length && (orb.playerX !== player.x || orb.playerY !== player.y || orb.playerZ !== (player.z || 0))) position();
+    // 只有传送或冻结状态下的剧情挪位才重置；普通渲染读取不能抹掉惯性。
+    if (list.length && G.LightFollow.needsSnap(orb, player, FOLLOW, game.state !== 'playing')) position(0, true);
     return list;
   }
   function canUse(game) {
     return valid(game) && (game.state === 'playing' || game.state === 'inventory') && !items(game).length;
   }
-  function position() {
-    orb.playerX = player.x; orb.playerY = player.y; orb.playerZ = player.z || 0;
-    G.clampLightOffset(world, player, OFFSET_X, OFFSET_Y, orb, 5);
-    orb.z = (player.z || 0) + HEIGHT + Math.sin(age * 2) * 2;
+  function position(dt, snap) {
+    G.LightFollow.step(orb, world, player, OFFSET_X, OFFSET_Y,
+      (player.z || 0) + HEIGHT + Math.sin(age * 2) * 2, dt, FOLLOW, snap);
     var fade = Math.max(0, Math.min(1, (DURATION - age) / FADE));
     fade = fade * fade * (3 - 2 * fade);
     orb.pulse = .94 + .06 * Math.sin(age * 9) * Math.sin(age * 5.7);
@@ -38,20 +39,20 @@
   function start(game) {
     if (!canUse(game)) return false;
     session = game; world = game.world; grid = world.grid; player = game.player; age = 0;
-    list.push(orb); position(); return true;
+    list.push(orb); position(0, true); return true;
   }
   function update(game, dt) {
     if (!items(game).length || game.state !== 'playing' || !(dt >= 0) || !isFinite(dt)) return;
     age += dt;
     if (age >= DURATION - 1e-8) { reset(); return; }
-    position();
+    position(dt, false);
   }
   function remaining(game) { return items(game).length ? Math.max(0, DURATION - age) : 0; }
   G.BottledFlame = {
-    start: start, canUse: canUse, update: update, reset: reset, items: items, remaining: remaining,
+    start: start, canUse: canUse, update: update, reset: reset, items: items, remaining: remaining, follow: FOLLOW,
     stats: function (game) {
       return { active: items(game).length, remaining: remaining(game), duration: DURATION, fade: FADE,
-        offsetX: OFFSET_X, offsetY: OFFSET_Y, height: HEIGHT, lightRadius: LIGHT_RADIUS, maxIntensity: INTENSITY };
+        offsetX: OFFSET_X, offsetY: OFFSET_Y, height: HEIGHT, lightRadius: LIGHT_RADIUS, maxIntensity: INTENSITY, follow: FOLLOW };
     }
   };
 })(window);

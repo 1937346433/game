@@ -200,11 +200,15 @@
         y: pp.y + (pr.dy || 0),
         tw: tw, th: th,
         rot: pr.rot || 0,
-        h: pr.h,                       // 高度覆盖（像素），不给就用 kind 的默认
+        h: pr.h == null ? undefined : pr.h, // 高度覆盖（像素），不给就用 kind 的默认
         color: pr.color || null,
         solid: pr.solid !== false,     // 默认挡路
         solidIf: pr.solidIf || null,   // 条件挡路：复用剧情层的条件表达式
         label: pr.label || null,
+        chestStyle: pr.chestStyle || 'oak',
+        emptyIf: pr.emptyIf || null,
+        chestEmpty: pr.chestEmpty === true,
+        open: pr.open === true,
         lit: pr.lit === true,          // 自带光源（渲染成加法光晕）
         litIf: pr.litIf || null,
         breakable: pr.kind === 'barrel' && pr.breakable !== false,
@@ -406,7 +410,8 @@
         kind: p.kind, x: p.x, y: p.y, tw: p.tw, th: p.th, rot: p.rot,
         h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf,
         label: p.label, lit: p.lit, litIf: p.litIf, pad: p.pad, breakable: p.breakable,
-        open: false
+        chestStyle: p.chestStyle, emptyIf: p.emptyIf, chestEmpty: p.chestEmpty,
+        open: p.open
       });
     }
     w.spawnDefs = d.spawns.slice();
@@ -430,6 +435,7 @@
     var t = 0;
     for (var i = 0; i < w.props.length; i++) {
       var p = w.props[i];
+      if (G.Chests) G.Chests.sync(p);
       if (p.litIf && G.Story) p.lit = G.Story.test(p.litIf);
       p.solidNow = propSolid(p);
       if (!p.solidNow) continue;

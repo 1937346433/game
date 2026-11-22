@@ -17,7 +17,9 @@
 <link rel="preload" href="assets/ui/main-menu/buttons/button_primary_normal.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/buttons/button_standard_normal.png" as="image">
 <link rel="preload" href="assets/ui/loot-frame.png" as="image">
+<link rel="preload" href="assets/ui/interaction-frame.png" as="image">
 <link rel="preload" href="assets/ui/inventory-frame.png" as="image">
+<link rel="preload" href="assets/ui/inventory-context-frame.png" as="image">
 <link rel="preload" href="assets/ui/inventory-slot.png" as="image">
 <link rel="preload" href="assets/ui/inventory-slot-hover.png" as="image">
 <link rel="preload" href="assets/ui/inventory-slot-selected.png" as="image">
@@ -92,6 +94,7 @@
     <!-- 与世界投影对齐的发现标记；操作文字只在当前目标上出现。 -->
     <div id="interaction-hints" class="interaction-hints" aria-hidden="true"></div>
     <div id="prompt" class="prompt hidden" role="status" aria-live="polite" aria-atomic="true">
+      <svg class="prompt-frame-art" viewBox="12 228 1648 444" preserveAspectRatio="none" aria-hidden="true" focusable="false"><image href="assets/ui/interaction-frame.png" width="1672" height="941" /></svg>
       <kbd id="prompt-key" class="prompt-key">E</kbd>
       <span class="prompt-copy">
         <span id="prompt-action" class="prompt-action"></span>
@@ -326,6 +329,7 @@
 <script src="js/cape.js"></script>
 <script src="js/lights.js"></script>
 <script src="js/blood.js"></script>
+<script src="js/chests.js"></script>
 <script src="js/views/props.js"></script>
 <script src="js/views/entities.js"></script>
 <script src="js/views/scene.js"></script>

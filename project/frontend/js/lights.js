@@ -101,7 +101,7 @@
      写进表就要把附近所有光源重烘焙；按面做线段测试没有这个问题。 */
   var blockerPool = [];
   var blockerN = 0;
-  var propBlockers = [], shadowBuilds = 0, fineBytes = 0;
+  var propBlockers = [], chestBlockers = [], shadowBuilds = 0, fineBytes = 0;
   var SHADOW_STEP = T / 2;
   var SHADOW_CACHE_BUDGET = 8 * 1024 * 1024;
   var shadowSources = new WeakMap();
@@ -203,7 +203,7 @@
       var wx = (L.sx + x + .5) * step, wy = (L.sy + y + .5) * step;
       var index = y * L.sw + x;
       L.fine[index] = rayClearPoint(world, L.x, L.y, wx, wy) ? 1 : 0;
-      L.floorFine[index] = L.fine[index] ? Math.round(propVisibility(L, wx, wy, .6) * 255) : 0;
+      L.floorFine[index] = L.fine[index] ? Math.round(shapeVisibility(L, wx, wy, .6, propBlockers) * 255) : 0;
     }
     // 完全亮/暗的格直接读取常数，只有真正的边界做四点插值。
     L.uniform = new Int16Array(world.W * world.H); L.floorUniform = new Int16Array(world.W * world.H);
@@ -423,15 +423,30 @@
     if (!G.Render3D || !G.Render3D.propOccluder) return;
     var props = world.props || [];
     for (var i = 0; i < props.length; i++) {
+      if (props[i].kind === 'chest' && G.Chests) continue;
       var shape = G.Render3D.propOccluder(props[i]);
       if (shape) propBlockers.push(shape);
     }
   }
 
+  // Animated lids are sampled live, outside the baked furniture shadows.
+  // Opening a chest must not rebuild every lamp's floor cache each frame.
+  function collectChests(world) {
+    chestBlockers.length = 0;
+    if (!G.Chests || !world) return;
+    var props = world.props || [];
+    for (var i = 0; i < props.length; i++) {
+      if (props[i].kind === 'chest' && !props[i].broken) chestBlockers.push(G.Chests.bounds(props[i]));
+    }
+  }
+
   function propVisibility(L, wx, wy, wz) {
+    return shapeVisibility(L, wx, wy, wz, propBlockers) * shapeVisibility(L, wx, wy, wz, chestBlockers);
+  }
+  function shapeVisibility(L, wx, wy, wz, shapes) {
     var result = 1;
-    for (var i = 0; i < propBlockers.length; i++) {
-      var b = propBlockers[i];
+    for (var i = 0; i < shapes.length; i++) {
+      var b = shapes[i];
       if (L.owner === b.owner) continue;
       var px = wx - b.x, py = wy - b.y;
       var ex = px * b.c + py * b.s, ey = -px * b.s + py * b.c;
@@ -506,7 +521,7 @@
       var visible = wallVisibility(L, wx + nx * 2, wy + ny * 2, cachedFloor);
       if (visible <= .001) continue;
       visible *= blockerVisibility(L, wx, wy, wz);
-      if (!cachedFloor) visible *= propVisibility(L, wx, wy, wz);
+      visible *= cachedFloor ? shapeVisibility(L, wx, wy, wz, chestBlockers) : propVisibility(L, wx, wy, wz);
       if (visible <= .001) continue;
 
       /* 衰减：(1-q²)²。q=0.5 时还剩 0.56、q=0.8 时剩 0.13。
@@ -543,6 +558,7 @@
   function frame(game, camX, camY) {
     collectBlockers(game);
     var world = game.world;
+    collectChests(world);
     if (!world || !world.grid) {
       api.enabled = false; activeN = 0; builtStamp = null;
       gloomOn = false; playerLampR = 0; api.visibility = 1;
@@ -689,6 +705,7 @@
     fineBytes = 0; shadowBuilds++;
     shadowSources = new WeakMap();
     collectProps(world);
+    collectChests(world);
     poolUsed = 0;
     var src = (G.Render3D && G.Render3D.emitters) ? G.Render3D.emitters(world) : [];
     var n = world.W * world.H;
@@ -714,6 +731,7 @@
     playerLampX = playerLampY = playerLampZ = playerLampR = 0;
     fineBytes = 0; shadowSources = new WeakMap(); propBlockers.length = 0;
     if (world) collectProps(world);
+    collectChests(world);
     /* 预览默认从"没有实体"开始；测试要验实体阴影时再显式传第三段。
        不这样做的话，上一次 frame() 留下的玩家/敌人会污染后续的 preview。 */
     blockerN = 0;
@@ -752,7 +770,7 @@
     outR = outG = outB = 0;
     gloomOn = false;
     playerLampR = 0;
-    propBlockers.length = 0; fineBytes = 0; shadowSources = new WeakMap();
+    propBlockers.length = 0; chestBlockers.length = 0; fineBytes = 0; shadowSources = new WeakMap();
   }
 
   /* ---------------- 对外 ----------------
@@ -771,7 +789,7 @@
     flicker: flicker,
     rayClear: rayClear,
     shadowStats: function () { return { step: SHADOW_STEP, staticCacheBytes: fineBytes, cacheBudget: SHADOW_CACHE_BUDGET,
-      builds: shadowBuilds, props: propBlockers.length, dynamicBlockers: blockerN, activeLights: activeN }; },
+      builds: shadowBuilds, props: propBlockers.length + chestBlockers.length, dynamicBlockers: blockerN, activeLights: activeN }; },
 
     /* gloomAt 是无灯底线；visibilityAt 是效果层使用的实时有效能见度。 */
     gloomAt: gloomAt,

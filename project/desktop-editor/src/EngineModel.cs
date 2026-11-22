@@ -21,7 +21,9 @@ namespace AbyssCode
     public static class EngineModel
     {
         public static readonly string[] Types = { "group", "prop", "spawn", "marker", "anchor", "ui" };
-        public static readonly string[] Kinds = { "crate", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner" };
+        public static readonly string[] Kinds = { "crate", "chest", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner" };
+        public static readonly string[] ChestStyles = { "oak", "velvet", "verdigris", "moonstone", "cinder" };
+        public static readonly string[] ChestStyleLabels = { "A · 旧橡木补给箱", "B · 绯绒贵族宝匣", "C · 苔铜炼金匣", "D · 月纹石质遗匣", "E · 灰烬封印铁箱" };
         public static readonly string[] Enemies = { "slime", "crawler", "shooter" };
 
         private static readonly Dictionary<string, ComponentSpec> Components = new Dictionary<string, ComponentSpec>(StringComparer.Ordinal)
@@ -289,6 +291,12 @@ namespace AbyssCode
                             string color = AsString(c, "color");
                             if (!string.IsNullOrEmpty(color) && !Regex.IsMatch(color, "^#[\\da-f]{6}$", RegexOptions.IgnoreCase)) throw new EngineValidationException("颜色必须为六位十六进制");
                             if (c.ContainsKey("height")) Number(c["height"], 0, 512, "道具高度");
+                            if (AsString(c, "kind") == "chest")
+                            {
+                                string chestStyle = AsString(c, "chestStyle");
+                                if (!string.IsNullOrEmpty(chestStyle) && Array.IndexOf(ChestStyles, chestStyle) < 0) throw new EngineValidationException("不支持的箱子款式");
+                                if (c.ContainsKey("emptyIf")) Text(c["emptyIf"], 2000, "取空条件");
+                            }
                         }
                         else if (ck == "Collision")
                         {
@@ -431,6 +439,14 @@ namespace AbyssCode
                     raw["kind"] = AsString(appearance, "kind") ?? "crate";
                     raw["color"] = AsString(appearance, "color") ?? null;
                     raw["h"] = appearance.ContainsKey("height") ? appearance["height"] : null;
+                    if (AsString(raw, "kind") == "chest")
+                    {
+                        string chestStyle = AsString(appearance, "chestStyle");
+                        raw["chestStyle"] = string.IsNullOrEmpty(chestStyle) ? (AsString(raw, "chestStyle") ?? "oak") : chestStyle;
+                        raw["emptyIf"] = appearance.ContainsKey("emptyIf") ? (AsString(appearance, "emptyIf") ?? "") : AsString(raw, "emptyIf");
+                        raw["color"] = null;
+                    }
+                    else { raw.Remove("chestStyle"); raw.Remove("emptyIf"); raw.Remove("chestEmpty"); raw.Remove("open"); }
                     raw["tw"] = Num(node, "width") / 32.0;
                     raw["th"] = Num(node, "height") / 32.0;
                     raw["rot"] = Num(node, "rotation") * Math.PI / 180.0;
@@ -466,6 +482,13 @@ namespace AbyssCode
                 ((Dictionary<string, object>)n["components"])["Appearance"] = appearance;
                 ((Dictionary<string, object>)n["components"])["Collision"] = (Dictionary<string, object>)Clone(Components["Collision"].Defaults);
                 if (kind != null) appearance["kind"] = kind;
+                if (kind == "chest")
+                {
+                    n["name"] = "道具箱";
+                    appearance.Remove("height");
+                    appearance["chestStyle"] = "oak";
+                    appearance["emptyIf"] = "";
+                }
                 if (Array.IndexOf(new[] { "urn", "planter", "sack", "books", "rug", "banner" }, kind) >= 0)
                 {
                     appearance.Remove("height");
@@ -493,6 +516,7 @@ namespace AbyssCode
             switch (kind)
             {
                 case "crate": return "木箱";
+                case "chest": return "道具箱 · A–E";
                 case "barrel": return "木桶";
                 case "desk": return "书桌";
                 case "shelf": return "书架";

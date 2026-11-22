@@ -82,6 +82,10 @@
      这里只做一次换算，和搬迁前完全一致。 */
   function propSize(p) {
     var k = P.PROP_KINDS[p.kind] || P.PROP_KINDS.crate;
+    if (p.kind === 'chest' && G.Chests) {
+      var b = G.Chests.bounds(p);
+      return { k: k, sx: b.hw * 2, sy: b.hh * 2, h: b.top, cr: k.r, cg: k.g, cb: k.b, top: k.top };
+    }
     return {
       k: k,
       sx: p.tw * P.T * k.fw,
@@ -314,6 +318,7 @@
 
   function drawProp(p, time) {
     if (!P || p.broken) return;
+    if (p.kind === 'chest' && G.Chests) { G.Chests.draw(p); return; }
     var s = propSize(p);
     if (s.k.decorative) {
       var cam = P.camera();
@@ -616,7 +621,7 @@
      第一块迁移时用的是 G.Views 平铺 API，这里收口，避免两套约定并存。 */
   G.Views = G.Views || {};
   G.Views.props = {
-    init: function (prim) { P = prim; },
+    init: function (prim) { P = prim; if (G.Chests) G.Chests.init(prim); },
     ready: ready,
     propSize: propSize,
     drawProp: drawProp,

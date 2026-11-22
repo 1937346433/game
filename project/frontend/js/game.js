@@ -761,6 +761,8 @@
       }
     }
 
+    if (G.Chests && (this.state === 'playing' || this.state === 'story')) G.Chests.update(this, dt);
+
     if (this.state === 'inventory') {
       if (G.Input.pressed('inventory') || G.Input.pressed('pause')) G.Inventory.close(this);
       return;

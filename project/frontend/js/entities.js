@@ -15,21 +15,25 @@
   function moveWithCollision(e, dx, dy, world, g, impactSpeed) {
     if (g && G.Physics) { G.Physics.moveUnit(e, dx, dy, g, impactSpeed); return; }
     if (g && impactSpeed && G.Breakables) G.Breakables.collide(g, e, dx, dy, impactSpeed);
-    var p;
-    if (dx) {
-      var oldX = e.x;
-      p = world.resolveCircle(e.x + dx, e.y, e.r);
-      // 求解后仍处于墙内则丢弃这一轴的位移（极窄缝隙下的保险）
-      if (world.isSolidAt(p.x, p.y)) p.x = oldX;
-      e.x = p.x;
-      if (p.y !== e.y && !world.isSolidAt(p.x, p.y)) e.y = p.y;
-    }
-    if (dy) {
-      var oldY = e.y;
-      p = world.resolveCircle(e.x, e.y + dy, e.r);
-      if (world.isSolidAt(p.x, p.y)) p.y = oldY;
-      e.x = p.x;
-      e.y = p.y;
+    // 降级路径也拆小步，避免击退一步跨到薄门板的另一侧。
+    var steps = Math.max(1, Math.ceil(G.len(dx, dy) / 6));
+    var sx = dx / steps, sy = dy / steps, p;
+    for (var i = 0; i < steps; i++) {
+      if (sx) {
+        var oldX = e.x;
+        p = world.resolveCircle(e.x + sx, e.y, e.r);
+        // 求解后仍处于墙内则丢弃这一轴的位移（极窄缝隙下的保险）
+        if (world.isSolidAt(p.x, p.y)) p.x = oldX;
+        e.x = p.x;
+        if (p.y !== e.y && !world.isSolidAt(p.x, p.y)) e.y = p.y;
+      }
+      if (sy) {
+        var oldY = e.y;
+        p = world.resolveCircle(e.x, e.y + sy, e.r);
+        if (world.isSolidAt(p.x, p.y)) p.y = oldY;
+        e.x = p.x;
+        e.y = p.y;
+      }
     }
   }
 
@@ -73,11 +77,46 @@
     } else recoverStamina(p, dt);
   }
 
+  function applyPlayerKnockback(p, dmg, dx, dy) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    var n = G.norm(dx, dy);
+    if (!n.x && !n.y) return;
+    var config = G.PlayerKnockback;
+    var strength = G.clamp(dmg * config.speedPerDamage, config.minSpeed, config.maxSpeed);
+    // 同帧只取最强冲量；同强度保留先命中的方向，避免夹击相消或速度暴涨。
+    if (strength <= (p.knockHitStrength || 0)) return;
+    p.knockHitStrength = strength;
+    p.knockX = n.x * strength;
+    p.knockY = n.y * strength;
+  }
+
+  function updatePlayerKnockback(g, dt) {
+    var p = g.player;
+    if (!p.knockX && !p.knockY) return;
+    var config = G.PlayerKnockback, speed = G.len(p.knockX, p.knockY);
+    if (speed <= config.stopSpeed) { p.knockX = p.knockY = 0; return; }
+    // 对指数速度积分，并精确截到停止阈值，长短帧的总退让距离一致。
+    var time = Math.min(dt, Math.log(speed / config.stopSpeed) / config.decayPerSecond);
+    var decay = Math.exp(-config.decayPerSecond * time);
+    var travel = (1 - decay) / config.decayPerSecond;
+    var dx = p.knockX * travel, dy = p.knockY * travel;
+    var oldX = p.x, oldY = p.y;
+    moveWithCollision(p, dx, dy, g.world, g);
+    p.knockX *= decay;
+    p.knockY *= decay;
+    // 完全受阻的轴停止施力，切向保留，仍可沿墙面或单位边缘滑动。
+    if (dx && (p.x - oldX) * dx <= 0) p.knockX = 0;
+    if (dy && (p.y - oldY) * dy <= 0) p.knockY = 0;
+    if (G.len(p.knockX, p.knockY) <= config.stopSpeed + .0000001) p.knockX = p.knockY = 0;
+  }
+
   function updatePlayer(g, dt) {
     var p = g.player;
     var input = g.input;
     if (!(dt > 0) || !isFinite(dt) || (g.state && g.state !== 'playing') || p.hp <= 0) return;
     dt = Math.min(dt, .05);
+    p.knockHitStrength = 0;
+    p.knockHitPending = false;
     var oldX = p.x, oldY = p.y;
     var config = G.Movement, runHeld = !!(input.down && input.down('run'));
     p.justLanded = false;
@@ -129,6 +168,9 @@
       }
     }
     if (p.grounded !== false && moving) p.walkPhase += distance * 11 / Math.max(1, p.speed);
+
+    // 外力独立于受控速度、步态与体力；空中也走同一套水平碰撞。
+    updatePlayerKnockback(g, dt);
 
     if (input.pressed('attack') && p.attackCd <= 0) {
       p.attackCd = PLAYER_ATK.cd;
@@ -346,7 +388,12 @@
 
   function hurtPlayer(g, dmg, fromDx, fromDy) {
     var p = g.player;
-    if (p.invuln > 0) return;
+    if ((g.state && g.state !== 'playing') || p.hp <= 0 || !(dmg > 0) || !Number.isFinite(dmg)) return;
+    if (p.invuln > 0) {
+      // 本帧夹击可更新最强击退，但不重复扣血、闪白、音效或延长无敌。
+      if (p.knockHitPending) applyPlayerKnockback(p, dmg, fromDx, fromDy);
+      return;
+    }
     p.hp -= dmg;
     if (G.Blood) G.Blood.impact(g, p, -fromDx, -fromDy, dmg);
     p.invuln = 0.62;
@@ -357,13 +404,15 @@
     G.FX.num(p.x, p.y - 20, '-' + dmg, '#ff8a80');
     G.FX.burst(p.x, p.y, 10, '#ff7d72', 160, 2.6);
 
-    var n = G.norm(fromDx, fromDy);
-    /* 受击退让也要过碰撞：直接改坐标会把玩家塞进墙体或怪物体内。
-       走 moveWithCollision 才能同时受墙和单位约束。 */
-    moveWithCollision(p, -n.x * 12, -n.y * 12, g.world, g);
+    // 近战传入怪物指向玩家的向量，投射物传入飞行速度，正向才是远离攻击者。
+    p.knockHitPending = true;
+    applyPlayerKnockback(p, dmg, fromDx, fromDy);
 
     if (p.hp <= 0) {
       p.hp = 0;
+      p.knockX = p.knockY = 0;
+      p.knockHitStrength = 0;
+      p.knockHitPending = false;
       g.onPlayerDeath();
     }
   }
