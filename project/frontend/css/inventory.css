@@ -103,12 +103,12 @@
 .inventory-grid {
   position: absolute;
   left: 9.3%;
-  top: 32%;
+  top: 22%;
   width: 49.8%;
-  aspect-ratio: 10 / 4;
+  aspect-ratio: 10 / 5;
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
   gap: 1px;
   pointer-events: auto;
 }
@@ -156,6 +156,50 @@
 }
 .inventory-item:focus-visible { outline: 1px solid #fff0ab; outline-offset: -3px; }
 .inventory-item:active { filter: brightness(1.15); }
+.inventory-quantity {
+  position: absolute;
+  right: 9%;
+  bottom: 6%;
+  min-width: 12px;
+  padding: 0 2px;
+  border-radius: 2px;
+  color: #f0e7b3;
+  background: #142219d9;
+  font: 11px/1.2 var(--font);
+  text-shadow: 1px 1px #000;
+  pointer-events: none;
+}
+.inventory-context-menu {
+  position: fixed;
+  z-index: 100;
+  width: min(222px, calc(100vw - 16px));
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid #a8925c;
+  border-radius: 5px;
+  background: #14251ef5;
+  box-shadow: 0 6px 20px #0009;
+  color: #e1d9af;
+  font: 13px/1.5 var(--font);
+}
+.inventory-context-menu[hidden] { display: none; }
+.inventory-context-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: #354737;
+  color: #f5e5b3;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.inventory-context-menu button:hover:not(:disabled),
+.inventory-context-menu button:focus-visible { border-color: #d8c283; background: #465b40; outline: none; }
+.inventory-context-menu button:disabled { opacity: .5; cursor: default; }
+.inventory-context-menu p { margin: 7px 5px 2px; color: #c1c6a1; font-size: 11px; overflow-wrap: anywhere; }
+.inventory-context-menu:focus-visible { outline: 2px solid #e3d295; outline-offset: 2px; }
 .inventory-pack-foot { top: 75.5%; font-size: 11px; }
 .inventory-tip { pointer-events: none; color: #43301a; }
 .inventory-tip-art {
@@ -278,7 +322,7 @@
   .inventory-tip { position: relative; inset: auto; width: 100%; aspect-ratio: 556 / 620; margin-top: 8px; }
   .inventory-panel-art { display: block; }
   .inventory-pack-head { left: 5%; top: 9%; width: 90%; font-size: 11px; }
-  .inventory-grid { left: 4%; top: 23%; width: 92%; }
+  .inventory-grid { left: 4%; top: 9%; width: 92%; }
   .inventory-pack-foot { left: 5%; top: 84%; width: 90%; font-size: 10px; }
   .inventory-tip-art { left: 10%; top: 13%; width: 31%; height: 27%; }
   .inventory-tip-name { left: 47%; top: 12%; width: 44%; height: 8%; font-size: 15px; }

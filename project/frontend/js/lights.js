@@ -38,21 +38,22 @@
      点光源（火把、立灯）是暖橙的。一冷一暖，光斑才有"亮起来"的感觉；
      两边都用中性色的话，加多少灯都只是整张画面统一变亮。
      蓝色的那点偏移是照旧例留的：早期没有点光源时，暗面全靠它才不发灰。 */
-  /* 暮色底光：灰蓝与苔绿交织，让纸、木、布在暗部保留固有色。
-     亮度受地图 light 控制，不随玩家距离变化；灯熄灭后不会变成白昼。 */
-  var AMB = 0.25;
+  /* 微弱冷色底光只让脚边的地形与角色轮廓隐约可辨。
+     地图 light 控制底光；远处有实际受光时，按光量驱散黑暗。 */
+  var AMB = 0.13;
   var AMB_R = 0.82, AMB_G = 1.00, AMB_B = 1.12;
-  var DIR = 0.18;
+  var DIR = 0.055;
   var DIR_R = 1.04, DIR_G = 1.02, DIR_B = 0.94;
 
-  /* 旧距离遮罩仅保留给显式调试/渲染测试。正常游戏帧会关闭它，
-     避免以玩家为中心的明暗圆圈；场景明暗由实际光源和遮挡决定。 */
-  var GLOOM_IN = 144;
-  var GLOOM_OUT = 208;
-  var GLOOM_MIN = 0.05;
+  /* 无光处一格内保留微光，再用三格宽的连续过渡收至近黑。
+     这是最低能见度，灯光可独立照亮范围外的区域。 */
+  var GLOOM_IN = T;
+  var GLOOM_OUT = T * 4;
+  var GLOOM_MIN = 0.003;
+  var REVEAL_GAIN = 8; // 实际受光渐进解除遮罩；弱光和半影保留连续过渡。
 
-  /* 场景灯具是主要点光源，保持原来的强度与遮挡。 */
-  var TORCH_SCALE = 0.62;
+  /* 暖光仍由场景灯具提供，降低强度以免近处被照成明亮安全区。 */
+  var TORCH_SCALE = 0.40;
 
   var gloomX = 0, gloomY = 0, gloomOn = false;
 
@@ -112,10 +113,8 @@
     return Math.sin(time * 7.3 + ph * 12.4) * 0.5 + Math.sin(time * 11.7 + ph * 5.1) * 0.3;
   }
 
-  /* 黑暗系数：1 = 不受影响，GLOOM_MIN = 最暗。
-     逐面求值（每个面一次开方），开销和已有的距离衰减同量级；
-     返回值直接乘在最终颜色上，所以亮处的差值被一起压掉，
-     不会出现"暗部还能靠环境光看清"的破功。 */
+  /* 没有灯光时的玩家距离底线。最终能见度由受光和此底线合成，
+     不能用这个值直接压掉灯光照亮的远处表面。 */
   function gloomAt(wx, wy) {
     if (!gloomOn) return 1;
     var dx = wx - gloomX, dy = wy - gloomY;
@@ -127,6 +126,23 @@
     // smoothstep：两端斜率为 0，明暗交界处不会出现一圈硬边
     t = t * t * (3 - 2 * t);
     return 1 - (1 - GLOOM_MIN) * t;
+  }
+
+  function litVisibility(wx, wy) {
+    var base = gloomAt(wx, wy);
+    if (base === 1) return 1;
+    var reveal = smooth01(Math.max(outR, outG, outB) * REVEAL_GAIN);
+    // 连续并集：既保留脚边微光，也让每盏可达光源独立驱散黑暗。
+    return base + (1 - base) * reveal;
+  }
+
+  /* 光晕、粒子和提示没有表面法线，以真实高度采样入射光。
+     复用同一份墙/家具/实体遮挡；不修改公开的 accum 颜色快照。 */
+  function visibilityAt(wx, wy, wz) {
+    if (!gloomOn) return 1;
+    if (gloomAt(wx, wy) === 1) return 1;
+    sampleLight(wx, wy, wz === undefined ? .6 : wz, 0, 0, 0, true);
+    return litVisibility(wx, wy);
   }
 
   /* ------------------------------------------------------------
@@ -456,7 +472,7 @@
   /* ------------------------------------------------------------
      逐面累加
      ------------------------------------------------------------ */
-  function accum(wx, wy, wz, nx, ny, nz) {
+  function sampleLight(wx, wy, wz, nx, ny, nz, point) {
     outR = 0; outG = 0; outB = 0;
     if (!activeN || !curWorld) return;
 
@@ -474,17 +490,19 @@
       var R = L.R;
       if (d2 >= R * R) continue;
 
-      var ndl = nx * dx + ny * dy + nz * dz;
-      if (ndl <= 0) continue;                      // 背光的面对这盏灯不感光
-      var d = d2 > 1 ? Math.sqrt(d2) : 1;
       var att = 1 - d2 / (R * R);
       att *= att;
-      var direct = L.kf * att * (ndl / d);
+      var direct = L.kf * att;
+      if (!point) {
+        var ndl = nx * dx + ny * dy + nz * dz;
+        if (ndl <= 0) continue;                   // 背光的面对这盏灯不感光
+        direct *= ndl / Math.sqrt(Math.max(1, d2));
+      }
       if (direct < .004) continue; // 贡献不足一个颜色级的远灯不做额外遮挡运算。
 
       /* 墙的阴影已经由格子表挡掉了；这里补上会走动的实体。
          放在 ndl 之后：背光面本来就不收光，不必再算一次圆柱。 */
-      var cachedFloor = !!L.fine && wz <= 1 && nz > .9;
+      var cachedFloor = !!L.fine && wz <= 1 && (point || nz > .9);
       var visible = wallVisibility(L, wx + nx * 2, wy + ny * 2, cachedFloor);
       if (visible <= .001) continue;
       visible *= blockerVisibility(L, wx, wy, wz);
@@ -498,6 +516,10 @@
       var k = direct * visible;
       outR += L.r * k; outG += L.g * k; outB += L.b * k;
     }
+  }
+
+  function accum(wx, wy, wz, nx, ny, nz) {
+    sampleLight(wx, wy, wz, nx, ny, nz, false);
   }
 
   /* ------------------------------------------------------------
@@ -523,7 +545,7 @@
     var world = game.world;
     if (!world || !world.grid) {
       api.enabled = false; activeN = 0; builtStamp = null;
-      gloomOn = false; playerLampR = 0;
+      gloomOn = false; playerLampR = 0; api.visibility = 1;
       return 0;
     }
     var ss = stamp(world);
@@ -555,10 +577,26 @@
       if (activeN < MAX_ACTIVE) active[activeN++] = L;
     }
 
-    // 玩家只参与受光和遮挡，不生成光源，也不作为距离明暗的中心。
-    // 每帧清空旧调试状态，避免切图/重开后重新出现跟随角色的光圈。
-    gloomOn = false;
+    // 无灯处的微光底线跟随玩家脚下；实际灯光在自己的范围内解除黑暗。
+    // 有世界但没有玩家时保留场景预览，清除旧的调试投影灯。
+    var player = game.player;
+    gloomOn = !!player && isFinite(player.x) && isFinite(player.y);
+    if (gloomOn) { gloomX = player.x; gloomY = player.y; }
     playerLampX = playerLampY = playerLampZ = playerLampR = 0;
+
+    // ---- 瓶装萤火虫：位置/强度与可见粒子共用同一寿命，过期不再提交光源 ----
+    var fireflies = G.Fireflies ? G.Fireflies.items(game) : [];
+    for (i = 0; i < fireflies.length; i++) {
+      var bug = fireflies[i];
+      pushDyn(bug.x, bug.y, bug.z, .80, 1.00, .36, bug.R, bug.k, game.player);
+    }
+
+    // ---- 瓶装火焰：单个随身光源，视觉与照明共享位置和消散包络 ----
+    var flames = G.BottledFlame ? G.BottledFlame.items(game) : [];
+    for (i = 0; i < flames.length; i++) {
+      var flame = flames[i];
+      pushDyn(flame.x, flame.y, flame.z, 1.00, .57, .20, flame.R, flame.k, game.player);
+    }
 
     // ---- 子弹 ----
     var bl = game.bullets;
@@ -705,6 +743,7 @@
 
   function reset() {
     api.enabled = false;
+    api.visibility = 1;
     activeN = 0;
     curWorld = null;
     builtStamp = null;
@@ -723,7 +762,7 @@
     enabled: false,
     ambR: AMB_R, ambG: AMB_G, ambB: AMB_B,
     dirK: DIR, dirR: DIR_R, dirG: DIR_G, dirB: DIR_B,
-    r: 0, g: 0, b: 0,
+    r: 0, g: 0, b: 0, visibility: 1,
 
     frame: frame,
     build: build,
@@ -734,10 +773,11 @@
     shadowStats: function () { return { step: SHADOW_STEP, staticCacheBytes: fineBytes, cacheBudget: SHADOW_CACHE_BUDGET,
       builds: shadowBuilds, props: propBlockers.length, dynamicBlockers: blockerN, activeLights: activeN }; },
 
-    /* 黑暗梯度：着色器逐面调用，测试也直接调这个函数验单调性 */
+    /* gloomAt 是无灯底线；visibilityAt 是效果层使用的实时有效能见度。 */
     gloomAt: gloomAt,
+    visibilityAt: visibilityAt,
     gloomOn: function () { return gloomOn; },
-    /* 调试/测试入口：手动设定距离遮罩，下一次正常 frame 会关闭。 */
+    /* 调试/测试入口：手动设定距离遮罩，下一次 frame 恢复玩家位置。 */
     setGloom: function (x, y) { gloomX = x; gloomY = y; gloomOn = true; },
     /* 调试/测试入口：手动指定提灯位置，供影子几何的单测使用 */
     setPlayerLight: function (x, y, z, R) {
@@ -761,6 +801,7 @@
     accum: function (wx, wy, wz, nx, ny, nz) {
       accum(wx, wy, wz, nx, ny, nz);
       api.r = outR; api.g = outG; api.b = outB;
+      api.visibility = litVisibility(wx, wy);
     },
 
     selfTest: function () {
@@ -942,8 +983,7 @@
         gc.inner > 0 && gc.outer > gc.inner && gc.min > 0 && gc.min < 0.2,
         'inner=' + gc.inner + ' outer=' + gc.outer + ' min=' + gc.min);
 
-      /* 旧距离遮罩仍可在调试时显式开启；正常 frame 不会使用它。
-         这里仅验证工具函数，游戏帧的行为另由 selftest 验证。 */
+      /* 手动验证可见范围的连续性；玩家跟随由运行时自检验证。 */
       G.Lights.setGloom(mid(4), mid(4));
       ok('[光影] 设置玩家锚点后黑暗梯度生效', G.Lights.gloomOn() === true, '');
 
@@ -951,22 +991,21 @@
       var gEdge = G.Lights.gloomAt(mid(4) + gc.inner, mid(4));
       var gMid = G.Lights.gloomAt(mid(4) + (gc.inner + gc.outer) / 2, mid(4));
       var gFar = G.Lights.gloomAt(mid(4) + gc.outer * 2, mid(4));
-      ok('[光影] 玩家脚下不被压暗', gNear === 1, 'near=' + gNear.toFixed(3));
-      ok('[光影] 内圈边界处仍然全亮', Math.abs(gEdge - 1) < 0.001, 'edge=' + gEdge.toFixed(3));
+      ok('[光影] 玩家脚下保留局部微光', gNear === 1, 'near=' + gNear.toFixed(3));
+      ok('[光影] 内圈边界处不额外压暗', Math.abs(gEdge - 1) < 0.001, 'edge=' + gEdge.toFixed(3));
       ok('[光影] 距离越远越暗', gNear > gMid && gMid > gFar,
         'mid=' + gMid.toFixed(3) + ' far=' + gFar.toFixed(3));
-      ok('[光影] 最远处保留微弱底光，不是纯黑', gFar === gc.min, 'far=' + gFar.toFixed(3));
+      ok('[光影] 最远处衰减至近零', gFar === gc.min, 'far=' + gFar.toFixed(3));
 
-      /* 新增口径：边界外只有 5%，但过渡段不能在中途突然黑掉或回亮。
-         208px 外固定 0.05；176px 正好落在 144→208 的中点，应为 0.525。 */
+      /* 四格之外只剩 0.3%，过渡中途不能突然黑掉或回亮。 */
       var gEdgeOut = G.Lights.gloomAt(mid(4) + gc.outer, mid(4));
       var gHalfBand = G.Lights.gloomAt(mid(4) + (gc.inner + gc.outer) / 2, mid(4));
-      ok('[光影] 边界外可见度降到 5%（近零但不纯黑）',
-        Math.abs(gEdgeOut - 0.05) < 0.001, 'edgeOut=' + gEdgeOut.toFixed(3));
+      ok('[光影] 边界外可见度不超过 0.3%',
+        gEdgeOut <= 0.003, 'edgeOut=' + gEdgeOut.toFixed(3));
       ok('[光影] 过渡中点仍保留约一半可见度',
-        Math.abs(gHalfBand - 0.525) < 0.03, 'half=' + gHalfBand.toFixed(3));
-      ok('[光影] 漆黑边界足够窄（不超过 8 格）',
-        gc.outer - gc.inner <= 8 * G.TILE, 'band=' + (gc.outer - gc.inner));
+        Math.abs(gHalfBand - 0.5) < 0.01, 'half=' + gHalfBand.toFixed(3));
+      ok('[光影] 可见范围限制在玩家四格以内',
+        gc.inner <= G.TILE && gc.outer <= 4 * G.TILE, 'outer=' + gc.outer);
 
       /* 单调采样：任意相邻两点都不能出现"变亮了"的跳变，
          否则会在画面上留下可见的一圈明暗环。 */

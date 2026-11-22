@@ -64,10 +64,74 @@
     quad(start + 4, start + 5, start + 7, start + 6, mat);
   }
   // 贴附在既有表面的细节仅需两个三角形，继承原骨骼，不改变外轮廓和碰撞。
-  function frontDetail(bone, x, y, z, width, height, mat) {
+  function frontDetail(bone, x, y, z, width, height, mat, slopeY, slopeZ) {
     var start = vertices.length, m = bone * 12;
-    for (var i = 0; i < 4; i++) vertex(x + bind[m + 3], y + (i & 1 ? .5 : -.5) * width + bind[m + 7],
-      z + (i & 2 ? .5 : -.5) * height + bind[m + 11], bone);
+    for (var i = 0; i < 4; i++) {
+      var dy = (i & 1 ? .5 : -.5) * width, dz = (i & 2 ? .5 : -.5) * height;
+      vertex(x + dy * (slopeY || 0) + dz * (slopeZ || 0) + bind[m + 3], y + dy + bind[m + 7],
+        z + dz + bind[m + 11], bone);
+    }
+    quad(start, start + 1, start + 3, start + 2, mat);
+  }
+  // 削角八边截面保留清楚的平面受光，同时改善旧四边柱的方块轮廓。
+  var section = [-1, -.55, -.55, -1, .55, -1, 1, -.55, 1, .55, .55, 1, -.55, 1, -1, .55];
+  function localVertex(bone, x, y, z) {
+    var m = bone * 12;
+    return vertex(bind[m] * x + bind[m + 1] * y + bind[m + 2] * z + bind[m + 3],
+      bind[m + 4] * x + bind[m + 5] * y + bind[m + 6] * z + bind[m + 7],
+      bind[m + 8] * x + bind[m + 9] * y + bind[m + 10] * z + bind[m + 11], bone);
+  }
+  function closeRings(start, count, mat) {
+    for (var row = 1; row < count; row++) for (var side = 0; side < 8; side++) {
+      var a = start + (row - 1) * 8 + side, b = start + (row - 1) * 8 + (side + 1) % 8;
+      quad(a, a + 8, b + 8, b, mat);
+    }
+    for (var side = 1; side < 7; side++) triangle(start, start + side, start + side + 1, mat);
+    var end = start + (count - 1) * 8;
+    for (var side = 1; side < 7; side++) triangle(end, end + side + 1, end + side, mat);
+  }
+  // rings 从上往下排列：[z, 前后半径, 左右半径, 可选前后偏移, 可选左右偏移]。
+  function hull(bone, x, y, rings, mat) {
+    var start = vertices.length;
+    for (var row = 0; row < rings.length; row++) {
+      var r = rings[row];
+      for (var side = 0; side < 8; side++) localVertex(bone,
+        x + (r[3] || 0) + section[side * 2] * r[1],
+        y + (r[4] || 0) + section[side * 2 + 1] * r[2], r[0]);
+    }
+    closeRings(start, rings.length, mat);
+  }
+  // 护片的 yz 多边形逆时针排列；略凸的前中心形成可受光的真实甲面折线。
+  function plate(bone, x, outline, depth, mat, bulge) {
+    var start = vertices.length, count = outline.length, cy = 0, cz = 0;
+    for (var face = 0; face < 2; face++) for (var i = 0; i < count; i++) {
+      localVertex(bone, x - (face ? depth : 0), outline[i][0], outline[i][1]);
+      if (!face) { cy += outline[i][0]; cz += outline[i][1]; }
+    }
+    var center = localVertex(bone, x + (bulge || 0), cy / count, cz / count);
+    for (var i = 0; i < count; i++) {
+      var next = (i + 1) % count;
+      triangle(center, start + i, start + next, mat);
+      quad(start + count + i, start + count + next, start + next, start + i, mat);
+    }
+    for (var i = 1; i < count - 1; i++) triangle(start + count, start + count + i + 1, start + count + i, mat);
+  }
+  // 在凸甲面的实际三角形上求重心插值，饰片只偏移 .025，避免在侧视角漂浮。
+  function plateDetail(bone, x, outline, bulge, y, z, width, height, mat) {
+    var cy = 0, cz = 0, count = outline.length, start = vertices.length;
+    for (var i = 0; i < count; i++) { cy += outline[i][0]; cz += outline[i][1]; }
+    cy /= count; cz /= count;
+    for (var corner = 0; corner < 4; corner++) {
+      var py = y + (corner & 1 ? .5 : -.5) * width, pz = z + (corner & 2 ? .5 : -.5) * height, px = x;
+      for (var i = 0; i < count; i++) {
+        var a = outline[i], b = outline[(i + 1) % count];
+        var den = (a[1] - b[1]) * (cy - b[0]) + (b[0] - a[0]) * (cz - b[1]);
+        var w = ((a[1] - b[1]) * (py - b[0]) + (b[0] - a[0]) * (pz - b[1])) / den;
+        var u = ((b[1] - cz) * (py - b[0]) + (cy - b[0]) * (pz - b[1])) / den;
+        if (w >= -.00001 && u >= -.00001 && w + u <= 1.00001) { px += bulge * w; break; }
+      }
+      localVertex(bone, px + .025, py, pz);
+    }
     quad(start, start + 1, start + 3, start + 2, mat);
   }
   // 环截面共同构成连续蒙皮；关节环混合相邻骨骼，护甲仍为刚性单骨绑定。
@@ -75,69 +139,96 @@
     var start = vertices.length;
     for (var i = 0; i < rings.length; i++) {
       var r = rings[i];
-      vertex(-r[1], y - r[2], r[0], r[3], r[4], r[5]);
-      vertex(r[1], y - r[2], r[0], r[3], r[4], r[5]);
-      vertex(r[1], y + r[2], r[0], r[3], r[4], r[5]);
-      vertex(-r[1], y + r[2], r[0], r[3], r[4], r[5]);
-      if (i) for (var side = 0; side < 4; side++) {
-        var a = start + (i - 1) * 4 + side, b = start + (i - 1) * 4 + (side + 1) % 4;
-        quad(a, a + 4, b + 4, b, mat);
-      }
+      for (var side = 0; side < 8; side++) vertex(section[side * 2] * r[1],
+        y + section[side * 2 + 1] * r[2], r[0], r[3], r[4], r[5]);
     }
-    quad(start, start + 1, start + 2, start + 3, mat);
-    var end = start + (rings.length - 1) * 4;
-    quad(end + 3, end + 2, end + 1, end, mat);
+    closeRings(start, rings.length, mat);
   }
-  // 材质编号：0 铠甲、1 深色护片、2 内衬、3 皮肤、4 皮革、5 钢、6 黄铜、7 眼睛。
-  box(1, 0, 0, .5, 11.5, 13.5, 4.5, 2);
-  tube(0, [[23, 6.7, 8.7, 3, 3, 1], [17, 6.3, 8, 2, 3, .65], [13, 5.8, 7.1, 1, 2, .8]], 2);
-  box(3, 5.9, 0, -.7, 2.1, 10.5, 6.7, 0);
-  box(1, .1, 0, 3, 12.3, 14, 1.7, 1);
-  box(4, 0, 0, .2, 4.5, 5, 2.4, 3);
-  box(5, 0, 0, -2.5, 11.8, 11.6, 8.2, 3);
-  box(5, -.8, 0, 6.5, 13.2, 13, 1.8, 1);
-  box(5, -1.4, 0, 8.3, 9.8, 10, 2.5, 1);
-  // 眼睛是贴面的两块小平面，不为 4 个内部像素再创建封闭立方体。
+  // 0 暖灰甲、1 灰蓝布、2 深色内衬、3 肤色、4 皮革、5 钢、6 黄铜、7 五官，
+  // 8 棕发、9 红领巾、10 护甲暗边、11 袖口布、12 皮肤暗面、13 刃口、14 发束高光。
+  hull(1, 0, 0, [[2.5, 5.6, 6.9], [-1.9, 5.8, 6.7]], 2);
+  tube(0, [[23, 6.4, 8.0, 3, 3, 1], [17, 6.1, 7.6, 2, 3, .65], [13, 5.6, 6.8, 1, 2, .8]], 1);
+  var chestOutline = [[-4.4, -3.9], [4.4, -3.9], [5.5, 1.3], [3.8, 3], [-3.8, 3], [-5.5, 1.3]];
+  plate(3, 6.6, chestOutline, .8, 0, .65);
+  // 两片下摆随骨盆摆动，分开留出迈步空间。
+  plate(1, 5.7, [[-6.2, -2.6], [-1.0, -3.3], [-.6, 1.5], [-6.8, 1.5]], .6, 1, .1);
+  plate(1, 5.7, [[1.0, -3.3], [6.2, -2.6], [6.8, 1.5], [.6, 1.5]], .6, 1, .1);
+  hull(1, .1, 0, [[3.9, 6.2, 7.1], [2.3, 6.1, 7.1]], 4);
+  box(1, 6.5, 0, 3.1, .8, 3.2, 2.1, 6);
+  frontDetail(1, 6.94, 0, 3.1, 1.8, 1.05, 4);
+  // 腰侧皮包具有独立厚度，翻盖仅覆盖正面，不随腿部拉伸。
+  hull(1, 2.7, -7.1, [[2.2, 2.1, 1.6], [-1.8, 1.8, 1.5]], 4);
+  frontDetail(1, 4.735, -7.1, 1, 1.6, 1.2, 10, 0, .075);
+  frontDetail(1, 4.69, -7.1, .4, .65, .9, 6, 0, .075);
+  hull(4, 0, 0, [[1.2, 2.2, 2.4], [-1.9, 2.4, 2.5]], 3);
+  hull(3, -.6, 0, [[5.0, 3.1, 3.8], [3.2, 4.7, 5.8]], 9);
+  plateDetail(3, 6.6, chestOutline, .65, -3.4, 1.5, 1.1, 1.1, 6);
+  // 下颌、颧骨、额头分层；肤色从颈部连续连接到帽檐，不再悬空。
+  hull(5, 0, 0, [[5.7, 5.1, 5.1], [4.4, 5.7, 5.6], [-.3, 5.6, 5.3], [-2.1, 3.8, 4.0]], 3);
   for (var side = -1; side <= 1; side += 2) {
-    var m = 5 * 12, start = vertices.length;
-    for (var j = 0; j < 4; j++) vertex(6.02, side * 3 + (j & 1 ? 1.2 : -1.2),
-      bind[m + 11] + .9 + (j & 2 ? .55 : -.55), 5);
-    quad(start, start + 1, start + 3, start + 2, 7);
+    frontDetail(5, 5.687, side * 2.25, 2.5, 1.5, .65, 7, 0, .1 / 4.7);
+    frontDetail(5, 5.71, side * 2.25, 3.6, 1.6, .4, 8, 0, .1 / 4.7);
+    box(5, -.5, side * 5.3, 2.35, 2.1, 1.15, 2.1, 12);
+    // 侧鬓为收尖的立体棱片，后侧头发在八方向都保留棕色轮廓。
+    var lock = side > 0 ? [[4.5, .5], [5.8, 2.8], [6, 5.8], [3.9, 5.8]] :
+      [[-5.8, 2.8], [-4.5, .5], [-3.9, 5.8], [-6, 5.8]];
+    plate(5, -.2, lock, 5.8, 8, .1);
   }
+  // 鼻梁突出于面部，正面口线只占一条深肤色面。
+  plate(5, 5.7, [[-.6, .4], [.6, .4], [.45, 2.2], [-.45, 2.2]], .15, 3, .8);
+  frontDetail(5, 5.63, 0, -.05, 1.6, .3, 12, 0, .1 / 4.7);
+  // 帽檐前伸，帽冠收顶且略向后倾；不再使用两块叠放的方盒。
+  hull(5, .2, 0, [[6.4, 7.2, 6.8], [5.5, 7.4, 6.8]], 2);
+  hull(5, -1.1, 0, [[9.9, 4.7, 4.8, -.5], [8.0, 6.4, 6.1], [6.2, 6.3, 6.0]], 1);
+  frontDetail(5, 5.258, 0, 6.8, 6.1, .7, 4, 0, .1 / 1.8);
+  plate(5, 5.42, [[-3.7, 6.5], [-2.4, 6.5], [-2.2, 7.3], [-3.0, 8], [-3.8, 7.3]], .2, 6, .12);
+  // 前额斜刘海从帽檐下伸出，色块本身也有厚度。
+  plate(5, 5.82, [[-4.8, 3.8], [-2.5, 4.9], [-1.8, 5.7], [-4.8, 5.7]], .7, 8, .1);
+  plate(5, 5.84, [[.8, 4.2], [3.7, 4.9], [4.8, 5.7], [1.0, 5.7]], .7, 14, .1);
   for (side = 0; side < 2; side++) {
     var sign = side === 0 ? 1 : -1, upper = side === 0 ? 7 : 11;
     var fore = upper + 1, hand = upper + 2, thigh = side === 0 ? 14 : 17, shin = thigh + 1;
-    box(upper - 1, 0, sign * 2.1, -.1, 8.5, 5.8, 4.3, 0);
-    tube(sign * 9.5, [[22.1, 1.9, 2, upper, upper, 1], [18, 1.7, 1.7, upper, fore, .8],
-      [17, 1.9, 1.8, upper, fore, .5], [16, 1.6, 1.6, upper, fore, .2],
-      [12.8, 1.4, 1.4, fore, hand, .5]], 1);
-    box(hand, .2, 0, -.4, 3.7, 3.8, 3, 4);
+    hull(upper - 1, 0, sign * 2.1, [[2.3, 3.3, 2.2], [.8, 4.5, 3.1], [-1.8, 4.1, 3.1]], 0);
+    frontDetail(upper - 1, 4.433, sign * 2.1, .2, 3.2, .65, 6, 0, .4 / 2.6);
+    tube(sign * 9.5, [[22.1, 2.3, 2.4, upper, upper, 1], [18, 1.9, 1.9, upper, fore, .8],
+      [17, 2, 2, upper, fore, .5], [16, 1.7, 1.8, upper, fore, .2],
+      [12.8, 1.5, 1.6, fore, hand, .5]], 1);
+    hull(hand, 0, 0, [[2.2, 1.8, 1.9], [1.1, 1.9, 2]], 11);
+    hull(hand, .3, 0, [[1.0, 1.9, 2.0], [-2.1, 1.5, 1.65]], 4);
+    var bracerOutline = [[-1.5, -3.3], [1.5, -3.3], [1.6, -.5], [-1.6, -.5]];
+    plate(fore, 1.88, bracerOutline, .5, 10, .3);
+    plateDetail(fore, 1.88, bracerOutline, .3, 0, -2.75, .7, .45, 6);
     tube(sign * 5, [[12.4, 2.6, 2.7, thigh, thigh, 1], [8, 2.3, 2.4, thigh, shin, .8],
       [7, 2.5, 2.5, thigh, shin, .5], [6, 2.2, 2.2, thigh, shin, .2],
-      [1.7, 1.9, 2, shin, shin, 1]], 1);
-    box(thigh + 2, 1.3, 0, .5, 8.2, 5.3, 3, 4);
+      [1.7, 1.9, 2, shin, shin, 1]], 2);
+    plate(shin, 2.5, [[-1.9, -1.7], [1.9, -1.7], [2.3, -.2], [1.6, 1.4], [-1.6, 1.4], [-2.3, -.2]], .5, 0, .4);
+    hull(shin, 0, 0, [[-1.6, 2.25, 2.3], [-4.6, 1.95, 2.15]], 4);
+    hull(thigh + 2, 1.3, 0, [[1.8, 3.3, 2.25, -.2], [.35, 4.2, 2.55], [-.8, 4.1, 2.5]], 4);
+    hull(thigh + 2, 1.3, 0, [[-.7, 4.25, 2.65], [-1.2, 4.2, 2.6]], 10);
+    frontDetail(thigh + 2, 5.465, 0, -.35, 2.6, .4, 6, 0, .1 / 1.15);
   }
-  // 高精度像素下可辨识的黄铜扣、护甲接缝、帽带和靴头，沿用原有材质。
-  frontDetail(3, 7.02, 0, 1.1, 2.6, 2.2, 6);
-  frontDetail(3, 7.02, -4.4, -.7, .55, 5.2, 1);
-  frontDetail(3, 7.02, 4.4, -.7, .55, 5.2, 1);
-  frontDetail(1, 6.3, 0, 3, 2.7, 1.4, 6);
-  frontDetail(5, 5.84, 0, 6.5, 10.8, .65, 4);
-  frontDetail(5, 5.9, 0, 6.5, 1.3, 1.1, 6);
-  frontDetail(16, 5.45, 0, .55, 4.2, 1.1, 1);
-  frontDetail(19, 5.45, 0, .55, 4.2, 1.1, 1);
+  plateDetail(3, 6.6, chestOutline, .65, 0, -2.3, .6, 2.6, 10);
+  plateDetail(3, 6.6, chestOutline, .65, -2.7, 1.2, .6, .6, 6);
+  plateDetail(3, 6.6, chestOutline, .65, 2.7, 1.2, .6, .6, 6);
   // 剑的几何保持在手骨子级网格末尾，渲染层可按攻击状态整段显隐。
   weaponTriangleStart = materials.length;
   box(20, 0, 0, 0, 5.8, 2.6, 2.6, 4);
-  box(20, 3.8, 0, 0, 2, 8.2, 2.4, 6);
-  box(20, 13.8, 0, 0, 18, 2.7, 2.1, 5);
-  var tip = vertex(bind[20 * 12 + 3] + 25, bind[20 * 12 + 7], bind[20 * 12 + 11], 20);
-  var ring = vertices.length;
-  vertex(bind[20 * 12 + 3] + 22.8, -1.35 + bind[20 * 12 + 7], bind[20 * 12 + 11], 20);
-  vertex(bind[20 * 12 + 3] + 22.8, bind[20 * 12 + 7], bind[20 * 12 + 11] + 1.05, 20);
-  vertex(bind[20 * 12 + 3] + 22.8, 1.35 + bind[20 * 12 + 7], bind[20 * 12 + 11], 20);
-  vertex(bind[20 * 12 + 3] + 22.8, bind[20 * 12 + 7], bind[20 * 12 + 11] - 1.05, 20);
-  for (j = 0; j < 4; j++) triangle(ring + j, tip, ring + (j + 1) % 4, 5);
+  box(20, -3.1, 0, 0, 1.3, 3.2, 3.2, 6);
+  hull(20, 3.8, 0, [[1.15, .65, 3.6], [.3, 1.05, 4.7], [-1.1, .7, 3.6]], 6);
+  // 菱形剑身截面让中脊与刃口由真实几何受光；尖端与剑身共用末端环。
+  var blade = vertices.length, bladeRings = [[4.8, 1.45, .85], [19.5, 1.2, .65], [22.8, .8, .45]];
+  for (var j = 0; j < bladeRings.length; j++) {
+    var br = bladeRings[j];
+    localVertex(20, br[0], -br[1], 0); localVertex(20, br[0], 0, -br[2]);
+    localVertex(20, br[0], br[1], 0); localVertex(20, br[0], 0, br[2]);
+    if (j) for (var k = 0; k < 4; k++) {
+      var a = blade + (j - 1) * 4 + k, b = blade + (j - 1) * 4 + (k + 1) % 4;
+      quad(a, b, b + 4, a + 4, k % 2 ? 13 : 5);
+    }
+  }
+  quad(blade + 3, blade + 2, blade + 1, blade, 5);
+  var tip = localVertex(20, 25, 0, 0), ring = blade + 8;
+  for (j = 0; j < 4; j++) triangle(ring + j, ring + (j + 1) % 4, tip, j % 2 ? 13 : 5);
   weaponTriangleEnd = materials.length;
 
   // 两份局部坐标就是 inverseBind * bindVertex；运行期只做两次刚体变换加权。

@@ -131,7 +131,7 @@
     row(false, '[单位] physics.js 未加载', '需要 ../js/physics.js');
   }
 
-  /* ---------- 1f. 场景照明：玩家不再携带隐形光源或距离明暗遮罩 ---------- */
+  /* ---------- 1f. 场景照明：微弱局部可见度随角色移动 ---------- */
   if (G.Lights) {
     var gloomWorld = G.World.generate(20261117, 1);
     var gloomPlayer = G.createPlayer(gloomWorld.spawn.x, gloomWorld.spawn.y);
@@ -142,12 +142,12 @@
     G.Lights.frame(gloomGame, gloomPlayer.x, gloomPlayer.y);
 
     var lamp = G.Lights.playerLight();
-    row(G.Lights.gloomOn() === false, '进关卡后不启用玩家距离暗圈', '');
+    row(G.Lights.gloomOn() === true, '进关卡后启用玩家局部可见范围', '');
     row(lamp === null, '角色没有隐形提灯光源', lamp ? '意外生成提灯' : '无提灯');
     row(G.Lights.count() > 0 && G.Lights.activeCount() > 0,
       '场景灯具继续参与照明', 'lights=' + G.Lights.activeCount());
     var deep = G.Lights.gloomAt(gloomPlayer.x + 900, gloomPlayer.y);
-    row(deep === 1, '远处不因离开玩家而额外压暗',
+    row(deep <= .003, '无光处在玩家范围之外降至近黑',
       'deep=' + deep.toFixed(3));
 
     // 移动和跳跃都不能创建随身光源。
@@ -155,8 +155,8 @@
     gloomPlayer.z = 12;
     G.Lights.frame(gloomGame, gloomPlayer.x, gloomPlayer.y);
     var lamp2 = G.Lights.playerLight();
-    row(lamp2 === null && !G.Lights.gloomOn(),
-      '移动或跳跃后仍没有随身亮圈', lamp2 ? '意外生成提灯' : '无提灯');
+    row(lamp2 === null && G.Lights.gloomOn() && G.Lights.gloomAt(gloomPlayer.x, gloomPlayer.y) === 1,
+      '移动和跳跃后可见范围跟随角色且不生成点光源', lamp2 ? '意外生成提灯' : '无提灯');
     G.Lights.reset();
   }
 

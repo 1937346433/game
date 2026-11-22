@@ -477,10 +477,8 @@
       P.box(x, y + 3, zBase - 9, 3, 7, 12, 0, 62, 44, 34, 1.1);
 
       var pulse = 1 + flick * 0.12;
-      P.billboardQuad(x, y + 4, zBase + 6, 30 * pulse, 74, 38, 14, 0.085, 2);
-      P.billboardQuad(x, y + 4, zBase + 6, 21 * pulse, 96, 50, 18, 0.11, 2);
-      P.billboardQuad(x, y + 4, zBase + 6, 13 * pulse, 128, 74, 28, 0.15, 2);
-      P.billboardQuad(x, y + 4, zBase + 6, 7 * pulse, 172, 116, 54, 0.20, 2);
+      if (P.lightHalo) P.lightHalo(x, y + 4, zBase + 8, 32 * pulse,
+        244, 169, 79, .48 + flick * .04, 4, 1.16);
     }
   }
 

@@ -492,10 +492,10 @@
           s.cr * 1.1, s.cg * 1.08, s.cb * 1.12, 1.24);
         P.box(p.x, p.y, s.h, s.sx * 0.8, s.sy * 0.8, 6, steleYaw,
           s.cr * 1.1, s.cg * 1.08, s.cb * 1.12, 1.24);
-        // 碑面上的刻痕：加法广告牌，和剧情符文同一套语言
+        // 碑面微光贴在刻痕表面，共用连续衰减，避免方形泛光。
         var pulse = 0.7 + Math.sin(time * 1.3) * 0.3;
-        P.billboardQuad(p.x, p.y, s.h * 0.62, 11, 118, 176, 168, 0.05 * pulse, 2);
-        P.billboardQuad(p.x, p.y, s.h * 0.62, 6, 168, 216, 208, 0.09 * pulse, 2);
+        if (P.lightHalo) P.lightHalo(p.x - Math.sin(steleYaw) * s.sy * .54,
+          p.y + Math.cos(steleYaw) * s.sy * .54, s.h * .62, 13, 154, 211, 196, .20 * pulse, 1);
         break;
       }
       case 'door': {
@@ -557,9 +557,12 @@
           lampOn ? 236 : 68, lampOn ? 206 : 66, lampOn ? 150 : 59, 1.2);
         P.emissive(false);
         if (lampOn) {
-          // 灯自带的暖光：先画光晕再画灯头，底色才压得住
-          P.billboardQuad(p.x, p.y, s.h + 9, 46, 168, 118, 52, 0.14 + Math.sin(time * 2.1) * 0.02, 2);
-          P.billboardQuad(p.x, p.y, s.h + 9, 24, 236, 196, 128, 0.20, 2);
+          // Deferred radial diffusion uses the complete scene depth, so nearby
+          // furniture can occlude the lamp even when drawn later in this pass.
+          // Place the emission on the visible glass pane, not inside the box:
+          // its opaque cap should not punch a black hole through the glow core.
+          if (P.lightHalo) P.lightHalo(p.x, p.y + s.sy * .56, s.h + 9, 46, 242, 193, 112,
+            .56 + Math.sin(time * 2.1) * .025, 1.2);
         }
         break;
       }

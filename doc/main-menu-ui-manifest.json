@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "game": "深渊回响",
-  "status": "background_emblem_particles_integrated",
-  "description": "主菜单素材清单；BG-01 背景、BG-03 灯尘和 BR-02 提灯徽记已使用用户原图接入主菜单，其余图片仍为计划条目；提示词见 main-menu-ui-prompts.md。",
+  "status": "background_emblem_particles_buttons_integrated",
+  "description": "主菜单素材清单；BG-01 背景、BG-03 灯尘、BR-02 提灯徽记、BT-01 播放按钮与 BT-02 设置按钮已使用用户原图接入主菜单，其余图片仍为计划条目；提示词见 main-menu-ui-prompts.md。",
   "prompt_document": "main-menu-ui-prompts.md",
   "planned_output_root": "project/frontend/assets/ui/main-menu",
   "design_viewport": [1920, 1080],
@@ -30,8 +30,8 @@
     "opaque_strip": "填充纹理本体不透明；使用运行时遮罩裁切"
   },
   "families": {
-    "primary": {"source_px": [768, 160], "display_px": [384, 80], "slice_px": {"left": 64, "top": 40, "right": 64, "bottom": 40}},
-    "standard": {"source_px": [768, 128], "display_px": [384, 64], "slice_px": {"left": 64, "top": 32, "right": 64, "bottom": 32}},
+    "primary": {"source_px": [1672, 941], "display_max_px": [225, 66.375], "runtime_crop_xywh": [36, 222, 1600, 472], "slice_px": null, "planned_source_px": [768, 160], "planned_display_px": [384, 80]},
+    "standard": {"source_px": [1672, 941], "display_max_px": [225, 74.26], "runtime_crop_xywh": [24, 168, 1624, 536], "slice_px": null, "planned_source_px": [768, 128], "planned_display_px": [384, 64]},
     "utility": {"source_px": [96, 96], "display_px": [48, 48], "slice_px": null}
   },
   "assets": [
@@ -42,8 +42,8 @@
     {"id": "BR-02", "file": "branding/logo_emblem.png", "source_px": [1672, 941], "aspect": "1672:941", "planned_source_px": [512, 512], "planned_aspect": "1:1", "format": "PNG RGBA", "alpha": "transparent_art", "status": "integrated", "origin": "user_supplied_image", "runtime_viewbox": [384, 8, 904, 904], "display": "responsive_above_buttons_or_beside_buttons_in_short_viewports", "animation": {"type": "alpha_masked_svg_irregular_golden_sweep", "period_seconds": 8, "active_seconds": 1.84, "scale": "svg_user_space", "reduced_motion": "disabled"}},
     {"id": "BR-03", "file": "branding/frame_subtitle.png", "source_px": [1024, 160], "aspect": "32:5", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "content_bounds_px": [160, 44, 864, 116]},
     {"id": "BR-04", "file": "branding/ornament_divider.png", "source_px": [1024, 64], "aspect": "16:1", "format": "PNG RGBA", "alpha": "transparent_art"},
-    {"id": "BT-01", "file": "buttons/button_primary_normal.png", "source_px": [768, 160], "aspect": "24:5", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "primary", "state": "normal"},
-    {"id": "BT-02", "file": "buttons/button_standard_normal.png", "source_px": [768, 128], "aspect": "6:1", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "standard", "state": "normal"},
+    {"id": "BT-01", "file": "buttons/button_primary_normal.png", "source_px": [1672, 941], "aspect": "1672:941", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "primary", "state": "normal", "status": "integrated", "origin": "user_supplied_image", "source_filename": "sprite-cutter-keyed.png", "runtime_crop_xywh": [36, 222, 1600, 472], "runtime_fit": "css_background_crop_preserve_aspect", "runtime_targets": ["btn-story", "btn-start"], "embedded_icon": "play", "runtime_states": "css_brightness_transform_and_focus_outline"},
+    {"id": "BT-02", "file": "buttons/button_standard_normal.png", "source_px": [1672, 941], "aspect": "1672:941", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "standard", "state": "normal", "status": "integrated", "origin": "user_supplied_image", "source_filename": "主菜单设置.png", "runtime_crop_xywh": [24, 168, 1624, 536], "runtime_fit": "css_background_crop_preserve_aspect", "runtime_targets": ["btn-settings"], "embedded_icon": "gear", "runtime_states": "css_brightness_transform_and_focus_outline"},
     {"id": "BT-03", "file": "buttons/button_utility_normal.png", "source_px": [96, 96], "aspect": "1:1", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "utility", "state": "normal"},
     {"id": "ST-01", "file": "buttons/button_primary_hover.png", "source_px": [768, 160], "aspect": "24:5", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "primary", "state": "hover", "edit_reference": "buttons/button_primary_normal.png"},
     {"id": "ST-02", "file": "buttons/button_primary_selected.png", "source_px": [768, 160], "aspect": "24:5", "format": "PNG RGBA", "alpha": "opaque_face_transparent_exterior", "family": "primary", "state": "selected", "edit_reference": "buttons/button_primary_normal.png"},
@@ -95,6 +95,8 @@
     "SVG 需要人工矢量重绘或可靠字体排版，不能直接把生成的位图改后缀。",
     "尺寸是最终导出目标；模型不支持时按相近比例生成并后期裁切整理。",
     "art_bounds_px 和 content_bounds_px 均采用 [left, top, right, bottom]。",
-    "未写 optional 的条目默认纳入完整套装；BG-01、BG-03、BR-02 已接入，其余资源目前为设计条目。"
+    "runtime_crop_xywh 使用 [x, y, width, height]，只在显示时裁去原图透明留白；按钮图标已包含在原图中，文字独立排版。",
+    "BT-01、BT-02 当前状态反馈由 CSS 实现；ST-01 至 ST-09 仍为可选的后续状态图设计。",
+    "未写 optional 的条目默认纳入完整套装；BG-01、BG-03、BR-02、BT-01、BT-02 已接入，其余资源目前为设计条目。"
   ]
 }

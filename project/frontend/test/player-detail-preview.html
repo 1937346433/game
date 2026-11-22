@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>玩家模型精修 · 深渊回响</title>
+<style>
+:root{color-scheme:dark;font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#e8e4cc;background:#101a17}
+*{box-sizing:border-box}body{margin:0;padding:26px 34px;background:radial-gradient(ellipse at 50% 0,#2c3d30,transparent 65%)}
+main{max-width:1440px;margin:auto}header{display:flex;align-items:end;justify-content:space-between;gap:25px;margin-bottom:18px}
+h1{font-size:27px;margin:3px 0 6px;letter-spacing:.08em}.eyebrow{color:#d1b77d;font-size:11px;letter-spacing:.18em}p{margin:0;color:#aebda9;font-size:12px;line-height:1.7}
+.badge{font-size:12px;border:1px solid #9f8e5b;padding:8px 12px;color:#dfc992;white-space:nowrap}.hero{display:grid;grid-template-columns:1.9fr 1fr;gap:14px}
+.card{background:#16241f;border:1px solid #62765b77;padding:10px;min-width:0}.card h2{font-size:13px;letter-spacing:.09em;margin:1px 0 9px;color:#dfd4ac}
+canvas{display:block;width:100%;image-rendering:pixelated;background:#0b1511}.scene{aspect-ratio:16/9}.close{aspect-ratio:1/1}
+.hero .card{display:flex;flex-direction:column}.hero .card canvas{min-height:0;flex:1;object-fit:contain;max-height:336px}.hero .card p{margin-top:8px}
+.section{display:flex;justify-content:space-between;align-items:center;margin:21px 0 10px}.section h2{margin:0;font-size:15px;letter-spacing:.09em}
+.directions{display:grid;grid-template-columns:repeat(8,1fr);gap:9px}.actions{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.sample{padding:6px;background:#15231d;border:1px solid #4c5e4d}.sample h3{font-size:11px;font-weight:500;margin:6px 3px 2px;color:#cad2b8}.sample canvas{aspect-ratio:6/5}
+.status{border-top:1px solid #63745188;padding-top:12px;margin-top:17px;color:#a9bba7;font-size:11px}.engine{position:absolute;width:960px;height:540px;left:-10000px;top:0;border:0;pointer-events:none}
+@media(max-width:900px){body{padding:18px}.hero{grid-template-columns:1.6fr 1fr}.directions{grid-template-columns:repeat(4,1fr)}.actions{grid-template-columns:repeat(3,1fr)}.badge{display:none}}
+</style>
+</head>
+<body><main>
+<header><div><div class="eyebrow">ABYSS ECHOES · CHARACTER STUDY</div><h1>玩家模型精修</h1><p>灰蓝外套与软帽 · 暖灰护甲 · 黄铜扣件 · 皮革靴 · 褪色红披风</p></div><div class="badge" id="stats">正在加载游戏模型</div></header>
+<div class="hero"><article class="card"><h2>旧宅门厅 · 实机画面</h2><canvas id="scene" class="scene" width="960" height="540"></canvas><p>正式地图、固定灯光与游戏透视；保持原有角色尺寸和碰撞范围。</p></article><article class="card"><h2>角色局部 · 最近邻放大</h2><canvas id="close" class="close" width="384" height="320"></canvas><p>从生产渲染帧直接裁取，保留真实像素与场景光照。</p></article></div>
+<div class="section"><h2>八方向轮廓</h2><p>同一骨骼与材质 · 统一固定灯光</p></div><div id="directions" class="directions"></div>
+<div class="section"><h2>动作与装备跟随</h2><p>待机 / 行走 / 奔跑 / 攻击 / 短跳</p></div><div id="actions" class="actions"></div>
+<div class="status" id="status">正在生成真实渲染预览…</div>
+</main><iframe id="engine" class="engine" title="用于生成预览的正式游戏实例" aria-hidden="true" tabindex="-1"></iframe>
+<script>
+(function(){
+  'use strict';
+  var frame=document.getElementById('engine'),snapshots=[],G,game;
+  function canvasCard(host,label){var article=document.createElement('article');article.className='sample';var canvas=document.createElement('canvas');canvas.width=240;canvas.height=200;article.appendChild(canvas);var title=document.createElement('h3');title.textContent=label;article.appendChild(title);document.getElementById(host).appendChild(article);return canvas;}
+  function crop(canvas){
+    var p=game.player,point=G.Render3D.project(p.x,p.y,19+(p.z||0)*.35),scale=game.canvas.width/G.Render3D.SW;
+    var width=96*scale,height=width*5/6,ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(game.canvas,point.x*scale-width/2,point.y*scale-height/2,width,height,0,0,canvas.width,canvas.height);
+  }
+  function checksum(canvas){var data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,h=2166136261;for(var i=0;i<data.length;i+=4)h=Math.imul(h^data[i]^data[i+1]<<8^data[i+2]<<16,16777619);return h>>>0;}
+  function pose(yaw,action){
+    var p=game.player;G.PlayerRig.reset();if(G.Cape)G.Cape.reset();
+    p.x=9.5*32;p.y=10.5*32;p.dirX=Math.cos(yaw);p.dirY=Math.sin(yaw);p.hurtFlash=0;p.invuln=0;p.justLanded=false;p.landImpact=0;
+    p.vx=p.vy=0;p.z=0;p.grounded=true;p.attacking=0;p.walkPhase=0;
+    var speed=action==='walk'?140:action==='run'?200:0;p.vx=Math.cos(yaw)*speed;p.vy=Math.sin(yaw)*speed;
+    if(action==='attack')p.attacking=.10;
+    if(action==='jump'){p.grounded=false;p.z=11;p.vx=Math.cos(yaw)*140;p.vy=Math.sin(yaw)*140;}
+    for(var i=0;i<42;i++){game.time=3+i/60;if(speed)p.walkPhase=i*(action==='run'?.27:.19);G.PlayerRig.update(game,1/60);if(G.Cape)G.Cape.update(game,1/60);}
+    G.Render3D.snap(p.x,p.y);game.render(1/60);
+    var mesh=G.PlayerRig.sample(p);if(!mesh.positions.every(Number.isFinite))throw new Error('非有限角色顶点');
+    return {action:action,yaw:yaw,weaponVisible:mesh.weaponVisible,triangles:G.Render3D.stats().tris};
+  }
+  function setupStudy(){
+    var def=frame.contentWindow.JSON.parse(JSON.stringify({name:'角色采样室',seed:7301,light:1,showExit:false,spawn:[9,10],
+      tiles:Array.from({length:18},function(_,y){return y===0||y===17?'####################':'#AAAAAAAAAAAAAAAAAA#';}),
+      props:[{kind:'lamp',at:[6,8],lit:true},{kind:'lamp',at:[12,10],lit:true}]}));
+    G.Map.define('preview.player',def,true);if(!game.loadMap('preview.player',{fullHp:true}))throw new Error(G.Map.errors().join(';'));
+    G.Story.clear();game.mode=null;game.state='playing';game.enemies=[];game.bullets=[];game.pickups=[];G.Camera.shake=0;G.Lights.reset();G.Render3D.setQuality('fine');game.resize();
+  }
+  function setupHall(){
+    G.Story.clear();game.startStory('ch1.hall');G.Story.clear();game.enemies=[];game.bullets=[];game.pickups=[];game.state='playing';
+    game.player.x=9.5*32;game.player.y=10.7*32;game.player.dirX=1;game.player.dirY=1;game.player.attacking=0;game.player.z=0;game.player.grounded=true;
+    G.Render3D.setQuality('fine');game.resize();G.Render3D.snap(game.player.x,game.player.y);G.Camera.shake=0;G.PlayerRig.reset();if(G.Cape)G.Cape.reset();
+    for(var i=0;i<30;i++){game.time=3+i/60;G.PlayerRig.update(game,1/60);if(G.Cape)G.Cape.update(game,1/60);game.render(1/60);}
+  }
+  function render(){
+    G=frame.contentWindow.G;game=G.Game;setupHall();
+    var capture={hall:[game.player.x,game.player.y],direction:[game.player.dirX,game.player.dirY],sourceCanvas:[game.canvas.width,game.canvas.height],internalSize:[G.Render3D.SW,G.Render3D.SH],cropNative:[96,80]};
+    var scene=document.getElementById('scene');scene.getContext('2d').imageSmoothingEnabled=false;scene.getContext('2d').drawImage(game.canvas,0,0,960,540);crop(document.getElementById('close'));
+    setupStudy();
+    var directions=['东','东南','南','西南','西','西北','北','东北'];
+    for(var i=0;i<8;i++){var canvas=canvasCard('directions',directions[i]),result=pose(i*Math.PI/4,'idle');crop(canvas);result.checksum=checksum(canvas);snapshots.push(result);}
+    [['idle','待机'],['walk','行走'],['run','奔跑'],['attack','攻击'],['jump','短跳']].forEach(function(action){var canvas=canvasCard('actions',action[1]),result=pose(Math.PI/4,action[0]);crop(canvas);result.checksum=checksum(canvas);snapshots.push(result);});
+    var stats=G.PlayerRig.stats();document.getElementById('stats').textContent=stats.vertices+' 顶点 · '+stats.triangles+' 三角形 · '+stats.bones+' 骨骼';
+    document.getElementById('status').textContent='生产模型与生产软件光栅渲染器 · fine 640 × 360 · 固定场景光照 · 所有方向和动作均由真实骨骼驱动';
+    window.playerDetail={game:game,G:G,snapshots:snapshots,pose:pose,setupHall:setupHall,stats:stats,capture:capture};document.body.dataset.ready='true';
+  }
+  fetch('../index.html').then(function(response){if(!response.ok)throw new Error('无法载入游戏');return response.text();}).then(function(source){
+    var freeze='<script>window.requestAnimationFrame=function(){return 0;};<'+'/script>';
+    source=source.replace('<head>','<head><base href="../">'+freeze);
+    frame.addEventListener('load',function(){var tries=0;function boot(){if(!frame.contentWindow.G||!frame.contentWindow.G.Game||!frame.contentWindow.G.Game.canvas){if(tries++<100)return setTimeout(boot,50);return fail(new Error('游戏初始化超时'));}try{render();}catch(error){fail(error);}}boot();},{once:true});frame.srcdoc=source;
+  }).catch(fail);
+  function fail(error){document.body.dataset.error=error.message;document.getElementById('status').textContent=error.stack||error.message;console.error(error);}
+})();
+</script></body></html>

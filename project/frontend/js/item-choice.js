@@ -162,7 +162,8 @@
     var label = document.createElement('span'); label.textContent = '本次可用道具';
     var count = document.createElement('span'); count.id = 'choice-count'; count.className = 'choice-count'; header.append(label, count);
     var hint = $('inventory-space'); hint.id = 'choice-hint'; hint.setAttribute('role', 'status'); hint.setAttribute('aria-live', 'polite');
-    root.querySelector('.inventory-pack-foot > :last-child').textContent = '选择后确认';
+    hint.className = 'choice-status'; root.querySelector('.inventory-frame').appendChild(hint);
+    root.querySelector('.inventory-pack-foot').remove();
     root.querySelector('.inventory-foot').remove();
     var actions = document.createElement('div'); actions.className = 'choice-buttons';
     [['clear', '清除选择', 'choice-clear', clearChoice], ['cancel', '取消返回', 'choice-button', cancel], ['confirm', '确认使用', 'choice-button', confirm]].forEach(function (spec) {

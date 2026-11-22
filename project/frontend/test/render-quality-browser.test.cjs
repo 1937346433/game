@@ -10,11 +10,13 @@ const delay = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const blood = process.argv.includes('--blood');
 const wall = process.argv.includes('--wall');
 const decor = process.argv.includes('--decor');
-const output = path.resolve(__dirname,'../../../.tmp-verify/',decor?'scene-decor':wall?'wall-realism':blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
+const glow = process.argv.includes('--glow');
+const gloom = process.argv.includes('--gloom');
+const output = path.resolve(__dirname,'../../../.tmp-verify/',gloom?'indoor-darkness':glow?'light-glow':decor?'scene-decor':wall?'wall-realism':blood?'blood-detail':process.argv.includes('--floor')?'floor-detail':'render-resolution');
 const baseline = process.argv.includes('--baseline');
 const quality = (process.argv.find(arg=>arg.startsWith('--quality='))||'--quality=auto').split('=')[1];
 async function main() {
-  const baselineFiles=decor?['render3d.js','views/props.js','map-data.js','world.js']:['render3d.js','player-rig.js','views/scene.js','views/props.js','views/entities.js'];
+  const baselineFiles=gloom?['lights.js','render3d.js','views/effects.js']:decor?['render3d.js','views/props.js','map-data.js','world.js']:['render3d.js','player-rig.js','views/scene.js','views/props.js','views/entities.js'];
   if(process.argv.includes('--capture-baseline')) {
     for(const name of baselineFiles){
       const target=path.join(output,'baseline-code',name);fs.mkdirSync(path.dirname(target),{recursive:true});
@@ -70,7 +72,7 @@ async function main() {
       G.Game.startStory('shadow.study');G.Game.time=3;G.Game.enemies=[];G.Game.resize();
       window.renderFrames=(n)=>{for(let i=0;i<n;i++)G.Game.render(1/60);}; renderFrames(30);`);
     fs.mkdirSync(output,{recursive:true});
-    const results={version:baseline?(wall||decor?'baseline-'+quality:'baseline'):quality,scenes:[]};
+    const results={version:baseline?(wall||decor||glow||gloom?'baseline-'+quality:'baseline'):quality,scenes:[]};
     for(const scene of (process.argv.includes('--validate-only')?[]:decor?['hall-entry','hall-library','hall-study','cellar-entry','cellar-altar','dungeon']:['normal','low-light','multiple-lights','hall','dungeon'])) {
       await evaluate(`if(G.Render3D.setQuality)G.Render3D.setQuality(${JSON.stringify(quality)})`);
       if(scene==='dungeon') await evaluate('G.Game.startRun();G.Game.seedBase=1701;G.Game.loadFloor(3);G.Story.clear();G.Input.clear();');
@@ -107,9 +109,11 @@ async function main() {
       const firstFrameMs=await evaluate('G.Game.time=3;(()=>{const t=performance.now();G.Game.render(1/60);return +(performance.now()-t).toFixed(2)})()');
       await evaluate('renderFrames(360)');
       assert.deepEqual(await evaluate('G.Map.errors()'),[]);
-      assert.equal(await evaluate('G.Lights.playerLight()===null&&!G.Lights.gloomOn()'),true);
+      assert.equal(await evaluate('G.Lights.playerLight()===null'),true);
+      if(!baseline)assert.equal(await evaluate('G.Lights.gloomOn()'),true);
       const metrics=await evaluate(`(()=>{const times=[];for(let i=0;i<120;i++){const t=performance.now();G.Game.render(1/60);times.push(performance.now()-t);}times.sort((a,b)=>a-b);
         return {medianMs:+times[60].toFixed(2),p95Ms:+times[114].toFixed(2),triangles:G.Render3D.stats().tris,lights:G.Lights.activeCount(),
+          halos:G.Render3D.stats().haloDrawn,haloSamples:G.Render3D.stats().haloSamples,haloBufferBytes:G.Render3D.stats().haloBufferBytes,
           blood:G.Blood?G.Blood.stats():null,bloodPixels:G.Render3D.stats().bloodPixels,bloodSamples:G.Render3D.stats().bloodSamples,
           quality:G.Render3D.quality?G.Render3D.quality():{width:G.Render3D.SW,height:G.Render3D.SH}};})()`);
       const shot=await command('Page.captureScreenshot',{format:'png'});
@@ -119,6 +123,12 @@ async function main() {
         assert.ok(metrics.quality.width>=384&&metrics.quality.width<=640);
         assert.ok(metrics.quality.bufferBytes<13*1024*1024);
         assert.equal(await evaluate('G.Game.ctx.imageSmoothingEnabled'),false);
+        if(glow){
+          assert.ok(metrics.halos>=0&&metrics.halos<=64,'bounded light halos: '+scene);
+          if(['normal','low-light','multiple-lights'].includes(scene)) assert.ok(metrics.halos>0,'scene lights remain visible beyond the player area: '+scene);
+          assert.ok(metrics.haloSamples<=64*Math.PI*97*97,'bounded halo sampling: '+scene);
+          assert.ok(metrics.haloBufferBytes<=940000,'fixed halo buffer: '+scene);
+        }
         if(blood) {
           assert.ok(metrics.blood.active>0&&metrics.blood.active<=48);
           assert.ok(metrics.blood.textureBytes<=129024);
@@ -130,7 +140,7 @@ async function main() {
     }
     assert.deepEqual(errors,[]);
     if(results.scenes.length)fs.writeFileSync(path.join(output,results.version+'.json'),JSON.stringify(results,null,2));
-    if((!baseline || wall) && !decor) {
+    if((!baseline || wall) && !decor && !glow && !gloom) {
       await evaluate(`G.Map.define('wall.detail.study',{name:'墙体细节验证',seed:2819,light:.72,spawn:[13,18],
         tiles:Array.from({length:26},(_,y)=>Array.from({length:26},(_,x)=>{
           if(x===0||y===0||x===25||y===25)return '#';

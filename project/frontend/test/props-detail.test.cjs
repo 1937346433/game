@@ -19,7 +19,7 @@ function runtime() {
     const recorder = { ...port, coverDrawing: () => ghost,
       emissive(on) { emissive = on; } };
     for (const name of ['box', 'localBox', 'localBar', 'octagonal', 'face', 'tri',
-      'billboardQuad', 'castShadow', 'shadowDisc']) {
+      'billboardQuad', 'lightHalo', 'castShadow', 'shadowDisc']) {
       recorder[name] = (...args) => calls.push({ name, args, emissive });
     }
     init(recorder);
@@ -58,11 +58,12 @@ test('switching the lamp off removes all emissive geometry and glow', () => {
   const r = runtime();
   const lit = r.draw(prop('lamp', { lit: true }));
   assert.ok(lit.some(call => call.emissive));
-  assert.ok(lit.some(call => call.name === 'billboardQuad'));
+  assert.ok(lit.some(call => call.name === 'lightHalo'));
+  assert.ok(lit.every(call => call.name !== 'billboardQuad'), 'lamp bloom is no longer a flat square');
   const unlit = r.draw(prop('lamp', { lit: false }));
   assert.ok(unlit.length > 0, 'the lamp frame remains visible');
   assert.ok(unlit.every(call => !call.emissive), 'the added wick must turn off with the old lamp head');
-  assert.ok(unlit.every(call => call.name !== 'billboardQuad'));
+  assert.ok(unlit.every(call => call.name !== 'billboardQuad' && call.name !== 'lightHalo'));
   assert.equal(r.emissive, false);
 });
 

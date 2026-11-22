@@ -155,6 +155,23 @@ test('discovery excludes distant and obstructed targets, but keeps the selected 
   assert.ok(r.calls.every(c => Math.abs(c[0] - 220) < 10));
 });
 
+test('unfocused interaction hints fade into room darkness while the selected key stays readable',()=>{
+  const r=hintRuntime();r.game.player={x:100,y:100};
+  r.game.markers=[marker('near',140),marker('edge',200),marker('dark',300),
+    {...marker('selected',220,true),y:180,focused:true}];
+  r.context.G.Lights={enabled:true,visibilityAt:x=>x<180?1:x<250?.15:.003};
+  r.settle();r.effects.drawInteractionHints(r.game);
+  const node=id=>r.nodes.find(n=>n.attributes['data-marker-id']===id);
+  assert.ok(Number(node('near').style.opacity)>.85);
+  assert.ok(Number(node('edge').style.opacity)<.15);
+  assert.equal(node('dark'),undefined,'dark rooms do not expose a remote interaction pin');
+  assert.ok(Number(node('selected').style.opacity)>.95,'the available E action remains readable');
+  r.context.G.Lights.visibilityAt=()=>.003;r.effects.drawInteractionHints(r.game);
+  assert.equal(r.nodes.length,1,'walking away removes all unfocused pins immediately');
+  r.context.G.Lights.visibilityAt=()=>1;r.effects.drawInteractionHints(r.game);
+  assert.ok(node('dark'),'a lit target reappears even when outside the player micro-light');
+});
+
 test('the focused interaction can replace nearby decorations when the marker pool is full', () => {
   const r = runtime(); r.game.markers = Array.from({length:32}, (_,i) => marker('near-'+i, i*100, true));
   r.settle();

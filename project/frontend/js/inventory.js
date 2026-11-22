@@ -22,16 +22,26 @@
     { id: 'flint', flag: 'ch1_打火石', name: '打火石', type: '工具', icon: 'flint',
       description: '边角磨得光滑的打火石，敲击时会迸出细小的火星。', note: '在储藏间的引火用品箱里找到。使用后仍可保留。' },
     { id: 'fire-charm', flag: 'ch1_引火符', name: '引火符', type: '消耗品', icon: 'talisman',
-      description: '一张写着朱红纹路的符纸。贴近灯芯后，会化作一簇微火。', note: '在储藏间的引火用品箱里找到。使用后消耗一张。' }
+      description: '一张写着朱红纹路的符纸。贴近灯芯后，会化作一簇微火。', note: '在储藏间的引火用品箱里找到。使用后消耗一张。' },
+    { id: 'bottled-fireflies', flag: 'ch1_瓶装萤火虫', name: '瓶装萤火虫', type: '消耗品', icon: 'firefly-bottle',
+      maxStack: 9, usable: true, effect: 'Fireflies', duration: 60,
+      activeMessage: '萤火虫仍在飞舞，暂不能重复使用。', useMessage: '已放出 5 只萤火虫，微光持续 60 秒。',
+      description: '打开瓶塞，5 只萤火虫会在身边约一格内飞舞，提供微弱黄绿光，持续 60 秒，最后 3 秒逐渐消散。',
+      note: '第一章储藏间的「萤火虫匣」首次调查可获得 3 瓶，不会重复补充。同类最多叠 9 瓶，占 1 格。每次消耗 1 瓶；效果存在期间不能重复使用。暂停、背包及对话时停止计时；切换地图、死亡或返回菜单时消散。' },
+    { id: 'bottled-flame', flag: 'ch1_瓶装火焰', name: '瓶装火焰', type: '消耗品', icon: 'flame-bottle',
+      maxStack: 5, usable: true, effect: 'BottledFlame', duration: 120,
+      activeMessage: '火球仍在燃烧，暂不能重复使用。', useMessage: '瓶中火焰已释放，随身照明持续 120 秒。',
+      description: '使用后打开瓶塞，立即释放一个燃烧的小火球。火球悬浮在身旁右侧，随移动与跳跃同步跟随，照亮约 4.5 格内可照到的区域，持续 120 秒，最后 2 秒淡出。只提供照明，不造成伤害。',
+      note: '第一章地窖南侧的「封火匣」首次调查可获得 2 瓶，不会重复补充。同类最多叠 5 瓶，占 1 格；每次消耗 1 瓶。同类效果不能叠加，可与萤火虫共存。暂停、背包及对话冻结计时；切图、死亡、回菜单或读档时熄灭，已用瓶子不退回。' }
   ];
 
-  var COLS = 10, ROWS = 4;   // 格子数：横排的腰带式背包
-  var CAPACITY = 8;          // 携带上限按件计算，每件占一格
+  var COLS = 10, ROWS = 5;   // 格子数：横排的腰带式背包
+  var CAPACITY = 8;          // 携带上限按种类计算，同类堆叠占一格
 
   /* Shared 48x64 inventory portraits: dark contours, upper-left warm light,
      cool metal shadows and restrained wear. All surfaces use the same cached
      transparent bitmap; no downloads, animation, RNG or per-frame painting. */
-  var ICON_NAMES = ['key', 'pick', 'pry', 'match', 'flint', 'talisman'];
+  var ICON_NAMES = ['key', 'pick', 'pry', 'match', 'flint', 'talisman', 'firefly-bottle', 'flame-bottle'];
   var ART = {
     ink: '#252d29', shade: '#3b443c', steelDark: '#4e605b', steel: '#81948b',
     steelLight: '#b8c6b3', glint: '#e6dfbd', copperDark: '#644730', copper: '#a16e43',
@@ -168,6 +178,40 @@
       line(22,23,25,29,C.steelLight);line(31,16,35,24,C.steelLight);
       poly([8,29, 13,27, 10,32],C.glint);poly([30,44, 34,39, 32,45],C.paper);
       line(17,29,14,34,C.steelDark);line(25,12,22,16,C.steel);rect(14,43,2,1,C.steelLight);
+    } else if (name === 'flame-bottle') {
+      // 窄颈圆底琥珀瓶，以一团橙红火焰区别于宽肩绿色萤火虫瓶。
+      poly([19,4,29,4,31,9,28,13,28,25,36,32,40,42,38,52,31,59,17,59,10,52,8,42,12,32,20,25,20,13,17,9],C.ink);
+      poly([22,13,26,13,26,27,34,34,38,42,36,51,30,57,18,57,12,51,10,42,14,34,22,27],'#a0693d');
+      poly([23,18,25,18,25,29,32,35,35,43,33,50,28,54,20,54,15,49,13,42,17,35,23,29],'#4e3027');
+      line(15,36,12,42,'#e4bb7b',2);line(12,43,15,50,'#cb995d');line(18,54,29,55,'#b78147',2);
+      poly([18,6,29,6,29,9,26,11,20,11,19,9],C.copper);line(20,6,28,6,C.brass);
+      rect(20,12,9,3,C.ink);line(21,13,27,13,C.brass);line(22,17,22,24,'#e1c89a');
+      poly([25,29,27,37,31,34,33,41,32,48,28,52,21,52,17,48,16,42,20,36,21,42,24,38],'#c2512c');
+      poly([25,34,27,41,30,40,30,47,27,50,22,50,19,46,21,41,23,44],'#f29439');
+      poly([25,40,28,46,26,50,23,49,22,46],'#ffe4a0');
+      rect(29,30,2,2,'#e9a951');dot(17,33,'#f3c76d');
+    } else if (name === 'firefly-bottle') {
+      // Corked glass jar with five yellow-green bodies. A narrow neck and
+      // broad curved shoulders remain distinct from the existing tools.
+      poly([16,12, 32,12, 32,19, 39,25, 41,33, 40,53, 36,59, 12,59, 8,53, 7,33, 9,25, 16,19],C.ink);
+      poly([18,14, 30,14, 30,21, 37,27, 39,34, 38,52, 34,57, 14,57, 10,52, 9,34, 11,27, 18,21],'#527c70');
+      poly([19,17, 29,17, 28,23, 35,29, 36,36, 35,51, 32,54, 16,54, 13,50, 12,35, 14,29, 21,23],'#263f37');
+      poly([13,28, 18,24, 19,28, 15,33, 14,47, 11,43, 11,34],'#91b5a1');
+      line(12,34,12,42,'#c4d7ba',2);line(15,29,18,26,'#dfe6c6');
+      line(35,31,37,36,'#6f9b86');line(37,39,36,49,'#3c6156');
+      poly([13,52, 18,55, 31,55, 35,52, 34,56, 14,56],'#90ab82');
+      rect(16,10,16,5,C.ink);rect(18,11,12,3,C.copperDark);line(18,11,29,11,C.brass);
+      poly([17,4, 30,4, 32,7, 30,11, 17,11, 15,7],C.ink);
+      poly([18,5, 29,5, 30,7, 29,9, 18,9, 17,7],C.wood);line(18,5,28,5,C.woodLight);
+      rect(20,6,1,2,C.woodDark);rect(26,7,2,1,C.woodDark);
+      var bugs = [[20,31],[29,36],[20,43],[29,48],[25,25]];
+      for (var bi = 0; bi < bugs.length; bi++) {
+        var bx = bugs[bi][0], by = bugs[bi][1];
+        rect(bx-2,by-2,5,5,'#4f653a');
+        rect(bx-1,by-1,3,3,'#9cb85b');
+        rect(bx,by,2,2,'#d8dd86');dot(bx,by,'#f1edb4');
+        dot(bx-2,by-2,'#b1c7a1');dot(bx+2,by-2,'#b1c7a1');
+      }
     } else {
       // Folded ochre paper, cinnabar seal and a branching flame sigil. Wide
       // red strokes survive the small slot; paper fibres stay sparse.
@@ -189,8 +233,8 @@
       rect(13,24,2,1,C.paperDark);rect(29,17,1,3,C.paper);rect(31,42,1,4,C.paperDark);
       line(12,49,15,48,C.paperDark);rect(29,53,2,1,C.paperDark);
     }
-    // Horizontal runs keep construction cheap; the cache holds only six small
-    // canvases (72 KiB RGBA total). Transparent holes are never filled.
+    // Horizontal runs keep construction cheap; eight cached 48x64 canvases
+    // occupy 96 KiB RGBA total. Transparent holes are never filled.
     for (var y = 0; y < height; y++) for (var x = 0; x < width;) {
       var color = pixels[y * width + x], end = x + 1;
       while (end < width && pixels[y * width + end] === color) end++;
@@ -227,12 +271,21 @@
   var hoveredCell = -1;
   var detailId = null;
   var itemSource = null;
+  var sourceRevision = 0, inventorySession = null;
+  var contextMenu = null, contextButton = null, contextStatus = null, contextItem = null, contextOrigin = null;
+
+  function normalizeQuantity(flag, value) {
+    var item = byFlag(flag);
+    if (!item || !item.maxStack) return value;
+    var count = Number(value);
+    return isFinite(count) ? Math.max(0, Math.min(item.maxStack, Math.floor(count))) : 0;
+  }
 
   function owned() {
     if (itemSource) return itemSource().slice(0, CAPACITY);
     var found = [];
     for (var i = 0; i < ITEMS.length; i++) {
-      var quantity = G.Story && Math.max(0, Math.floor(Number(G.Story.flag(ITEMS[i].flag)) || 0));
+      var quantity = G.Story && Math.max(0, Math.floor(Number(normalizeQuantity(ITEMS[i].flag, G.Story.flag(ITEMS[i].flag))) || 0));
       if (quantity) found.push(Object.assign({}, ITEMS[i], { quantity: quantity }));
     }
     return found.length > CAPACITY ? found.slice(0, CAPACITY) : found;
@@ -249,6 +302,62 @@
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function sign(n) { return n > 0 ? 1 : (n < 0 ? -1 : 0); }
+
+  function sessionValid(game) {
+    return !!(game && game.state === 'inventory' && root && !root.classList.contains('hidden') &&
+      inventorySession && inventorySession.game === game && inventorySession.world === game.world &&
+      inventorySession.player === game.player && inventorySession.sourceRevision === sourceRevision &&
+      !itemSource && !game.mode);
+  }
+
+  function hideContext(focus) {
+    if (contextMenu) contextMenu.hidden = true;
+    var origin = contextOrigin;
+    contextItem = contextOrigin = null;
+    if (focus && origin && origin.isConnected && origin.focus) origin.focus();
+  }
+
+  function useItem(game, id) {
+    if (!sessionValid(game)) { hideContext(false); return false; }
+    var item = ITEMS.find(function (it) { return it.id === id && it.usable; });
+    var effect = item && G[item.effect];
+    if (!item || !G.Story || !effect || !effect.canUse(game)) {
+      if (item && effect && effect.remaining(game) > 0 && game.toast) game.toast(item.activeMessage);
+      hideContext(true); return false;
+    }
+    var quantity = normalizeQuantity(item.flag, G.Story.flag(item.flag));
+    if (quantity < 1 || !effect.start(game)) { hideContext(true); return false; }
+    // The effect accepts the use before consumption; Story remains the single
+    // quantity/save source. Closing the session prevents a second queued click.
+    G.Story.setFlag(item.flag, quantity - 1);
+    close(game);
+    if (game.toast) game.toast(item.useMessage);
+    return true;
+  }
+
+  function showContext(game, button, x, y) {
+    hideContext(false);
+    if (!sessionValid(game) || !button) return false;
+    var index = Number(button.getAttribute('data-slot')), spot = laid[index];
+    if (!spot || !spot.it.usable) return false;
+    select(game, index, false);
+    var item = spot.it, count = normalizeQuantity(item.flag, G.Story.flag(item.flag));
+    if (count < 1) return false;
+    contextItem = item.id; contextOrigin = button;
+    var effect = G[item.effect], allowed = !!(effect && effect.canUse(game));
+    contextButton.disabled = !allowed;
+    contextButton.setAttribute('aria-disabled', allowed ? 'false' : 'true');
+    contextStatus.textContent = allowed ? '消耗 1 瓶 · 持续 ' + item.duration + ' 秒' :
+      effect && effect.remaining(game) > 0 ? item.activeMessage : '当前无法使用。';
+    contextMenu.hidden = false;
+    var bounds = contextMenu.getBoundingClientRect();
+    var width = window.innerWidth || document.documentElement.clientWidth;
+    var height = window.innerHeight || document.documentElement.clientHeight;
+    contextMenu.style.left = Math.max(8, Math.min(x, width - bounds.width - 8)) + 'px';
+    contextMenu.style.top = Math.max(8, Math.min(y, height - bounds.height - 8)) + 'px';
+    if (allowed) contextButton.focus(); else contextMenu.focus();
+    return true;
+  }
 
   /* 从左上角按行顺序摆放，兼容旧物品数据但不再读取其 w/h 占格尺寸。 */
   function pack(list) {
@@ -277,7 +386,9 @@
     name.className = 'inventory-tip-name';
     description.textContent = item ? item.description : '调查房间里的东西，线索会留在这里。';
     note.textContent = item ? item.note : '';
-    if (use) use.textContent = item ? '携带 ' + (item.quantity || 1) + ' 件。靠近对应物件，按 E 选择道具并确认使用。' : '';
+    if (use) use.textContent = item ? item.usable
+      ? '携带 ' + item.quantity + ' / ' + item.maxStack + ' 瓶。右键点击物品，选择「使用」；键盘可按菜单键或 Shift + F10。'
+      : '携带 ' + (item.quantity || 1) + ' 件。靠近对应物件，按 E 选择道具并确认使用。' : '';
     page.textContent = item ? '物品 ' + pad(index + 1) + ' / ' + pad(laid.length) : '尚未收纳物品';
     for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('previewed', i === hovered);
     for (var c = 0; c < cells.length; c++) {
@@ -290,6 +401,7 @@
   }
 
   function render(game) {
+    hideContext(false);
     var list = owned();
     laid = pack(list);
     selected = -1;
@@ -309,7 +421,7 @@
     cells = [];
 
     /* 空格要显式定位。自动排布会绕开下面那些"写死了行列"的物品块，
-       40 个格子于是挤到剩下的位置上去，凭空多出几行。 */
+       空格子于是挤到剩下的位置上去，凭空多出几行。 */
     var i, cell;
     for (i = 0; i < COLS * ROWS; i++) {
       cell = document.createElement('div');
@@ -330,10 +442,17 @@
       tile.style.gridColumn = (spot.x + 1) + ' / span 1';
       tile.style.gridRow = (spot.y + 1) + ' / span 1';
       tile.setAttribute('data-slot', i);
+      tile.setAttribute('data-item-id', it.id);
       tile.setAttribute('aria-pressed', i === selected ? 'true' : 'false');
-      tile.setAttribute('aria-label', it.name + '，' + it.type);
+      tile.setAttribute('aria-label', it.name + '，' + it.type + '，数量 ' + (it.quantity || 1));
+      if (it.usable) tile.setAttribute('aria-haspopup', 'menu');
       var sprite = icon(it.icon);
       if (sprite) tile.appendChild(sprite);
+      if (it.quantity > 1 || it.maxStack) {
+        var quantity = document.createElement('span');
+        quantity.className = 'inventory-quantity'; quantity.textContent = String(it.quantity || 1);
+        quantity.setAttribute('aria-hidden', 'true'); tile.appendChild(quantity);
+      }
       grid.appendChild(tile);
       tiles.push(tile);
     }
@@ -391,12 +510,57 @@
     use = document.getElementById('inventory-use');
     if (!root || !grid || !closeButton) return;
 
+    // Keep the menu outside the inventory template: ItemChoice clones the
+    // inventory DOM and must not acquire a second usable-item menu.
+    contextMenu = document.createElement('div');
+    contextMenu.id = 'inventory-context-menu'; contextMenu.className = 'inventory-context-menu';
+    contextMenu.hidden = true; contextMenu.tabIndex = -1;
+    contextMenu.setAttribute('role', 'menu'); contextMenu.setAttribute('aria-label', '物品操作');
+    contextMenu.setAttribute('aria-describedby', 'inventory-context-status');
+    contextButton = document.createElement('button'); contextButton.type = 'button';
+    contextButton.id = 'inventory-context-use'; contextButton.setAttribute('role', 'menuitem'); contextButton.textContent = '使用';
+    contextStatus = document.createElement('p'); contextStatus.id = 'inventory-context-status';
+    contextStatus.setAttribute('role', 'status');
+    contextMenu.appendChild(contextButton); contextMenu.appendChild(contextStatus); document.body.appendChild(contextMenu);
+    contextButton.addEventListener('click', function () {
+      var id = contextItem;
+      if (id) useItem(game, id);
+    });
+    contextMenu.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        // The game's confirm binding prevents the native button click.
+        // Commit here once, before the key can reach the world input handler.
+        e.preventDefault(); e.stopPropagation();
+        if (!e.repeat && !contextButton.disabled && contextItem) useItem(game, contextItem);
+        G.Input.clear();
+      } else if (e.key === 'Escape' || e.key === 'Tab') {
+        e.preventDefault(); e.stopPropagation(); hideContext(true); G.Input.clear();
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault(); e.stopPropagation(); close(game);
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault(); e.stopPropagation(); if (!contextButton.disabled) contextButton.focus();
+      }
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (contextMenu.hidden || contextMenu.contains(e.target)) return;
+      hideContext(false);
+    });
+    window.addEventListener('resize', function () { hideContext(true); });
+    root.addEventListener('scroll', function () { hideContext(false); }, true);
+
     closeButton.addEventListener('click', function () { close(game); });
 
     grid.addEventListener('click', function (e) {
+      hideContext(false);
       var button = e.target.closest ? e.target.closest('[data-slot]') : null;
       if (!button) return;
       select(game, Number(button.getAttribute('data-slot')), true);
+    });
+    grid.addEventListener('contextmenu', function (e) {
+      if (game.state !== 'inventory') return;
+      e.preventDefault();
+      var button = e.target.closest ? e.target.closest('[data-slot]') : null;
+      showContext(game, button, e.clientX, e.clientY);
     });
 
     grid.addEventListener('pointerover', function (e) {
@@ -424,6 +588,12 @@
 
     root.addEventListener('keydown', function (e) {
       if (game.state !== 'inventory') return;
+      if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) {
+        e.preventDefault(); e.stopPropagation();
+        var button = e.target.closest ? e.target.closest('[data-slot]') : null;
+        if (button) { var rect = button.getBoundingClientRect(); showContext(game, button, rect.right, rect.bottom); }
+        return;
+      }
       if (hovered >= 0 || hoveredCell >= 0) { hovered = -1; hoveredCell = -1; paint(); }
       if (e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End') {
         var body = root.querySelector('.inventory-body');
@@ -454,6 +624,7 @@
     if (!root || game.state !== 'playing') return false;
     previousFocus = document.activeElement;
     render(game);
+    inventorySession = { game: game, world: game.world, player: game.player, sourceRevision: sourceRevision };
     game.state = 'inventory';
     root.classList.remove('hidden');
     root.setAttribute('aria-hidden', 'false');
@@ -469,6 +640,8 @@
   }
 
   function close(game) {
+    hideContext(false);
+    inventorySession = null;
     if (!root || game.state !== 'inventory') return false;
     root.classList.add('hidden');
     root.setAttribute('aria-hidden', 'true');
@@ -481,7 +654,10 @@
   }
 
   G.Inventory = { init: init, open: open, close: close, owned: owned,
-    setSource: function (source) { itemSource = typeof source === 'function' ? source : null; selectedId = null; },
-    byFlag: byFlag, icon: icon,
+    setSource: function (source) {
+      hideContext(false); inventorySession = null; sourceRevision++;
+      itemSource = typeof source === 'function' ? source : null; selectedId = null;
+    },
+    byFlag: byFlag, icon: icon, use: useItem, normalizeQuantity: normalizeQuantity,
     isOpen: function () { return !!root && !root.classList.contains('hidden'); } };
 })(window);

@@ -72,6 +72,21 @@
   var bloodPixels = 0, bloodSamples = 0;
   var wallSurfaces = 0, wallPixels = 0;
   var wallLight = new Float32Array(24);
+  // Glows have their own fixed-resolution layer, softly scaled at presentation.
+  // Geometry keeps nearest-neighbour pixels; only light diffusion is filtered.
+  var HALO_W = 640, HALO_H = 360, HALO_CAPACITY = 64, HALO_RADIUS = 96;
+  var haloCanvas = null, haloContext = null, haloImage = null, haloPixels = null;
+  var haloQueue = [], haloCount = 0, haloDrawn = 0, haloSamples = 0;
+  var haloProfile = new Float32Array(1025);
+  var haloX0 = new Uint16Array(HALO_W), haloX1 = new Uint16Array(HALO_W), haloFX = new Float32Array(HALO_W);
+  var haloY0 = new Uint32Array(HALO_H), haloY1 = new Uint32Array(HALO_H), haloFY = new Float32Array(HALO_H);
+  for (var hi = 0; hi <= 1024; hi++) {
+    var hq = hi / 1024, ht = 1 - hq;
+    // Compact Gaussian core plus broad diffusion; both value and slope vanish
+    // at the boundary, so the support radius never becomes a hard ring.
+    haloProfile[hi] = (.42 * Math.exp(-3.5 * hq) + .58 * Math.exp(-24 * hq)) * ht * ht;
+  }
+  for (var hslot = 0; hslot < HALO_CAPACITY; hslot++) haloQueue.push({});
   var QUALITY = [{ name: 'performance', w: 384, h: 216 }, { name: 'balanced', w: 480, h: 270 },
     { name: 'fine', w: 640, h: 360 }];
   var buffers = [], qualityIndex = 2, qualityMode = 'auto', qualityChanges = 0;
@@ -93,6 +108,14 @@
     SW = level.w; SH = level.h; HW = SW / 2; HH = SH / 2; FSCALE = HH / Math.tan(FOV / 2);
     floorRowsValid = false;
     bloodRowsValid = false;
+    for (var hx = 0; hx < HALO_W; hx++) {
+      var gx = (hx + .5) * SW / HALO_W - .5, ix = Math.floor(gx);
+      haloX0[hx] = Math.max(0, Math.min(SW - 1, ix)); haloX1[hx] = Math.max(0, Math.min(SW - 1, ix + 1)); haloFX[hx] = gx - ix;
+    }
+    for (var hy = 0; hy < HALO_H; hy++) {
+      var gy = (hy + .5) * SH / HALO_H - .5, iy = Math.floor(gy);
+      haloY0[hy] = Math.max(0, Math.min(SH - 1, iy)) * SW; haloY1[hy] = Math.max(0, Math.min(SH - 1, iy + 1)) * SW; haloFY[hy] = gy - iy;
+    }
     if (!buffer) return;
     offCv = buffer.canvas; offCtx = buffer.ctx; imgData = buffer.data; pxBuf = buffer.pixels; zBuf = buffer.depth;
     shadowMask = buffer.mask; shadowTouched = buffer.touched; groundX = buffer.x; groundY = buffer.y; groundStamp = buffer.stamp;
@@ -151,15 +174,17 @@
     var ndl = nx * LX + ny * LY + nz * LZ;
     if (ndl < 0) ndl = 0;
 
-    var r, g, b;
+    var r, g, b, visibility = 1;
     var Ls = G.Lights;
     if (emis) {
       r = cr; g = cg; b = cb;
+      if (Ls && Ls.enabled) visibility = Ls.visibilityAt(wx, wy, wz);
     } else if (Ls && Ls.enabled) {
       Ls.accum(wx, wy, wz, nx, ny, nz);
       r = cr * (Ls.ambR + Ls.dirK * ndl * Ls.dirR + Ls.r);
       g = cg * (Ls.ambG + Ls.dirK * ndl * Ls.dirG + Ls.g);
       b = cb * (Ls.ambB + Ls.dirK * ndl * Ls.dirB + Ls.b);
+      visibility = Ls.visibility;
     } else {
       // 环境光抬到 0.46：像素风需要"每个面都能看清"的读图性，
       // 太低的底光会让暗面糊成一片，失去建模体积。
@@ -179,20 +204,6 @@
       b *= tintB;
     }
 
-    /* 显式调试时可使用旧距离遮罩；正常游戏 frame 关闭它，gk 恒为 1。
-       乘在色调之后、雾之前 —— 雾是"远处空气的颜色"，它应该盖在
-       被压暗的地面之上；反过来先加雾再乘梯度，远处的蓝雾也会被一起
-       压黑，画面会从"深蓝的暗"变成"没有颜色的脏黑"。
-
-       自发光物体只吃轻得多的衰减：远处的火苗是黑暗里唯一的参照物，
-       压死之后玩家连"那边有个房间"都看不出来，画面只剩纯黑，
-       不是压迫感，是没画完。 */
-    if (Ls && Ls.enabled) {
-      var gk = Ls.gloomAt(wx, wy);
-      if (emis) gk = 0.45 + 0.55 * gk;
-      if (gk < 1) { r *= gk; g *= gk; b *= gk; }
-    }
-
     // 距离雾
     var f = (depth - 460) / 700;
     if (f > 0) {
@@ -200,6 +211,14 @@
       r += (FOG_R - r) * f;
       g += (FOG_G - g) * f;
       b += (FOG_B - b) * f;
+    }
+
+    // 遮罩读取本次实际受光：灯光可驱散远处黑暗，遮挡处和熄灯后恢复近黑。
+    // 包括雾与自发光，避免没有光源的位置被效果层重新照亮。
+    if (visibility < 1) {
+      r = Math.min(255, r) * visibility;
+      g = Math.min(255, g) * visibility;
+      b = Math.min(255, b) * visibility;
     }
 
     // 仍按平面量化，不插值法线；更细的色阶减轻暗部和火光过渡的跳变。
@@ -817,12 +836,129 @@
       alpha, mode);
   }
 
+  /* Queue light diffusion until all opaque geometry has populated depth.
+     sourceRadius is the small luminous object's radius, never the halo radius:
+     it avoids self-occlusion without allowing bloom through foreground walls. */
+  function lightHalo(x, y, z, radius, r, g, b, alpha, sourceRadius, stretch) {
+    if (!ready || haloCount >= HALO_CAPACITY || !isFinite(x + y + z + radius + r + g + b + alpha) || radius <= 0 || alpha <= 0) return;
+    sourceRadius = sourceRadius === undefined ? 1 : sourceRadius;
+    stretch = stretch === undefined ? 1 : stretch;
+    if (!isFinite(sourceRadius + stretch)) return;
+    var dx = x - eyeX, dy = y - eyeY, dz = z - eyeZ;
+    var depth = dx * fX + dy * fY + dz * fZ;
+    if (depth < NEAR) return;
+    var scale = HALO_W / SW, projected = FSCALE / depth * scale;
+    var sx = HALO_W * .5 + (dx * rX + dy * rY + dz * rZ) * projected;
+    var sy = HALO_H * .5 - (dx * uX + dy * uY + dz * uZ) * projected;
+    var rad = Math.min(HALO_RADIUS, Math.min(radius, 96) * projected);
+    var aspect = Math.max(.75, Math.min(1.3, stretch)), ry = Math.min(HALO_RADIUS, rad * aspect);
+    if (rad < .5 || sx + rad < 0 || sy + ry < 0 || sx - rad >= HALO_W || sy - ry >= HALO_H) return;
+    var haze = Math.max(.2, 1 - Math.max(0, depth - 460) / 700);
+    var halo = haloQueue[haloCount++];
+    halo.x = sx; halo.y = sy; halo.rx = rad; halo.ry = ry;
+    halo.r = Math.max(0, Math.min(255, r * tintR));
+    halo.g = Math.max(0, Math.min(255, g * tintG));
+    halo.b = Math.max(0, Math.min(255, b * tintB));
+    halo.alpha = Math.min(1, alpha) * haze * (_coverDrawing ? _coverAlpha : 1) * visibilityAt(x, y, z);
+    halo.depth = 1 / Math.max(NEAR, depth - Math.max(0, Math.min(8, sourceRadius)));
+    halo.source = Math.max(.5, Math.min(4, sourceRadius * projected * .35));
+  }
+
+  function haloVisible(x, y, depth) {
+    // Bilinear coverage of depth comparisons softens only the occlusion edge.
+    // Never interpolate the depths themselves across foreground/background.
+    var gx = x * SW / HALO_W - .5, gy = y * SH / HALO_H - .5;
+    var ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+    var x0 = Math.max(0, Math.min(SW - 1, ix)), x1 = Math.max(0, Math.min(SW - 1, ix + 1));
+    var y0 = Math.max(0, Math.min(SH - 1, iy)) * SW, y1 = Math.max(0, Math.min(SH - 1, iy + 1)) * SW;
+    var a = depth >= zBuf[y0 + x0] - .000001 ? 1 : 0, b = depth >= zBuf[y0 + x1] - .000001 ? 1 : 0;
+    var c = depth >= zBuf[y1 + x0] - .000001 ? 1 : 0, d = depth >= zBuf[y1 + x1] - .000001 ? 1 : 0;
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+  }
+
+  function haloMemoryBytes() {
+    return (haloImage ? haloImage.data.byteLength : 0) + haloProfile.byteLength + HALO_W * 8 + HALO_H * 12;
+  }
+
+  function composeLightHalos(ctx) {
+    if (!haloCount) return;
+    if (!haloCanvas) {
+      haloCanvas = document.createElement('canvas'); haloCanvas.width = HALO_W; haloCanvas.height = HALO_H;
+      haloContext = haloCanvas.getContext('2d', { alpha: false });
+      if (!haloContext) { haloCanvas = null; return; }
+      haloImage = haloContext.createImageData(HALO_W, HALO_H);
+      haloPixels = new Uint32Array(haloImage.data.buffer);
+    }
+    // Black is neutral under screen compositing, including masked pixels.
+    haloPixels.fill(0xff000000);
+    for (var i = 0; i < haloCount; i++) {
+      var h = haloQueue[i], visibility = 0;
+      // Gate the entire glow by the emitter's visibility: an occluded lamp
+      // must not leave a floating crescent sticking out from behind a wall.
+      for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++)
+        visibility += haloVisible(h.x + ox * h.source, h.y + oy * h.source, h.depth);
+      visibility /= 9;
+      if (visibility <= .001) continue;
+      var gain = h.alpha * visibility;
+      var threshold = 1 / Math.max(1, h.r, h.g, h.b);
+      if (gain < threshold) continue;
+      // Below one channel step the pixel would remain black. Find that radius
+      // once per source instead of scanning its invisible outer annulus.
+      var lower = 0, upper = 1024;
+      while (upper - lower > 1) {
+        var mid = (lower + upper) >> 1;
+        if (haloProfile[mid] * gain >= threshold) lower = mid; else upper = mid;
+      }
+      var support = upper / 1024, supportY = h.ry * Math.sqrt(support);
+      var red = h.r / 255, green = h.g / 255, blue = h.b / 255;
+      var invRX = 1 / (h.rx * h.rx), invRY = 1 / (h.ry * h.ry);
+      var minY = Math.max(0, Math.ceil(h.y - supportY - .5)), maxY = Math.min(HALO_H - 1, Math.floor(h.y + supportY - .5));
+      haloDrawn++;
+      for (var py = minY; py <= maxY; py++) {
+        var yy = py + .5 - h.y, qy = yy * yy * invRY;
+        if (qy >= support) continue;
+        var span = h.rx * Math.sqrt(support - qy);
+        var row0 = haloY0[py], row1 = haloY1[py], fy = haloFY[py], depth = h.depth + .000001;
+        var left = Math.max(0, Math.ceil(h.x - span - .5)), right = Math.min(HALO_W - 1, Math.floor(h.x + span - .5));
+        for (var px = left, index = py * HALO_W + left; px <= right; px++, index++) {
+          haloSamples++;
+          var xx = px + .5 - h.x, q = Math.min(1024, (xx * xx * invRX + qy) * 1024);
+          var at = q | 0, weight = (haloProfile[at] + (haloProfile[Math.min(1024, at + 1)] - haloProfile[at]) * (q - at)) * gain;
+          if (weight < threshold) continue;
+          if (SW === HALO_W) {
+            if (depth < zBuf[index]) continue;
+          } else {
+            var x0 = haloX0[px], x1 = haloX1[px], fx = haloFX[px];
+            var a = depth >= zBuf[row0 + x0] ? 1 : 0, b = depth >= zBuf[row0 + x1] ? 1 : 0;
+            var c = depth >= zBuf[row1 + x0] ? 1 : 0, d = depth >= zBuf[row1 + x1] ? 1 : 0;
+            weight *= (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+            if (weight < threshold) continue;
+          }
+          var dest = haloPixels[index], dr = dest & 255, dg = (dest >>> 8) & 255, db = (dest >>> 16) & 255;
+          // Screen-like accumulation preserves colour under overlapping lamps
+          // instead of clipping several warm cores into a solid white square.
+          haloPixels[index] = pack(dr + (255 - dr) * red * weight,
+            dg + (255 - dg) * green * weight, db + (255 - db) * blue * weight);
+        }
+      }
+    }
+    if (!haloDrawn) return;
+    haloContext.putImageData(haloImage, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(haloCanvas, 0, 0, VW, VH);
+    ctx.restore();
+    ctx.imageSmoothingEnabled = false;
+  }
+
   /* 白色交互光点的亚像素软采样。最多访问 6×6 个内部像素，不建纹理、
      不增添三角面，也不改动原 pixelAdd（攻击火花仍保留原来的锐利感）。
      先按完整核归一化，再裁屏，防止跨像素时忽明忽暗或屏幕边缘突然增亮。 */
   function softPixelAdd(x, y, z, r, g, b, alpha, radius) {
     if (!ready || !isFinite(x + y + z + r + g + b)) return;
     alpha = alpha === undefined ? 1 : alpha;
+    alpha *= visibilityAt(x, y, z);
     if (!(alpha > 0) || !isFinite(alpha)) return;
     var dx = x - eyeX, dy = y - eyeY, dz = z - eyeZ;
     var depth = dx * fX + dy * fY + dz * fZ;
@@ -1296,7 +1432,7 @@
   /* 冷蓝地牢 + 暖橙火光，是恐怖题材最省的氛围组合。
      火焰用几个方块拼接（像素风的火就该是有棱角的），光晕用加法混合的四边形，
      地面再补一块暖色光斑，让火光"照到地上"而不只是浮在墙上。
-     拆成 glow / flame 两步绘制，让火焰能压在角色之上、光晕留在角色之下。 */
+     glow 阶段收集柔光并画支架，flame 阶段画火苗；柔光在最终深度完整后合成。 */
   /* 火苗抖动。公式在 lights.js 里：那里还管着同一支火把的光照强度，
      两处必须是同一条曲线、同一个相位，否则火苗在跳、地上的光斑不跳，
      一眼就看出来光是贴上去的。 */
@@ -1438,6 +1574,7 @@
     stoneTiles = 0;
     wallSurfaces = 0; wallPixels = 0;
     bloodPixels = bloodSamples = 0;
+    haloCount = haloDrawn = haloSamples = 0;
     groundShadowCount = 0; deferShadows = true; groundWorld = game.world || null;
 
     // 相机跟随（带平滑）
@@ -1478,8 +1615,8 @@
        之后每帧只是重算跟着人走的那几盏 + 查表。 */
     if (G.Lights) G.Lights.frame(game, camTX, camTY);
 
-    // 清屏
-    var sky = pack(SKY_R, SKY_G, SKY_B);
+    // 室内空白也收进近黑，避免未覆盖的背景泄露地图边缘。
+    var sky = G.Lights && G.Lights.enabled && G.Lights.gloomOn() ? pack(1, 2, 3) : pack(SKY_R, SKY_G, SKY_B);
     pxBuf.fill(sky);
     zBuf.fill(0);
 
@@ -1490,9 +1627,8 @@
       // 想要的话在地图数据里写 showExit: true
       if (game.world.showPortal !== false) drawPortal(game.world, game.time, game.portalReady);
 
-      // 火把在实体之前绘制：火焰是加法混合，需要已有地面作底，
-      // 但要在角色之后才不会盖住贴墙跑动的角色 —— 所以拆成两步：
-      // 光晕先画（作底光），火焰方块随实体排序后画（见下）。
+      // 火把先绘支架并收集光晕，火苗在实体之后绘制；光晕统一延后合成，
+      // 使用整帧深度检测，避免角色和后画的家具被光圈穿透。
       drawTorchGlow(game.time);
 
       // 贴地道具紧跟在世界之后：它们和地板同层，不该参与 y 排序
@@ -1561,6 +1697,12 @@
     if (G.FootDust && G.Views && G.Views.effects && G.Views.effects.ready()) {
       G.Views.effects.drawDust(G.FootDust.items());
     }
+    if (G.Fireflies && G.Views && G.Views.effects && G.Views.effects.ready()) {
+      G.Views.effects.drawFireflies(G.Fireflies.items(game));
+    }
+    if (G.BottledFlame && G.Views && G.Views.effects && G.Views.effects.ready()) {
+      G.Views.effects.drawBottledFlame(G.BottledFlame.items(game));
+    }
 
     present(game);
 
@@ -1589,6 +1731,7 @@
     outTransform(ctx, game);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(offCv, 0, 0, VW, VH);
+    composeLightHalos(ctx);
     drawVignette(ctx, game);
   }
 
@@ -1676,7 +1819,7 @@
       var ox = sx * VW / SW, oy = sy * VH / SH;
 
       var t = G.clamp(f.life / f.max, 0, 1);
-      ctx.globalAlpha = t;
+      ctx.globalAlpha = t * visibilityAt(f.x, f.y, 18);
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4,7,12,0.85)';
       ctx.strokeText(f.text, ox, oy);
@@ -1684,6 +1827,11 @@
       ctx.fillText(f.text, ox, oy);
     }
     ctx.restore();
+  }
+
+  // 加法粒子、光晕与清晰层飘字共用世界能见度，不能绕过暗部衰减。
+  function visibilityAt(x, y, z) {
+    return G.Lights && G.Lights.enabled ? G.Lights.visibilityAt(x, y, z) : 1;
   }
 
   /* 视图层需要的图元与数据。做成一个显式端口，而不是把内部函数挂到
@@ -1699,6 +1847,7 @@
     octahedron: octahedron,
     localToWorld: localToWorld,
     billboardQuad: billboardQuad,
+    lightHalo: lightHalo,
     softPixelAdd: softPixelAdd,
     flatQuad: flatQuad,
     stoneTile: stoneTile,
@@ -1736,6 +1885,8 @@
     /* 粒子是唯一需要按屏幕像素直接加色的效果。与其把 pxBuf 和相机矩阵
        整个交出去，不如把"投影 + 加法混合"封成一次调用 —— 视图层只给颜色。 */
     pixelAdd: function (x, y, z, r, g, b) {
+      var visibility = visibilityAt(x, y, z);
+      r *= visibility; g *= visibility; b *= visibility;
       var dx = x - eyeX, dy = y - eyeY, dz = z - eyeZ;
       var vz = dx * fX + dy * fY + dz * fZ;
       if (vz < NEAR) return;
@@ -1779,7 +1930,7 @@
     quality: function () {
       return { mode: qualityMode, level: QUALITY[qualityIndex].name, width: SW, height: SH,
         renderMs: renderAverage, changes: qualityChanges,
-        bufferBytes: buffers.reduce(function (bytes, b) { return bytes + b.pixels.length * 28; }, 0) };
+        bufferBytes: buffers.reduce(function (bytes, b) { return bytes + b.pixels.length * 28; }, 0) + haloMemoryBytes() };
     },
     render: render,
     drawWorld: drawWorld,
@@ -1795,7 +1946,9 @@
     vignetteInfo: vignetteInfo,
     stats: function () {
       return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles, wallSurfaces: wallSurfaces, wallPixels: wallPixels,
-        shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY, bloodPixels: bloodPixels, bloodSamples: bloodSamples };
+        shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY, bloodPixels: bloodPixels, bloodSamples: bloodSamples,
+        haloQueued: haloCount, haloDrawn: haloDrawn, haloSamples: haloSamples, haloCapacity: HALO_CAPACITY,
+        haloBufferBytes: haloMemoryBytes() };
     },
     /* 掩体透视开关与自检接口。enabled=false 时走完全旧的绘制路径，
        静态像素基线页会用这个开关冻结渲染，避免把过渡帧写进基线。 */
@@ -2272,8 +2425,9 @@
             }
             if (JSON.stringify(model) !== beforeModel) pureModel = false;
           }
+          // 精修玩家网格预算 1400 三角形，另含披风 48 个双面提交；敌人预算独立。
           ok('[建模] ' + modelKinds[mi] + ' 八方向可见且面数受控',
-            minPixels > 60 && maxFaces <= (mi === 0 && G2.PlayerRig ? 480 : 160),
+            minPixels > 60 && maxFaces <= (mi === 0 && G2.PlayerRig ? 1450 : 160),
             'minPixels=' + minPixels + ' faces=' + maxFaces);
           ok('[建模] ' + modelKinds[mi] + ' 姿态确定且不修改游戏状态', stableModel && pureModel, '8 个朝向');
         }

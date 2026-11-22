@@ -9,9 +9,13 @@
 <link rel="stylesheet" href="css/inventory.css">
 <link rel="stylesheet" href="css/item-choice.css">
 <link rel="stylesheet" href="css/art-direction.css">
+<link rel="stylesheet" href="css/pause.css">
+<link rel="preload" href="assets/ui/pause-frame.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/backgrounds/bg_main.png" as="image" fetchpriority="high">
 <link rel="preload" href="assets/ui/main-menu/branding/logo_emblem.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/backgrounds/particle_ember.png" as="image">
+<link rel="preload" href="assets/ui/main-menu/buttons/button_primary_normal.png" as="image">
+<link rel="preload" href="assets/ui/main-menu/buttons/button_standard_normal.png" as="image">
 <link rel="preload" href="assets/ui/loot-frame.png" as="image">
 <link rel="preload" href="assets/ui/inventory-frame.png" as="image">
 <link rel="preload" href="assets/ui/inventory-slot.png" as="image">
@@ -21,7 +25,7 @@
 <body>
 <div id="app">
   <div class="stage-wrap">
-    <canvas id="stage" width="960" height="540"></canvas>
+    <canvas id="stage" width="960" height="540" tabindex="-1" aria-label="游戏画面"></canvas>
     <div class="scanlines"></div>
 
     <div id="hud" class="hud hidden">
@@ -56,6 +60,7 @@
              程序化地牢要的是"层 / 金币 / 击杀 / 用时"；
              手工剧情地图上这些都没有意义，该回答的是"我在哪"。 -->
         <div class="hud-right" id="hud-location">
+          <div class="chip hidden" id="flame-chip" role="timer" aria-label="瓶装火焰剩余时间"><span class="k">火焰</span><b id="flame-time">02:00</b></div>
           <div class="chip chip-map hidden" id="map-chip"><span class="k">所在</span><b id="map-text"></b></div>
           <div class="chip chip-run"><span class="k">层</span><b id="floor-text">1</b></div>
           <div class="chip chip-run"><span class="k">金币</span><b id="coin-text">0</b></div>
@@ -63,7 +68,7 @@
           <div class="chip chip-run"><span class="k">用时</span><b id="time-text">00:00</b></div>
         </div>
       </div>
-      <div class="hud-hint" id="hud-hint">WASD 走路 · Shift 按住奔跑 · J 攻击 · L 短跳 · E 交互 · B 背包 · Esc 暂停</div>
+      <div class="hud-hint hidden" id="hud-hint" aria-hidden="true">WASD 走路 · Shift 按住奔跑 · J 攻击 · L 短跳 · E 交互 · B 背包 · Esc 暂停</div>
       <div class="toast" id="toast"></div>
 
       <!-- 经典 RPG 式获得提示：不抢焦点、不暂停游戏，图标直接复用背包的点阵资源 -->
@@ -158,10 +163,10 @@
       </svg>
       <nav class="actions" aria-label="主菜单">
         <!-- 主按钮指向剧情第一章；地图没定义时 JS 会把它降级成"开始探索" -->
-        <button class="btn btn-primary" id="btn-story" type="button">进入第一章</button>
+        <button class="btn btn-primary menu-button" id="btn-story" type="button">进入第一章</button>
         <div class="btn-row">
-          <button class="btn btn-ghost" id="btn-start" type="button">无尽回廊</button>
-          <button class="btn btn-ghost" id="btn-settings" type="button">设置</button>
+          <button class="btn btn-ghost menu-button" id="btn-start" type="button">无尽回廊</button>
+          <button class="btn btn-ghost menu-button menu-button-settings" id="btn-settings" type="button">设置</button>
         </div>
       </nav>
     </div>
@@ -182,9 +187,9 @@
       <div class="inventory-body">
         <section class="inventory-pack" aria-label="行囊">
           <svg class="inventory-panel-art inventory-pack-art" viewBox="126 154 958 610" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
-          <div class="inventory-pack-head"><span>行囊</span></div>
+          <div class="inventory-pack-head"></div>
           <div class="inventory-grid" id="inventory-grid" role="group" aria-label="物品格"></div>
-          <div class="inventory-pack-foot"><span id="inventory-space">已占 0 / 40 格</span><span>随身携带</span></div>
+          <div class="inventory-pack-foot"><span id="inventory-space">已占 0 / 50 格</span><span>随身携带</span></div>
         </section>
         <aside class="inventory-tip" id="inventory-detail" aria-live="polite" aria-atomic="true" aria-label="物品详情">
           <svg class="inventory-panel-art inventory-detail-art" viewBox="1090 154 556 620" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
@@ -203,22 +208,6 @@
         <span class="inventory-foot-compact">滚动查看 · B / Esc 返回</span>
         <span class="inventory-page" id="inventory-page">尚未收纳物品</span>
       </footer>
-    </div>
-  </div>
-
-  <!-- ============ 暂停 ============ -->
-  <div class="overlay hidden" id="pause">
-    <div class="panel">
-      <div class="brand"><span class="dot"></span>已暂停</div>
-      <h1 style="font-size:32px">喘口气</h1>
-      <p class="sub">地牢不会跑，但你的无敌帧会过期。</p>
-      <div class="actions">
-        <button class="btn btn-primary" id="btn-resume" type="button">继续</button>
-        <div class="btn-row">
-          <button class="btn btn-ghost" id="btn-restart-layer" type="button">重开本层</button>
-          <button class="btn btn-ghost" id="btn-to-menu" type="button">返回主菜单</button>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -247,39 +236,70 @@
     </div>
   </div>
 
-  <!-- ============ 设置 ============ -->
-  <div class="overlay hidden" id="settings">
-    <div class="panel">
-      <div class="brand"><span class="dot"></span>设置</div>
-      <h1 style="font-size:30px">调试台</h1>
+  <div id="errlog" hidden></div>
+</div>
 
-      <div class="field">
-        <label for="vol-range">音量 <b id="vol-val">55%</b></label>
-        <input id="vol-range" type="range" min="0" max="100" step="5" value="55">
-      </div>
-
-      <div class="field">
-        <label>难度</label>
-        <div class="segment" id="diff-group">
-          <button type="button" data-diff="easy">轻松</button>
-          <button type="button" data-diff="normal" class="active">标准</button>
-          <button type="button" data-diff="hard">残酷</button>
+<!-- 设置与暂停层共用绿绒金框，独立于 16:9 游戏容器，竖屏也保留可读的菜单。 -->
+<div class="overlay framed-menu hidden" id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-hidden="true" inert>
+  <div class="framed-panel settings-panel">
+    <svg class="framed-art" viewBox="82 22 920 1404" aria-hidden="true" focusable="false"><image href="assets/ui/pause-frame.png" width="1086" height="1448" /></svg>
+    <div class="framed-content settings-content">
+      <header class="framed-head settings-head">
+        <div class="framed-eyebrow">冒险偏好</div>
+        <h2 class="framed-title" id="settings-title">设置</h2>
+      </header>
+      <div class="settings-fields">
+        <div class="field">
+          <label for="vol-range">音量 <b id="vol-val">55%</b></label>
+          <input id="vol-range" type="range" min="0" max="100" step="5" value="55">
+        </div>
+        <div class="field">
+          <label id="difficulty-label">难度</label>
+          <div class="segment" id="diff-group" role="group" aria-labelledby="difficulty-label">
+            <button type="button" data-diff="easy" aria-pressed="false">轻松</button>
+            <button type="button" data-diff="normal" class="active" aria-pressed="true">标准</button>
+            <button type="button" data-diff="hard" aria-pressed="false">残酷</button>
+          </div>
+        </div>
+        <div class="field settings-progress">
+          <label>剧情进度 <b id="set-story">0/0</b></label>
+          <button class="btn btn-ghost" id="btn-reset-story" type="button" aria-describedby="settings-reset-note">重置剧情进度</button>
+          <p class="field-note" id="settings-reset-note">清空剧情进度，重新开始冒险。<br>地牢成绩与设置保留。</p>
         </div>
       </div>
-
-      <div class="field">
-        <label>剧情进度 <b id="set-story">0/0</b></label>
-        <button class="btn btn-ghost" id="btn-reset-story" type="button">重置剧情进度</button>
-        <p class="field-note">清空已触发的事件与剧情变量，用来从头测一遍剧本。地牢成绩与设置不受影响。</p>
-      </div>
-
       <div class="actions">
         <button class="btn btn-primary" id="btn-settings-close" type="button">保存并关闭</button>
       </div>
+      <footer class="framed-foot"><span><kbd>Esc</kbd> 返回主菜单</span><span><kbd>Tab</kbd> 切换选项</span></footer>
     </div>
   </div>
+</div>
 
-  <div id="errlog" hidden></div>
+<div class="overlay framed-menu hidden" id="pause" role="dialog" aria-modal="true" aria-labelledby="pause-title" aria-describedby="pause-description" aria-hidden="true" inert>
+  <div class="framed-panel pause-panel">
+    <!-- 只裁去源图的透明留白，保留完整金框、藤叶和原始比例。 -->
+    <svg class="framed-art pause-art" viewBox="82 22 920 1404" aria-hidden="true" focusable="false"><image href="assets/ui/pause-frame.png" width="1086" height="1448" /></svg>
+    <div class="framed-content pause-content">
+      <header class="framed-head pause-head">
+        <div class="framed-eyebrow pause-eyebrow"><span aria-hidden="true">Ⅱ</span> 冒险暂歇</div>
+        <h2 class="framed-title" id="pause-title">已暂停</h2>
+        <p class="sub" id="pause-description">歇一会儿，再循着微光前行。</p>
+      </header>
+      <div class="pause-context" aria-label="当前冒险">
+        <span class="pause-context-label">当前所在</span>
+        <span id="pause-place">无尽回廊</span>
+        <span class="pause-time">本次探索 <span id="pause-time">00:00</span></span>
+      </div>
+      <nav class="actions" aria-label="暂停菜单">
+        <button class="btn btn-primary" id="btn-resume" type="button">继续游戏</button>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="btn-restart-layer" type="button">重开本层</button>
+          <button class="btn btn-ghost" id="btn-to-menu" type="button">返回主菜单</button>
+        </div>
+      </nav>
+      <footer class="framed-foot pause-foot"><span><kbd>Esc</kbd> 继续游戏</span><span><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 确认</span></footer>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -321,6 +341,8 @@
 <script src="js/story-data.js"></script>
 <script src="js/map-data.js"></script>
 <script src="js/inventory.js"></script>
+<script src="js/fireflies.js"></script>
+<script src="js/bottled-flame.js"></script>
 <script src="js/item-choice.js"></script>
 <script src="js/puzzles.js"></script>
 <script src="js/puzzle-save.js"></script>

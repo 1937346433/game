@@ -35,6 +35,27 @@ function finitePose(pose) {
   assert.ok(pose.positions.every(Number.isFinite));
   assert.ok(pose.matrices.every(Number.isFinite));
 }
+function triangleNormal(pose, offset) {
+  const a = pose.indices[offset] * 3, b = pose.indices[offset + 1] * 3, c = pose.indices[offset + 2] * 3;
+  const p = pose.positions, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+  const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+  return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+}
+function nondegenerateMesh(pose) {
+  for (let i = 0; i < pose.indices.length; i += 3) {
+    assert.ok(Math.hypot(...triangleNormal(pose, i)) > 1e-8, 'Triangle ' + i / 3 + ' retains visible area');
+  }
+}
+function weaponLocalVertices(pose, bone) {
+  const ids = new Set(Array.from(pose.indices.slice(pose.weaponTriangleStart * 3, pose.weaponTriangleEnd * 3)));
+  const m = pose.matrices, base = bone * 12;
+  return Array.from(ids, id => {
+    const k = id * 3, x = pose.positions[k] - m[base + 3], y = pose.positions[k + 1] - m[base + 7], z = pose.positions[k + 2] - m[base + 11];
+    return [m[base] * x + m[base + 4] * y + m[base + 8] * z,
+      m[base + 1] * x + m[base + 5] * y + m[base + 9] * z,
+      m[base + 2] * x + m[base + 6] * y + m[base + 10] * z];
+  });
+}
 
 test('hierarchy has pelvis, spine, chest, head, mirrored limb joints, weapon and cape attachments', () => {
   const r = runtime(), bones = r.rig.hierarchy(), byName = Object.fromEntries(bones.map(b => [b.name, b]));
@@ -58,18 +79,118 @@ test('hierarchy has pelvis, spine, chest, head, mirrored limb joints, weapon and
   assert.ok(r.rig.joint(r.player, 'head').z > r.rig.joint(r.player, 'pelvis').z);
 });
 
-test('low-poly skinned model has bounded mesh, double influence joints and finite bind transforms', () => {
+test('detailed skinned model stays within the software-renderer mesh budget', () => {
   const r = runtime(), stats = r.rig.stats(), pose = r.mesh();
   assert.equal(stats.bones, 22);
-  assert.equal(stats.vertices, 265);
-  assert.equal(stats.triangles, 380);
   assert.equal(stats.maxInfluences, 2);
-  assert.equal(stats.blendedVertices, 64);
-  assert.ok(stats.triangles <= 400 && stats.vertices <= 280);
+  assert.ok(stats.blendedVertices >= 64, 'Elbows, knees and torso retain blended joint rings');
+  assert.ok(stats.triangles > 0 && stats.triangles <= 1400, 'At most 1400 body and weapon triangles');
+  assert.ok(stats.vertices > 0 && stats.vertices <= 1000, 'At most 1000 skinned vertices');
   finitePose(pose);
   assert.equal(pose.indices.length, stats.triangles * 3);
   assert.equal(pose.materials.length, stats.triangles);
   assert.ok(Array.from(pose.indices).every(i => i < stats.vertices));
+  nondegenerateMesh(pose);
+});
+
+test('closed mesh components have consistent outward winding without non-manifold edges', () => {
+  const pose = runtime().mesh(), parent = Array.from({ length: pose.positions.length / 3 }, (_, i) => i);
+  function find(i) { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
+  for (let i = 0; i < pose.indices.length; i += 3) {
+    const root = find(pose.indices[i]);
+    parent[find(pose.indices[i + 1])] = root; parent[find(pose.indices[i + 2])] = root;
+  }
+  const components = new Map();
+  for (let i = 0; i < pose.indices.length; i += 3) {
+    const root = find(pose.indices[i]);
+    if (!components.has(root)) components.set(root, []);
+    components.get(root).push(i);
+  }
+  let closedComponents = 0;
+  for (const [root, triangles] of components) {
+    const edges = new Map();
+    let volume = 0;
+    for (const i of triangles) {
+      for (let j = 0; j < 3; j++) {
+        const a = pose.indices[i + j], b = pose.indices[i + (j + 1) % 3], key = Math.min(a, b) + ':' + Math.max(a, b);
+        const edge = edges.get(key) || { count: 0, winding: 0 };
+        edge.count++; edge.winding += a < b ? 1 : -1; edges.set(key, edge);
+      }
+      const normal = triangleNormal(pose, i), a = pose.indices[i] * 3, origin = root * 3;
+      for (let axis = 0; axis < 3; axis++) volume += (pose.positions[a + axis] - pose.positions[origin + axis]) * normal[axis] / 6;
+    }
+    for (const edge of edges.values()) {
+      assert.ok(edge.count <= 2, 'Mesh component ' + root + ' has no edge shared by more than two faces');
+      if (edge.count === 2) assert.equal(edge.winding, 0, 'Adjacent faces agree on outward winding');
+    }
+    // Facial and clothing appliques intentionally remain open, front-facing surfaces.
+    if (Array.from(edges.values()).every(edge => edge.count === 2)) {
+      closedComponents++;
+      assert.ok(volume > 1e-6, 'Closed component ' + root + ' has positive volume and outward normals');
+    }
+  }
+  assert.ok(closedComponents >= 10, 'Body and equipment retain closed three-dimensional silhouettes');
+});
+
+test('eight-direction silhouette keeps player scale and all action poses avoid collapsed triangles', () => {
+  const r = runtime();
+  for (let direction = 0; direction < 8; direction++) {
+    const yaw = direction * Math.PI / 4;
+    r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
+    for (const action of ['idle', 'walk', 'run', 'attack', 'jump']) {
+      r.player.grounded = action !== 'jump'; r.player.z = action === 'jump' ? 15 : 0;
+      r.player.attacking = action === 'attack' ? .12 : 0;
+      r.player.walkPhase = Math.PI / 3;
+      const speed = action === 'run' ? 200 : action === 'walk' ? 140 : 0;
+      const pose = r.step(1 / 60, speed * Math.cos(yaw), speed * Math.sin(yaw));
+      finitePose(pose); nondegenerateMesh(pose);
+      const ids = new Set(Array.from(pose.indices.slice(0, pose.weaponTriangleStart * 3)));
+      let minZ = Infinity, maxZ = -Infinity, maxRadius = 0;
+      for (const id of ids) {
+        const k = id * 3, z = pose.positions[k + 2] - r.player.z;
+        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+        maxRadius = Math.max(maxRadius, Math.hypot(pose.positions[k] - r.player.x, pose.positions[k + 1] - r.player.y));
+      }
+      assert.ok(minZ > -3 && maxZ >= 32 && maxZ < 40, action + ' preserves character height and foot clearance');
+      assert.ok(maxRadius < 22, action + ' keeps the unarmed silhouette close to the original collision footprint');
+    }
+  }
+});
+
+test('animation reuses pose buffers and preview sampling does not overwrite the active player', () => {
+  const r = runtime(), first = r.mesh();
+  const keys = ['matrices', 'positions', 'rotations', 'capePose', 'indices', 'materials'];
+  const buffers = Object.fromEntries(keys.map(key => [key, first[key]]));
+  for (let i = 0; i < 180; i++) {
+    r.player.walkPhase += .15;
+    const pose = r.step(1 / 60, 140, 0);
+    assert.equal(pose, first);
+    for (const key of keys) assert.equal(pose[key], buffers[key], key + ' is reused');
+  }
+  const before = Array.from(first.positions);
+  const preview = r.rig.sample({ ...r.player, x: 1000, z: 12, dirX: -1, dirY: 0 });
+  finitePose(preview);
+  assert.notEqual(preview.positions, first.positions);
+  assert.deepEqual(Array.from(first.positions), before);
+  assert.equal(r.mesh(), first);
+});
+
+test('all sword vertices remain rigidly attached to the weapon bone during every attack direction', () => {
+  const r = runtime(), bone = r.rig.hierarchy().findIndex(b => b.name === 'weapon');
+  const reference = weaponLocalVertices(r.mesh(), bone);
+  assert.ok(reference.length > 0);
+  for (let i = 0; i < 48; i++) {
+    const yaw = Math.floor(i / 6) * Math.PI / 4;
+    r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
+    r.player.attacking = .19 - i % 6 * .03;
+    r.player.z = i % 3 * 5; r.player.grounded = r.player.z === 0; r.player.walkPhase += .2;
+    const pose = r.step(1 / 60, 140 * Math.cos(yaw), 140 * Math.sin(yaw));
+    const current = weaponLocalVertices(pose, bone);
+    assert.equal(current.length, reference.length);
+    current.forEach((v, vertex) => v.forEach((value, axis) => {
+      assert.ok(Math.abs(value - reference[vertex][axis]) < 1e-8, 'Sword vertex stays fixed in hand-relative space');
+    }));
+  }
 });
 
 test('parent transforms propagate naturally through gait, run, jump, turn, hit and attack', () => {
@@ -134,13 +255,20 @@ test('weapon mesh stays hidden at rest and renders only during attack', () => {
   const noop = () => {};
   r.context.G.Views.entities.init({ tri: (...args) => calls.push(args), shadowDisc: noop, localBox: noop,
     box: noop, octahedron: noop, localToWorld: (x, y) => ({ x, y }) });
-  const weaponTriangles = r.rig.stats().weaponTriangles;
-  assert.equal(weaponTriangles, 40);
+  const stats = r.rig.stats(), weaponTriangles = stats.weaponTriangles;
+  assert.ok(weaponTriangles > 0 && weaponTriangles <= 200);
+  function validDrawCalls() {
+    calls.forEach(args => {
+      assert.ok(args.length === 15 && args.every(Number.isFinite));
+      assert.ok(Math.abs(Math.hypot(...args.slice(0, 3)) - 1) < 1e-8, 'Normals remain unit length after skinning');
+      assert.ok(args.slice(3, 6).every(channel => channel >= 0 && channel <= 255), 'Each material has a valid RGB palette entry');
+    });
+  }
 
   r.context.G.Views.entities.drawPlayer(r.player, 0);
   assert.equal(r.rig.sample(r.player).weaponVisible, false);
-  assert.equal(calls.length, 380 - weaponTriangles + 48);
-  calls.forEach(args => assert.ok(args.length === 15 && args.every(Number.isFinite)));
+  assert.equal(calls.length, stats.triangles - weaponTriangles + 48);
+  validDrawCalls();
   assert.ok(calls.some(args => args[3] > args[4] && args[3] > args[5]));
 
   calls.length = 0;
@@ -148,8 +276,15 @@ test('weapon mesh stays hidden at rest and renders only during attack', () => {
   r.step();
   r.context.G.Views.entities.drawPlayer(r.player, 0);
   assert.equal(r.rig.sample(r.player).weaponVisible, true);
-  assert.equal(calls.length, 380 + 48);
-  calls.forEach(args => assert.ok(args.length === 15 && args.every(Number.isFinite)));
+  assert.equal(calls.length, stats.triangles + 48);
+  validDrawCalls();
+  for (const feedback of [{ hurtFlash: .1, invuln: 0 }, { hurtFlash: 0, invuln: .4 }]) {
+    Object.assign(r.player, feedback); calls.length = 0; r.step();
+    const before = JSON.stringify(r.player);
+    r.context.G.Views.entities.drawPlayer(r.player, 0);
+    validDrawCalls();
+    assert.equal(JSON.stringify(r.player), before, 'Rendering palette feedback never changes gameplay state');
+  }
 
   const preview = { ...r.player, x: 1000, dirX: -1, dirY: 0 };
   assert.ok(r.rig.sample(preview).positions.every(Number.isFinite));

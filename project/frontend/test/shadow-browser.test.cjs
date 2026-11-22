@@ -67,7 +67,8 @@ async function main() {
       const firstFrameMs=await evaluate('G.Game.time=3;(()=>{const t=performance.now();G.Game.render(1/60);return +(performance.now()-t).toFixed(2)})()');
       await evaluate('renderFrames(30)');
       assert.deepEqual(await evaluate('G.Map.errors()'),[]);
-      assert.equal(await evaluate('G.Lights.playerLight()===null&&!G.Lights.gloomOn()'),true);
+      assert.equal(await evaluate('G.Lights.playerLight()===null'),true);
+      if(!baseline)assert.equal(await evaluate('G.Lights.gloomOn()'),true);
       const metrics=await evaluate(`(()=>{const times=[];for(let i=0;i<120;i++){const t=performance.now();G.Game.render(1/60);times.push(performance.now()-t);}times.sort((a,b)=>a-b);
         return {medianMs:+times[60].toFixed(2),p95Ms:+times[114].toFixed(2),triangles:G.Render3D.stats().tris,lights:G.Lights.activeCount(),shadowStats:G.Lights.shadowStats?G.Lights.shadowStats():null};})()`);
       const shot=await command('Page.captureScreenshot',{format:'png'});

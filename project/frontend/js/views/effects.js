@@ -207,6 +207,9 @@
     for (var i = 0; i < ordered.length; i++) {
       var entry = ordered[i];
       if (entry.kind !== 'interact' || entry.visibility < .02) continue;
+      // 近处操作目标保持可读；未聚焦标记随世界一起隐去，避免暴露远处物件。
+      var visibility = entry.focused || !G.Lights || !G.Lights.enabled ? 1 : G.Lights.visibilityAt(entry.x, entry.y, entry.hintZ);
+      if (visibility < .02) continue;
       var point = G.Render3D.project(entry.x, entry.y, entry.hintZ);
       var x = point.x / G.Render3D.SW * width, y = point.y / G.Render3D.SH * height;
       // 不贴边追踪离屏目标，也不让标记侵入顶部 HUD 或底部操作卡片。
@@ -237,7 +240,7 @@
       node.setAttribute('data-interacted', done ? 'true' : 'false');
       node.setAttribute('aria-label', entry.label + (done ? '，已交互' : '，未交互'));
       node.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
-      node.style.opacity = (entry.visibility * (focused ? 1 : .9)).toFixed(3);
+      node.style.opacity = (entry.visibility * (focused ? 1 : .9) * visibility).toFixed(3);
       node.style.filter = 'brightness(' + (1 - .45 * entry.dim).toFixed(4) + ')';
     }
     Object.keys(hintNodes).forEach(function (key) {
@@ -268,6 +271,38 @@
       // 被前一粒透明边缘切掉。两层小方片保留像素风的软边，不加新纹理。
       P.billboardQuad(p.x, p.y, p.z, radius, p.r, p.g, p.b, alpha * 0.36, 4);
       P.billboardQuad(p.x, p.y, p.z, radius * 0.58, p.r, p.g, p.b, alpha * 0.64, 4);
+    }
+  }
+
+  function drawFireflies(items) {
+    for (var i = 0; i < items.length; i++) {
+      var f = items[i];
+      // 细小黄绿发光体使用深度测试，掩体后的虫体不能穿透显示。
+      P.billboardQuad(f.x, f.y, f.z, .65, 210, 235, 105, f.alpha * .85, 2);
+      if (P.lightHalo) P.lightHalo(f.x, f.y, f.z, 5, 176, 213, 83, f.alpha * .12, .6);
+    }
+  }
+
+  function drawBottledFlame(items) {
+    for (var i = 0; i < items.length; i++) {
+      var f = items[i], a = f.alpha, r = 4.4 * f.pulse;
+      // 以逐行像素片构成圆形火核和跳动火舌；深度测试，不生成有独立寿命的尾迹。
+      for (var row = -3; row <= 3; row++) {
+        var half = Math.sqrt(Math.max(0, r * r - row * row * 1.44));
+        for (var col = -3; col <= 3; col++) {
+          var dx = col * 1.2;
+          if (Math.abs(dx) > half) continue;
+          var hot = Math.abs(col) <= 1 && Math.abs(row) <= 1;
+          P.billboardQuad(f.x + dx, f.y, f.z + row * 1.2, .65,
+            250, hot ? 218 : 108 + (row + 3) * 10, hot ? 126 : 30, a * .9, 2);
+        }
+      }
+      for (var tip = 0; tip < 3; tip++) {
+        var rise = 4 + tip * 1.8 + Math.sin(f.age * 8 + tip) * .8;
+        P.billboardQuad(f.x + Math.sin(f.age * 5 + tip) * 1.2, f.y, f.z + rise,
+          1.6 - tip * .4, 255, 158 + tip * 26, 52 + tip * 20, a * (.7 - tip * .16), 2);
+      }
+      if (P.lightHalo) P.lightHalo(f.x, f.y, f.z, 26, 250, 147, 51, a * .30, 5, 1.12);
     }
   }
 
@@ -303,6 +338,8 @@
     drawInteractionHints: drawInteractionHints,
     drawParticles: drawParticles,
     drawDust: drawDust,
+    drawFireflies: drawFireflies,
+    drawBottledFlame: drawBottledFlame,
     drawMenuScene: drawMenuScene
   };
 })(window);

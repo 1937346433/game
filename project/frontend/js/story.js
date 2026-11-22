@@ -460,13 +460,15 @@
       /* ---------- 状态类 ---------- */
       case 'set': {
         var beforeSet = flags[cmd.flag];
-        flags[cmd.flag] = cmd.value;
+        flags[cmd.flag] = normalizeItemQuantity(cmd.flag, cmd.value);
+        if (flags[cmd.flag] !== beforeSet) flagRevision++;
         itemGained(cmd.flag, beforeSet, flags[cmd.flag]);
         return false;
       }
       case 'add': {
         var beforeAdd = flags[cmd.flag];
-        flags[cmd.flag] = numOf(beforeAdd) + numOf(cmd.value);
+        flags[cmd.flag] = normalizeItemQuantity(cmd.flag, numOf(beforeAdd) + numOf(cmd.value));
+        if (flags[cmd.flag] !== beforeAdd) flagRevision++;
         itemGained(cmd.flag, beforeAdd, flags[cmd.flag]);
         return false;
       }
@@ -547,6 +549,7 @@
      运行控制
      ============================================================ */
   var onChange = null;   // 事件结束时回调（game.js 用来落盘）
+  var flagRevision = 0;  // 重复调查后终于满足领取条件，也必须在对白出现时保存奖励。
 
   // Stable identity follows a place, not its translated label, list order, or
   // open/closed event variant. Procedural floors also include their map seed.
@@ -616,10 +619,11 @@
     }
     if (game && game.state === 'playing') game.state = 'story';
 
+    var acceptedRevision = flagRevision;
     step(game);
     // Save on acceptance, even while dialogue is open. Closing or refreshing
     // that page must not lose the visit; cancelled item pickers never get here.
-    if (vm.active && onChange && (interactionChanged || committedItem)) onChange();
+    if (vm.active && onChange && (interactionChanged || committedItem || flagRevision !== acceptedRevision)) onChange();
     return true;
   }
 
@@ -1011,12 +1015,16 @@
      ============================================================ */
   function load(save) {
     if (G.ItemChoice) G.ItemChoice.dismiss();
+    if (G.Fireflies) G.Fireflies.reset();
+    if (G.BottledFlame) G.BottledFlame.reset();
     flags = {};
     seen = {};
     interactions = Object.create(null);
     interactionRevision++;
     if (save && save.story && typeof save.story === 'object') {
-      if (save.story.flags && typeof save.story.flags === 'object') flags = save.story.flags;
+      if (save.story.flags && typeof save.story.flags === 'object') {
+        Object.keys(save.story.flags).forEach(function (key) { flags[key] = normalizeItemQuantity(key, save.story.flags[key]); });
+      }
       if (save.story.seen && typeof save.story.seen === 'object') seen = save.story.seen;
       var savedInteractions = save.story.interactions;
       if (savedInteractions && typeof savedInteractions === 'object' && !Array.isArray(savedInteractions)) {
@@ -1043,6 +1051,8 @@
 
   function reset() {
     if (G.ItemChoice) G.ItemChoice.dismiss();
+    if (G.Fireflies) G.Fireflies.reset();
+    if (G.BottledFlame) G.BottledFlame.reset();
     flags = {};
     seen = {};
     interactions = Object.create(null);
@@ -1067,6 +1077,10 @@
   /* ============================================================
      对外接口
      ============================================================ */
+  function normalizeItemQuantity(flag, value) {
+    return G.Inventory && G.Inventory.normalizeQuantity ? G.Inventory.normalizeQuantity(flag, value) : value;
+  }
+
   G.Story = {
     /* --- 数据 --- */
     define: define,
@@ -1082,9 +1096,9 @@
     /* setFlag / addFlag 也要走 onChange：手工地图上"按变量决定挡不挡路"的门，
        靠的就是这个回调重建障碍表。外部（调试、测试、道具系统）直接改变量时，
        如果这里不发通知，门的状态就要等到下一个事件播完才更新。 */
-    setFlag: function (k, v) { flags[k] = v; if (onChange) onChange(); return v; },
+    setFlag: function (k, v) { flags[k] = normalizeItemQuantity(k, v); if (onChange) onChange(); return flags[k]; },
     addFlag: function (k, n) {
-      flags[k] = numOf(flags[k]) + numOf(n);
+      flags[k] = normalizeItemQuantity(k, numOf(flags[k]) + numOf(n));
       if (onChange) onChange();
       return flags[k];
     },

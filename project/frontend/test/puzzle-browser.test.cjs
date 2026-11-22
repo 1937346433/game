@@ -167,10 +167,15 @@ async function main() {
     assert.ok(Math.abs(delta.width-delta.height)<.1, 'Ring stays circular');
   }
   const lamp = () => evaluate('G.Game.world.props.find(p => p.label === "供电灯").lit');
-  const lampBrightness = () => evaluate(`(() => {
-    const lamp=G.Game.world.props.find(p=>p.label==="供电灯"), point=G.Render3D.project(lamp.x,lamp.y,45);
-    const pixels=G.Game.ctx.getImageData(Math.round(point.x*G.Game.canvas.width/G.Render3D.SW)-6,Math.round(point.y*G.Game.canvas.height/G.Render3D.SH)-6,12,12).data;
-    let total=0; for(let i=0;i<pixels.length;i+=4) total+=pixels[i]+pixels[i+1]+pixels[i+2]; return total;
+  const lampBrightness = (near=true) => evaluate(`(() => {
+    const lamp=G.Game.world.props.find(p=>p.label==="供电灯"), player=G.Game.player, x=player.x, y=player.y;
+    try {
+      if(${near}){player.x=lamp.x;player.y=lamp.y+32;G.Render3D.snap(player.x,player.y);}
+      G.Game.render(1/60);
+      const point=G.Render3D.project(lamp.x,lamp.y,45);
+      const pixels=G.Game.ctx.getImageData(Math.round(point.x*G.Game.canvas.width/G.Render3D.SW)-6,Math.round(point.y*G.Game.canvas.height/G.Render3D.SH)-6,12,12).data;
+      let total=0;for(let i=0;i<pixels.length;i+=4)total+=pixels[i]+pixels[i+1]+pixels[i+2];return total;
+    } finally {player.x=x;player.y=y;G.Render3D.snap(x,y);G.Game.render(1/60);}
   })()`);
   const autoKey = 'abyss.puzzle-lab.v1', manualKey = 'abyss.puzzle-lab.checkpoint.v1';
   function passed(message) { console.log('PASS ' + (++checks) + ' ' + message); }
@@ -228,7 +233,7 @@ async function main() {
       return;
     }
     await evaluate('step(40)');
-    assert.equal(await evaluate('G.Lights.playerLight() === null && !G.Lights.gloomOn()'), true);
+    assert.equal(await evaluate('G.Lights.playerLight() === null && G.Lights.gloomOn()'), true);
     assert.ok(await evaluate('document.querySelectorAll(".interaction-marker").length') >= 2);
     assert.equal(await evaluate('document.querySelectorAll(".interaction-marker.is-focused").length'), 0);
     await screenshot('discovery');
@@ -286,12 +291,15 @@ async function main() {
     await includes('#dlg-text', '供电：已切断');
     const darkCount = await evaluate('G.Lights.activeCount()');
     const darkLamp = await lampBrightness();
+    const darkRemoteLamp = await lampBrightness(false);
     await choice('接通电源'); await evaluate('step(1)');
     assert.equal(await lamp(), true);
     assert.ok(await evaluate('G.Lights.activeCount()') > darkCount);
-    assert.ok(await lampBrightness() > darkLamp);
+    assert.ok(await lampBrightness() > darkLamp,'switching on the lamp is visible when approached');
+    assert.ok(await lampBrightness(false) > darkRemoteLamp+20,'a lit distant lamp becomes visible beyond the player micro-light');
     await choice('切断电源'); await evaluate('step(1)');
     assert.equal(await lamp(), false);
+    assert.ok(await lampBrightness(false) <= darkRemoteLamp+20,'switching the lamp off restores distant darkness');
     await choice('接通电源'); await closePanel();
     await walk('KeyD', 63.333333); await walk('KeyS', 63.333333); await press('KeyE');
     await includes('#map-text', '测试房');
@@ -320,7 +328,7 @@ async function main() {
     assert.equal((await staminaRing()).visibility, 'visible');
     assert.ok(Math.abs((await staminaRing()).offset-37)<.01);
     await ringFollowsPlayer();
-    assert.equal(await evaluate('G.Lights.playerLight() === null && !G.Lights.gloomOn()'), true);
+    assert.equal(await evaluate('G.Lights.playerLight() === null && G.Lights.gloomOn()'), true);
     await press('KeyB'); await includes('#inventory-name', '还没有物品'); await closePanel();
     await press('KeyN'); await choice('桌上的便签'); await evaluate('step(180)');
     await includes('#dlg-text', '481'); await closePanel();
@@ -420,7 +428,7 @@ async function main() {
     await click('#btn-story'); await evaluate('step(240)');
     assert.equal(await evaluate('G.Game.world.mapId'), 'ch1.hall');
     await evaluate('G.Story.stop(G.Game); G.Input.clear()');
-    assert.equal(await evaluate('G.Lights.playerLight() === null && !G.Lights.gloomOn()'), true);
+    assert.equal(await evaluate('G.Lights.playerLight() === null && G.Lights.gloomOn()'), true);
     await press('KeyB');
     assert.equal(await evaluate('G.Inventory.owned().length'), 0, 'lab key must not become a story item');
     assert.equal(await evaluate(`localStorage.getItem('${autoKey}')`), labSnapshot);

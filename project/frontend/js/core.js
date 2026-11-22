@@ -35,6 +35,43 @@
     return d;
   };
 
+  // 随身光源只允许出现在玩家可达的一侧；精确线段检测不会跳过薄门板。
+  // out 由调用方复用；padding 给有体积的小火球留出安全间隙。
+  G.clampLightOffset = function (world, player, dx, dy, out, padding) {
+    var pad = padding || 0, px = player.x, py = player.y;
+    function crosses(x, y, x0, y0, x1, y1) {
+      x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+      if (Math.max(px, x) < x0 || Math.min(px, x) > x1 ||
+          Math.max(py, y) < y0 || Math.min(py, y) > y1) return false;
+      var vx = x - px, vy = y - py, enter = 0, exit = 1, a, b;
+      if (vx) { a = (x0 - px) / vx; b = (x1 - px) / vx;
+        enter = Math.max(enter, Math.min(a, b)); exit = Math.min(exit, Math.max(a, b)); }
+      if (vy) { a = (y0 - py) / vy; b = (y1 - py) / vy;
+        enter = Math.max(enter, Math.min(a, b)); exit = Math.min(exit, Math.max(a, b)); }
+      return enter <= exit;
+    }
+    function clear(x, y) {
+      if (world.isSolidAt && world.isSolidAt(x, y) || world.blocksIn && world.blocksIn(x, y, pad)) return false;
+      var blocks = world.blocks || [];
+      for (var i = 0; i < blocks.length; i++) {
+        var b = blocks[i];
+        if (crosses(x, y, b.x0, b.y0, b.x1, b.y1)) return false;
+      }
+      if (world.isWall) {
+        var T = G.TILE, x0 = Math.floor((Math.min(px, x) - pad) / T), x1 = Math.floor((Math.max(px, x) + pad) / T);
+        var y0 = Math.floor((Math.min(py, y) - pad) / T), y1 = Math.floor((Math.max(py, y) + pad) / T);
+        for (var ty = y0; ty <= y1; ty++) for (var tx = x0; tx <= x1; tx++) {
+          if (world.isWall(tx, ty) && crosses(x, y, tx * T, ty * T, (tx + 1) * T, (ty + 1) * T)) return false;
+        }
+      }
+      return !world.hasLineOfSight || world.hasLineOfSight(px, py, x, y);
+    }
+    var fraction = 1;
+    while (fraction > .06 && !clear(px + dx * fraction, py + dy * fraction)) fraction *= .5;
+    if (!clear(px + dx * fraction, py + dy * fraction)) fraction = 0;
+    out.x = px + dx * fraction; out.y = py + dy * fraction;
+  };
+
   /* mulberry32：小而稳定的确定性伪随机，用于地图生成与掉落重放 */
   G.mulberry32 = function (seed) {
     var a = seed >>> 0;
@@ -83,6 +120,7 @@
       window.addEventListener('keydown', function (e) {
         var act = KEYMAP[e.code] || KEYMAP[e.key];
         if (!act) return;
+        if (act === 'pause' && e.repeat) return;
         if (PREVENT[act]) e.preventDefault();
         if (!held[act]) fresh[act] = true;
         physical[e.code || e.key] = act;
@@ -267,6 +305,8 @@
     reset: function () {
       parts.length = 0; floats.length = 0;
       if (G.FootDust) G.FootDust.reset();
+      if (G.Fireflies) G.Fireflies.reset();
+      if (G.BottledFlame) G.BottledFlame.reset();
     },
 
     /* 供 3D 渲染器读取（粒子在世界空间，带独立高度） */

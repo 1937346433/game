@@ -80,6 +80,7 @@
       书桌: [25, 12],
       工具箱: [4, 11],
       引火用品箱: [6, 12],
+      萤火虫匣: [5, 13],
       书房立灯: [27, 13],
       地窖门: [26, 17]
     },
@@ -107,7 +108,7 @@
       // 储藏间：堆满箱子，留一条能侧身过的缝
       { kind: 'crate', at: '工具箱', label: '工具箱' },
       { kind: 'crate', at: '引火用品箱', label: '引火用品箱' },
-      { kind: 'crate', at: [5, 13], tw: 1.4, th: 1.4 },
+      { kind: 'crate', at: '萤火虫匣', label: '萤火虫匣', tw: 1.4, th: 1.4 },
       { kind: 'barrel', at: [7, 10], tw: .8, th: .8, h: 18 },
 
       // 走廊：血迹是纯装饰，不挡路
@@ -191,6 +192,7 @@
       出生点: [4, 2],
       出口: [28, 2],
       石门: [20, 10],
+      封火匣: [12, 16],
       石柱: [20, 6]
     },
 
@@ -206,7 +208,7 @@
       { kind: 'barrel', at: [11, 15], tw: .8, th: .8, h: 18 },
       { kind: 'barrel', at: [6, 2], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
       { kind: 'barrel', at: [3, 5], tw: .8, th: .8, h: 18, label: '破旧小木桶' },
-      { kind: 'crate', at: [12, 16] },
+      { kind: 'crate', at: '封火匣', label: '封火匣' },
 
       // 囚室：铁栏换成矮箱 + 血迹，够读就行
       { kind: 'crate', at: [3, 12], tw: 1.2, th: 1.2 },
@@ -369,6 +371,24 @@
       }]
     },
     {
+      // 从箱体前沿查看，避免在相邻引火用品箱前抢走 E 交互。
+      id: 'hall.fireflies', map: 'ch1.hall', trigger: 'interact', at: { marker: '萤火虫匣', dy: 24 },
+      radius: 32, label: '萤火虫匣', prompt: '按 E 查看', once: false,
+      interactedIf: 'ch1_萤火虫已取',
+      cmds: [{ t: 'if', cond: 'ch1_萤火虫已取',
+        then: [{ t: 'say', text: '匣子里只剩几圈玻璃瓶压出的灰印。三瓶萤火虫已经被你取走了。' }],
+        else: [{ t: 'if', cond: 'ch1_瓶装萤火虫 > 6',
+          then: [{ t: 'say', text: '匣子里还有三瓶萤火虫。\n同类最多叠放九瓶，请先留出三瓶的容量，再来领取。' }],
+          else: [
+            { t: 'set', flag: 'ch1_萤火虫已取', value: 1 },
+            { t: 'add', flag: 'ch1_瓶装萤火虫', value: 3 },
+            { t: 'play', sfx: 'pickup' },
+            { t: 'say', text: '你收起三瓶萤火虫。瓶里的光像轻轻闪动的呼吸。\n在背包中右键瓶子，选择“使用”，每瓶释放五只萤火虫，随身提供六十秒微光。\n同类最多叠放九瓶、占一格；萤火虫还在飞舞时不能重复使用。' }
+          ]
+        }]
+      }]
+    },
+    {
       id: 'hall.lamp', map: 'ch1.hall', trigger: 'interact', at: 'marker:书房立灯',
       radius: 55, label: '书房立灯', once: false, cond: '!ch1_书房灯已点亮',
       itemChoices: [
@@ -399,6 +419,23 @@
         { t: 'say', text: '比楼上冷得多。' },
         { t: 'say', text: '石壁在渗水，脚步声回来的时候\n总比你以为的慢半拍。' }
       ]
+    },
+
+    {
+      id: 'cellar.bottled-flame', map: 'ch1.cellar', trigger: 'interact', at: { marker: '封火匣', dy: 18 },
+      radius: 36, label: '封火匣', prompt: '按 E 查看', once: false, interactedIf: 'ch1_瓶装火焰已取',
+      cmds: [{ t: 'if', cond: 'ch1_瓶装火焰已取',
+        then: [{ t: 'say', text: '封火匣已空，两只琥珀瓶都已被你取走。' }],
+        else: [{ t: 'if', cond: 'ch1_瓶装火焰 > 3',
+          then: [{ t: 'say', text: '匣中还封着两瓶火焰。\n同类最多堆叠五瓶，请先留出两瓶的容量再领取。' }],
+          else: [
+            { t: 'set', flag: 'ch1_瓶装火焰已取', value: 1 },
+            { t: 'add', flag: 'ch1_瓶装火焰', value: 2 },
+            { t: 'play', sfx: 'pickup' },
+            { t: 'say', text: '你收起两瓶封存的火焰。\n按 B 打开背包，右键瓶子并选择“使用”，消耗 1 瓶，在右侧唤出随身火球，照明持续 120 秒。\n同类最多五瓶、占一格；火球未熄灭时不能重复使用。' }
+          ]
+        }]
+      }]
     },
 
     /* ---- 地窖：石柱。反复读，读数会累积到一个分支 ---- */

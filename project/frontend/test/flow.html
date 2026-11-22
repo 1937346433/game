@@ -237,7 +237,7 @@
       row(D.getElementById('inventory-name').textContent === '还没有物品',
         '没有物品时给出空状态而不是空白', D.getElementById('inventory-name').textContent);
       row(D.activeElement === D.getElementById('inventory-close'), '空背包默认聚焦关闭按钮', '');
-      row(D.getElementById('inventory-space').textContent === '已占 0 / 40 格', '空背包占格统计归零', '');
+      row(D.getElementById('inventory-space').textContent === '已占 0 / 50 格', '空背包占格统计归零', '');
 
       /* 世界冻结：按方向键不动、计时不走、敌人不推进 */
       var frozenX = Game.player.x, frozenY = Game.player.y, frozenT = Game.elapsed;
@@ -272,9 +272,9 @@
         // 长条钥匙也固定占一格，图标比例不再决定占格尺寸。
         row(tile && tile.style.gridColumn === '1 / span 1' && tile.style.gridRow === '1 / span 1',
           '钥匙固定占一格', tile ? tile.style.gridColumn + ' · ' + tile.style.gridRow : '没有物品块');
-        row(D.querySelectorAll('#inventory-grid .inventory-cell').length === 40,
-          '空格子铺满 10x4', 'cells=' + D.querySelectorAll('#inventory-grid .inventory-cell').length);
-        row(D.getElementById('inventory-space').textContent === '已占 1 / 40 格',
+        row(D.querySelectorAll('#inventory-grid .inventory-cell').length === 50,
+          '空格子铺满 10x5', 'cells=' + D.querySelectorAll('#inventory-grid .inventory-cell').length);
+        row(D.getElementById('inventory-space').textContent === '已占 1 / 50 格',
           '每件物品计为一个占用格', D.getElementById('inventory-space').textContent);
         row(D.getElementById('inventory-page').textContent === '物品 01 / 01',
           '物品序号以实际持有数为总数', D.getElementById('inventory-page').textContent);

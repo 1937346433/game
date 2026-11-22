@@ -55,6 +55,8 @@
       coinText: $('coin-text'),
       killText: $('kill-text'),
       timeText: $('time-text'),
+      flameChip: $('flame-chip'),
+      flameTime: $('flame-time'),
       // 手工地图专用的那一枚：显示地名，替代地牢那排统计
       mapChip: $('map-chip'),
       mapText: $('map-text'),
@@ -147,9 +149,49 @@
     $('btn-start').addEventListener('click', function () { self.startRun(); });
     $('btn-settings').addEventListener('click', function () { self.openSettings(); });
     $('btn-settings-close').addEventListener('click', function () { self.closeSettings(); });
+    el.settings.addEventListener('keydown', function (event) {
+      // 保留滑块的方向键和按钮的原生确认行为，避免按键传到游戏输入层。
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!event.repeat) self.closeSettings();
+      } else if (event.key === 'Tab') {
+        var controls = Array.prototype.filter.call(el.settings.querySelectorAll('input, button'), function (control) {
+          return !control.disabled && control.getClientRects().length;
+        });
+        var index = controls.indexOf(document.activeElement);
+        if (!controls.length) return;
+        if (event.shiftKey && index <= 0) {
+          event.preventDefault(); controls[controls.length - 1].focus();
+        } else if (!event.shiftKey && (index < 0 || index === controls.length - 1)) {
+          event.preventDefault(); controls[0].focus();
+        }
+      }
+    });
     $('btn-resume').addEventListener('click', function () { self.resume(); });
     $('btn-restart-layer').addEventListener('click', function () { self.restartLayer(); self.resume(); });
     $('btn-to-menu').addEventListener('click', function () { self.toMenu(); });
+    el.pause.addEventListener('keydown', function (event) {
+      if (self.state !== 'paused') return;
+      var buttons = Array.prototype.filter.call(el.pause.querySelectorAll('button'), function (button) {
+        return !button.disabled && button.getClientRects().length;
+      });
+      var index = buttons.indexOf(document.activeElement);
+      if (event.key === 'Escape' || event.code === 'KeyP') {
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) self.resume();
+      } else if (event.key === 'Tab' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault(); event.stopPropagation();
+        if (!buttons.length) return;
+        var step = event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey) ? -1 : 1;
+        var next = index < 0 ? (step < 0 ? buttons.length - 1 : 0) : (index + step + buttons.length) % buttons.length;
+        buttons[next].focus();
+      } else if ((event.key === 'Enter' || event.code === 'Space') && index >= 0) {
+        // 世界输入把空格当作攻击；菜单自行确认，避免恢复后顺带出刀。
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) buttons[index].click();
+      }
+    });
     /* "再来一局"要回到玩家刚刚所在的那张图：在剧情里死掉又被丢进随机地牢，
        是很难理解的一次跳转。 */
     $('btn-again').addEventListener('click', function () {
@@ -184,7 +226,9 @@
   Game.syncDiffButtons = function () {
     var btns = el.diffGroup.querySelectorAll('button[data-diff]');
     for (var i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle('active', btns[i].getAttribute('data-diff') === this.save.difficulty);
+      var selected = btns[i].getAttribute('data-diff') === this.save.difficulty;
+      btns[i].classList.toggle('active', selected);
+      btns[i].setAttribute('aria-pressed', String(selected));
     }
   };
 
@@ -302,7 +346,7 @@
 
     el.menu.classList.add('hidden');
     el.over.classList.add('hidden');
-    el.pause.classList.add('hidden');
+    hidePause();
     el.hud.classList.remove('hidden');
     this.state = 'playing';
     this.toast('第 1 层 · 清空敌人后进入传送门');
@@ -311,6 +355,8 @@
   // hpOverride：本层起始血量。跨层由 nextFloor 传入，重开本层沿用进入时的血量。
   Game.loadFloor = function (floor, hpOverride, movement) {
     if (G.ItemChoice) G.ItemChoice.dismiss();
+    if (G.Fireflies) G.Fireflies.reset();
+    if (G.BottledFlame) G.BottledFlame.reset();
     this.floor = floor;
     var seed = (this.seedBase + floor * 7919) >>> 0;
 
@@ -422,6 +468,8 @@
     // 否则作者只会看到"某个道具不见了"，查半天。
     if (G.Map.errors().length) showRuntimeError('地图 ' + id + ' 有问题：' + G.Map.errors().join('；'));
 
+    if (G.Fireflies) G.Fireflies.reset();
+    if (G.BottledFlame) G.BottledFlame.reset();
     this.world = w;
     if (G.Breakables) G.Breakables.enter(this);
     this.floor = w.floor;
@@ -521,7 +569,7 @@
 
     el.menu.classList.add('hidden');
     el.over.classList.add('hidden');
-    el.pause.classList.add('hidden');
+    hidePause();
     el.hud.classList.remove('hidden');
     this.state = 'playing';
     this.syncStoryProgress();
@@ -530,6 +578,8 @@
 
   Game.onPlayerDeath = function () {
     if (G.ItemChoice) G.ItemChoice.dismiss();
+    if (G.Fireflies) G.Fireflies.reset();
+    if (G.BottledFlame) G.BottledFlame.reset();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     this.state = 'over';
     G.Audio.play('over');
@@ -601,24 +651,45 @@
   Game.pause = function () {
     if (this.state !== 'playing') return;
     this.state = 'paused';
+    $('pause-place').textContent = this.world && this.world.handmade
+      ? (this.world.mapName || this.currentMap || '未知区域') : '无尽回廊 · 第 ' + this.floor + ' 层';
+    $('pause-time').textContent = fmtTime(this.elapsed);
+    if (!this.mode) $('btn-restart-layer').textContent = this.world && this.world.handmade ? '重新进入本区域' : '重开本层';
+    el.pause.inert = false;
+    el.pause.setAttribute('aria-hidden', 'false');
     el.pause.classList.remove('hidden');
+    G.Input.consume('pause');
+    $('btn-resume').focus({ preventScroll: true });
   };
+
+  function hidePause() {
+    if (el.pause.contains(document.activeElement)) document.activeElement.blur();
+    el.pause.inert = true;
+    el.pause.setAttribute('aria-hidden', 'true');
+    el.pause.classList.add('hidden');
+  }
 
   Game.resume = function () {
     if (this.state !== 'paused') return;
     this.state = 'playing';
-    el.pause.classList.add('hidden');
+    hidePause();
+    G.Input.consume('pause');
+    G.Input.consume('confirm');
+    G.Input.consume('attack');
+    this.canvas.focus({ preventScroll: true });
     this.lastTs = performance.now();
   };
 
   Game.toMenu = function () {
     if (G.ItemChoice) G.ItemChoice.dismiss();
+    if (G.Fireflies) G.Fireflies.reset();
+    if (G.BottledFlame) G.BottledFlame.reset();
     if (this.mode) this.mode.persist();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     // 剧情必须先收摊：否则解释器还活着，它结束时会把 state 又写回 playing
     if (G.Story && G.Story.isRunning()) G.Story.stop(null);
     this.state = 'menu';
-    el.pause.classList.add('hidden');
+    hidePause();
     el.over.classList.add('hidden');
     el.hud.classList.add('hidden');
     el.menu.classList.remove('hidden');
@@ -627,11 +698,24 @@
   };
 
   Game.openSettings = function () {
+    this.syncStoryProgress();
+    el.settings.inert = false;
+    el.settings.setAttribute('aria-hidden', 'false');
     el.settings.classList.remove('hidden');
+    el.menu.inert = true;
+    G.Input.clear();
+    el.settings.querySelector('.settings-fields').scrollTop = 0;
+    el.volRange.focus({ preventScroll: true });
   };
 
   Game.closeSettings = function () {
+    if (el.settings.contains(document.activeElement)) document.activeElement.blur();
+    el.settings.inert = true;
+    el.settings.setAttribute('aria-hidden', 'true');
     el.settings.classList.add('hidden');
+    el.menu.inert = false;
+    G.Input.clear();
+    $('btn-settings').focus({ preventScroll: true });
   };
 
   /* ---------------- 主循环 ---------------- */
@@ -656,6 +740,11 @@
     }
     this.time += dt;
     if (this.mode && this.mode.beforeUpdate()) return;
+
+    if (this.state === 'paused') {
+      if (G.Input.pressed('pause')) this.resume();
+      return;
+    }
 
     /* 剧情层先跑：它会读取本帧的按键边沿，并可能在同帧把 state 切成 'story'
        （对话中世界冻结）。放在最前面，才能保证它优先消费掉 E / 回车 / 空格。
@@ -703,6 +792,8 @@
       if (G.PlayerRig) G.PlayerRig.update(this, dt);
       if (G.Cape) G.Cape.update(this, dt);
       if (G.FootDust) G.FootDust.update(this, dt);
+      if (G.Fireflies) G.Fireflies.update(this, dt);
+      if (G.BottledFlame) G.BottledFlame.update(this, dt);
 
       G.Ent.updateBullets(this, dt);
 
@@ -756,6 +847,19 @@
     if (G.StaminaRing) G.StaminaRing.sync(this.player);
   };
 
+  Game.updateFlameHud = function () {
+    if (!el.flameChip || !el.flameTime) return;
+    var remaining = G.BottledFlame ? G.BottledFlame.remaining(this) : 0;
+    el.flameChip.classList.toggle('hidden', remaining <= 0);
+    if (remaining > 0) {
+      var seconds = Math.ceil(remaining), text = fmtTime(seconds);
+      if (el.flameTime.textContent !== text) {
+        el.flameTime.textContent = text;
+        el.flameChip.setAttribute('aria-label', '瓶装火焰剩余 ' + seconds + ' 秒');
+      }
+    }
+  };
+
   /* 手工地图换成剧情口径。地牢那排（层 / 金币 / 击杀 / 用时）是给"一局一局往下刷"
      设计的，放在剧情房间里既没用又出戏 —— 此时玩家真正需要的只有"我在哪"。
      两组读数互斥，同屏出现两套坐标系只会更乱。
@@ -798,6 +902,7 @@
     // 对白中的治疗和死亡帧也要刷新血量，即使 playing 状态的 updateHud 没有执行。
     this.updateHealthHud();
     if (G.HealthBar) G.HealthBar.render(dt);
+    this.updateFlameHud();
     // 使用本帧已求解的 3D 相机与角色骨架，不能在 updateHud 中投影上一帧的位置。
     if (G.StaminaRing) G.StaminaRing.render(this, dt);
   };
