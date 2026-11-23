@@ -43,7 +43,9 @@
 
 剩余瓶数由剧情标记 `ch1_瓶装萤火虫` 保存，领取状态由 `ch1_萤火虫已取` 保存；领取时两个标记一起进入存档，成功使用后的扣瓶也同步保存。瓶数规整为 0–9 的整数。
 
-已经释放的萤火虫属于临时效果，不写入存档。切换地图（包括原地替换网格）、死亡、返回主菜单、读取存档或重置剧情时立即清除虫体和光照；读档保留剩余瓶数，不恢复先前释放的虫群，也不退回已用掉的瓶子。新玩家或新世界实例不会继承上一场景的临时效果。单次玩家位移超过 96 单位按传送处理，冻结状态中的剧情挪位也立即重定位并清空速度；普通渲染读取不改变惯性状态。
+已经释放的萤火虫属于本次游玩的临时效果，不写入存档。同一局切换地图、剧情传送、换层、重进当前关卡或原地替换网格时，保留剩余时间、五只虫体和消散进度。世界或玩家实例变化只重新绑定空间和跟随目标，在新玩家所在的可达一侧立即定位并清空旧速度；普通渲染读取不改变惯性状态。
+
+死亡、返回主菜单、开始新的一局、读取存档或重置剧情时清除虫体和光照；读档保留剩余瓶数，不恢复先前释放的虫群，也不退回已用掉的瓶子。单次玩家位移超过 96 单位按传送处理，冻结状态中的剧情挪位也立即重定位并清空速度。两种随身照明效果的跨场景规则与回归见 [light-lifecycle.md](light-lifecycle.md)。
 
 ## 接入与验证
 
@@ -52,7 +54,7 @@
 - `js/core.js` 的 `G.LightFollow` 共用惯性积分、传送识别、距离限制与光源避障。
 - `js/fireflies.js` 管理虫群位置、寿命、障碍检查与清理。
 - `js/lights.js`、`js/views/effects.js` 与 `js/render3d.js` 共用虫群状态提交动态灯和绘制虫体。
-- `js/game.js` 与 `js/story.js` 接入游玩时间更新、切图、死亡、菜单和读档清理。
+- `js/game.js` 与 `js/core.js` 在转场清理场景粒子时保留随身效果；`js/story.js` 在读档、剧情重置时结束效果。
 
 惯性更新的相关 Node 回归 **108 项通过**，覆盖起步、走跑、急停、反向、20–144 FPS、暂停、跳跃、避障、传送，以及领取、道具消耗和动态光照；详细范围见 [light-follow.md](light-follow.md)。初版相关用例曾有 **69 项通过**，其中获取与场景装饰为 **10/10**，虫群、背包使用、画像和道具选择为 **23/23**。
 
@@ -66,6 +68,8 @@
 node --test project/frontend/test/firefly-acquisition.test.cjs project/frontend/test/scene-decor.test.cjs
 node --test project/frontend/test/fireflies.test.cjs project/frontend/test/inventory-use.test.cjs project/frontend/test/inventory-art.test.cjs
 node --test project/frontend/test/light-follow.test.cjs
+node --test project/frontend/test/light-lifecycle.test.cjs
+node project/frontend/test/light-lifecycle-browser.test.cjs
 node --test project/frontend/test/item-choice.test.cjs project/frontend/test/interaction-state.test.cjs project/frontend/test/lighting.test.cjs project/frontend/test/light-halo.test.cjs
 node project/frontend/test/firefly-browser.test.cjs
 node project/frontend/test/item-choice-browser.test.cjs

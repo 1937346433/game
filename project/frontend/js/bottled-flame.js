@@ -18,8 +18,12 @@
       ['playing', 'inventory', 'paused', 'story', 'item-choice'].indexOf(game.state) !== -1;
   }
   function items(game) {
-    if (list.length && (game !== session || !valid(game) || game.world !== world ||
-        game.world.grid !== grid || game.player !== player)) reset();
+    if (list.length && (game !== session || !valid(game))) reset();
+    if (list.length && (game.world !== world || game.world.grid !== grid || game.player !== player)) {
+      // 新场景沿用燃烧年龄；首帧就在新玩家的可达空间内，从零速度重新跟随。
+      world = game.world; grid = world.grid; player = game.player;
+      position(0, true);
+    }
     // 只有传送或冻结状态下的剧情挪位才重置；普通渲染读取不能抹掉惯性。
     if (list.length && G.LightFollow.needsSnap(orb, player, FOLLOW, game.state !== 'playing')) position(0, true);
     return list;

@@ -33,7 +33,7 @@
   /* ============================================================
      一层 · 门厅
      门厅(A) → 书房(B，桌上有钥匙) → 储藏间(C)
-     南边走廊尽头是上锁的地窖门，拿到钥匙才推得开 → 地窖
+     南边走廊尽头的门可自由往返地窖，切换落在对侧门前。
      ============================================================ */
   G.Map.define('ch1.hall', {
     name: '一层 · 门厅',
@@ -42,8 +42,7 @@
     seed: 1013,
     light: 0.92,
     tint: [1.02, 0.96, 0.90],     // 壁灯下的暖调
-    next: 'ch1.cellar',
-    healHp: 10,
+    gate: false,
 
     tiles: [
       '################################',
@@ -74,7 +73,7 @@
        剧本写 at:'marker:书桌'，道具写 at:'书桌' —— 两种写法都认（见 map.js）。 */
     markers: {
       出生点: [4, 16],
-      出口: [28, 18],
+      出口: [26, 17],
       书房门口: [26, 14],
       储藏间门口: [5, 9],
       书桌: [25, 12],
@@ -82,7 +81,8 @@
       引火用品箱: [6, 12],
       萤火虫匣: [5, 13],
       书房立灯: [27, 13],
-      地窖门: [26, 17]
+      地窖门: [26, 17],
+      地窖来向: [26, 15.5]
     },
 
     props: [
@@ -116,10 +116,8 @@
       { kind: 'blood', at: [16, 10], tw: 1.2, th: 1.2, solid: false, rot: 0.6 },
       { kind: 'lamp', at: [20, 14] },
 
-      // 地窖门：只有玩家带着钥匙实际交互过之后才推开。
-      // 钥匙只给"能不能开"的资格，开门次数才是碰撞状态本身；
-      // 位置卡在凹口的唯一入口上，所以它是真的挡路，而不只是好看。
-      { kind: 'door', at: '地窖门', label: '地窖门', solidIf: '!ch1_开门次数' },
+      // 实体门嵌入东南墙的缺口；关门挡住移动，按 E 自由切图。
+      { kind: 'door', at: '地窖门', label: '通往地窖', doorway: true, solid: true, pad: 0, rot: Math.PI },
 
       // 旧宅陈设：成组靠墙，地毯与书堆可通行，保留门口和调查点的空间。
       { kind: 'rug', at: [5.5, 15.4], tw: 2.6, th: 1.45, solid: false, label: '褪色门厅地毯' },
@@ -161,10 +159,10 @@
     seed: 2027,
     light: 0.70,
     tint: [0.84, 0.94, 1.16],     // 冷色，和门厅的暖调对着
-    next: 'ch1.hall',             // 原路返回：演示双向连接
+    gate: false,
 
     tiles: [
-      '################################',
+      '####.###########################',
       '#..............................#',
       '#..AAAAA.......................#',
       '#..AAAAA.......###########.....#',
@@ -189,14 +187,18 @@
     rooms: { A: '梯口', B: '石室', C: '囚室', D: '祭坛' },
 
     markers: {
-      出生点: [4, 2],
-      出口: [28, 2],
+      出生点: [4, 1.5],
+      出口: [4, 0],
+      门厅门: [4, 0],
+      门厅来向: [4, 1.5],
       石门: [20, 10],
       封火匣: [12, 16],
       石柱: [20, 6]
     },
 
     props: [
+      // 北墙开一格真实门洞，门框填满墙厚，落点位于室内一侧。
+      { kind: 'door', at: '门厅门', label: '返回门厅', doorway: true, solid: true, pad: 0 },
       { kind: 'stele', at: '石柱', h: 52 },
       { kind: 'pillar', at: [17, 5] },
       { kind: 'pillar', at: [22, 5] },
@@ -226,7 +228,7 @@
       { kind: 'urn', at: [2, 2], tw: .9, th: .9, pad: 6, rot: .1 },
       { kind: 'urn', at: [2, 3.5], tw: .65, th: .65, h: 16, pad: 5 },
       { kind: 'sack', at: [7, 2], tw: .8, th: .8, pad: 4, rot: .25 },
-      { kind: 'rug', at: [4.3, 3.5], tw: 2.2, th: 1.25, solid: false, label: '梯口旧地毯' },
+      { kind: 'rug', at: [4, 1.7], tw: 1.6, th: 1.1, solid: false, label: '梯口旧地毯' },
       { kind: 'urn', at: [14, 6.5], tw: .9, th: .9, pad: 6 },
       { kind: 'sack', at: [13, 7.7], tw: .85, th: .85, pad: 4, rot: -.3 },
       { kind: 'banner', at: [19, 4], dy: -15.1, solid: false, label: '石室挂毯' },
@@ -300,42 +302,39 @@
       ]
     },
 
-    /* ---- 已开启的门可复查，不再使用道具或累加开门次数 ---- */
+    /* ---- 双向场景门：独立落点、独立场景状态；E 的边沿只触发一次 ---- */
     {
       id: 'hall.door_already_open',
       map: 'ch1.hall',
       trigger: 'interact',
       at: 'marker:地窖门',
-      radius: 54,
-      label: '地窖门',
+      radius: 58,
+      interactSide: [0, -1],
+      interactWidth: 48,
+      label: '地窖',
+      prompt: '按 E 前往',
       once: false,
-      cond: 'ch1_开门次数',
-      hintStatus: '已开启',
-      interactedIf: 'ch1_开门次数',
+      hintStatus: '可往返',
+      hintZ: 52,
       cmds: [
-        { t: 'say', text: '地窖门已经开了。下面有风，带着铁锈味。' }
+        { t: 'door', map: 'ch1.cellar', from: 'marker:地窖门', entryDoor: 'marker:门厅门', to: 'marker:门厅来向', face: [0, 1] }
       ]
     },
-
-    /* ---- 持有道具只取得选择资格；确认之前不执行任何指令 ---- */
     {
-      id: 'hall.door_open',
-      map: 'ch1.hall',
+      id: 'cellar.return-hall',
+      map: 'ch1.cellar',
       trigger: 'interact',
-      at: 'marker:地窖门',
-      radius: 54,
-      label: '地窖门',
+      at: 'marker:门厅门',
+      radius: 58,
+      interactSide: [0, 1],
+      interactWidth: 48,
+      label: '门厅',
+      prompt: '按 E 返回',
       once: false,
-      cond: '!ch1_开门次数',
-      itemChoices: [
-        { item: 'rust-key', use: '将钥匙插入锁孔，转动后推开地窖门。' },
-        { item: 'lockpick', consume: 1, use: '挑开锁舌。开锁器的细齿会折断，消耗一件。' },
-        { item: 'prybar', use: '撬开锈蚀的锁扣，推开地窖门。' }
-      ],
+      hintStatus: '可往返',
+      hintZ: 52,
       cmds: [
-        { t: 'set', flag: 'ch1_开门次数', value: 1 },
-        { t: 'play', sfx: 'door' },
-        { t: 'say', text: '锁扣松动，门往里开了一条缝。\n下面有风，带着铁锈味。' }
+        { t: 'door', map: 'ch1.hall', from: 'marker:门厅门', entryDoor: 'marker:地窖门', to: 'marker:地窖来向', face: [0, -1] }
       ]
     },
 

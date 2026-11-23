@@ -75,9 +75,8 @@ test('pause, inventory and dialogue freeze flame animation, lifetime and invalid
   assert.equal(F.remaining(r.game),103);
 });
 
-test('map replacement, in-place dungeon generation, player replacement, death and reload discard the whole effect',()=>{
-  for(const invalidate of [r=>{r.game.world={...r.game.world};},r=>{r.game.world.grid=new Uint8Array(1024);},
-    r=>{r.game.player={...r.game.player};},r=>{r.game.player.hp=0;},r=>{r.game.state='over';},
+test('death, menu and reload discard the whole effect',()=>{
+  for(const invalidate of [r=>{r.game.player.hp=0;},r=>{r.game.state='over';},
     r=>{r.game.state='menu';},r=>r.G.FX.reset(),r=>r.G.Story.reset(),r=>r.G.Story.load({story:{flags:{},seen:{}}})]){
     const r=runtime();r.G.BottledFlame.start(r.game);r.frame();assert.equal(r.G.Lights.activeCount(),1);
     invalidate(r);r.frame();assert.equal(r.G.BottledFlame.items(r.game).length,0);assert.equal(r.G.Lights.activeCount(),0);

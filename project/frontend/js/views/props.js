@@ -98,6 +98,109 @@
     };
   }
 
+  // 场景门的开合只取切场动画进度；solidNow 表示碰撞，不再控制门板是否存在。
+  function doorPose(p, s, animated) {
+    var yaw = p.rot || 0, opening = p.solidNow === false ? 1 : 0;
+    if (p.doorway) {
+      opening = 0;
+      var transition = G.Game && G.Game.doorTransition;
+      if (animated !== false && transition && transition.animateDoor) {
+        var active = transition.phase === 'in' ? transition.arrivalDoor : transition.sourceDoor;
+        if (active === p) opening = transition.alpha;
+      }
+    }
+    var width = Math.max(8, s.sx - 5.2), depth = Math.max(3.4, s.sy * .5);
+    var front = p.doorway ? p.th * P.T * .5 - 4 : 0;
+    // 合页轴落在门板背侧边缘，向墙厚内的门洞转动，不扫过门前角色或穿入立框。
+    var hinge = P.localToWorld(p.x, p.y, yaw, -width * .5, front - depth * .5);
+    var leafYaw = yaw - opening * 1.34;
+    var center = P.localToWorld(hinge.x, hinge.y, leafYaw, width * .5, depth * .5);
+    return { x: center.x, y: center.y, hinge: hinge, yaw: leafYaw,
+      width: width, depth: depth, bottom: 2, top: s.h - 2 };
+  }
+
+  function doorBounds(p, animated) {
+    var d = doorPose(p, propSize(p), animated);
+    return { x: d.x, y: d.y, hw: d.width * .5, hh: d.depth * .5,
+      c: Math.cos(d.yaw), s: Math.sin(d.yaw), bottom: d.bottom, top: d.top, owner: p };
+  }
+
+  function drawDoor(p, s) {
+    var yaw = p.rot || 0, depth = p.doorway ? p.th * P.T : s.sy * 1.4;
+    var front = p.doorway ? depth * .5 - 2 : 0;
+    var postX = s.sx * .5 + .2, postWidth = 4.6;
+    function frame(lx, ly, z, sx, sy, h, r, g, b, boost) {
+      P.localBox(p.x, p.y, yaw, lx, ly, z, sx, sy, h, r, g, b, boost || 1);
+    }
+
+    if (p.doorway) {
+      // 石砌门套贯穿整块墙厚，两侧嵌入相邻墙砖；横过梁补齐门洞上方。
+      var courseH = (s.h + 1) / 3;
+      for (var side = -1; side <= 1; side += 2) {
+        for (var course = 0; course < 3; course++) {
+          var tone = (course + (side > 0 ? 1 : 0)) % 2 ? 7 : 0;
+          frame(side * (s.sx * .5 + 2.2), 0, course * courseH,
+            6.4, depth + 1.4, courseH - .45, 141 + tone, 149 + tone, 133 + tone, 1.07);
+        }
+      }
+      frame(0, 0, s.h + 1, s.sx + 10.8, depth + 1.4, 3.65, 151, 157, 138, 1.08);
+    }
+
+    // 门槛、厚木立框和完整上梁。所有部件共用局部坐标，旋转后仍与墙面对齐。
+    frame(0, 1, .55, s.sx + 3, depth + 4, 1.45, 133, 138, 121, 1.12);
+    for (var post = -1; post <= 1; post += 2) {
+      frame(post * postX, front, 1.3, postWidth, 8, s.h + .7,
+        s.cr * .64, s.cg * .60, s.cb * .54, 1.1);
+      frame(post * postX, front + 4.25, 3.3, postWidth * .65, .7, s.h - 4,
+        s.cr * .9, s.cg * .82, s.cb * .7, 1.08);
+      frame(post * postX, front, 1.5, postWidth + 1, 8.6, 4, 75, 78, 70, 1.07);
+    }
+    frame(0, front, s.h - 1, s.sx + 5.6, 8.6, 4,
+      s.cr * .77, s.cg * .69, s.cb * .59, 1.12);
+
+    // 门扇围绕真实合页转动，木板、铁箍和把手随门扇一起转动；开门也不删除几何。
+    var d = doorPose(p, s, true), height = d.top - d.bottom;
+    function leaf(lx, ly, z, sx, sy, h, r, g, b, boost) {
+      P.localBox(d.hinge.x, d.hinge.y, d.yaw, lx, ly + d.depth * .5, z, sx, sy, h, r, g, b, boost || 1);
+    }
+    leaf(d.width * .5, 0, d.bottom, d.width, d.depth, height,
+      s.cr * .55, s.cg * .49, s.cb * .43, 1.06);
+    for (var plank = 0; plank < 5; plank++) {
+      var toneWood = [1.04, .91, 1, .95, 1.07][plank];
+      leaf((plank + .5) * d.width / 5, 0, d.bottom + .35,
+        d.width / 5 - .45, d.depth + .15, height - .7,
+        s.cr * toneWood, s.cg * toneWood * .89, s.cb * toneWood * .77, 1.1);
+    }
+    // 两面都建模，南墙的背面、开启后的侧面也能读出实体门板。
+    for (var face = -1; face <= 1; face += 2) {
+      var skin = face * (d.depth * .5 + .45);
+      for (var band = 0; band < 2; band++) {
+        var bz = d.bottom + height * (band ? .76 : .23);
+        leaf(d.width * .5, skin, bz, d.width * .94, .8, 2.8, 69, 76, 73, 1.14);
+        leaf(.8, skin + face * .45, bz - .7, 1.6, 1.8, 4.2, 108, 111, 91, 1.12);
+        for (var bolt = 0; bolt < 2; bolt++) {
+          leaf(d.width * (bolt ? .84 : .17), skin + face * .6, bz + .8,
+            1.1, .65, 1.1, 171, 151, 108, 1.12);
+        }
+      }
+      for (var grain = 0; grain < 3; grain++) {
+        leaf(d.width * (.15 + grain * .3), face * (d.depth * .5 + .12),
+          d.bottom + height * (.33 + grain % 2 * .09), .45, .2, height * .23,
+          s.cr * .7, s.cg * .62, s.cb * .54, 1);
+      }
+      var handleX = d.width * .79, handleZ = d.bottom + height * .47;
+      leaf(handleX, skin, handleZ - 1, 3.4, .9, 6.6, 77, 82, 75, 1.1);
+      leaf(handleX - 1.1, skin + face * 1.1, handleZ, .9, 1.4, 4.2, 193, 157, 91, 1.12);
+      leaf(handleX + 1.1, skin + face * 1.1, handleZ, .9, 1.4, 4.2, 193, 157, 91, 1.12);
+      leaf(handleX, skin + face * 1.6, handleZ, 3, .7, .9, 205, 174, 108, 1.12);
+      leaf(handleX, skin + face * 1.6, handleZ + 3.3, 3, .7, .9, 205, 174, 108, 1.12);
+    }
+    if (!(P.coverDrawing && P.coverDrawing())) {
+      P.castShadow(d.x, d.y, d.width * .45, d.top, .20, p);
+      P.shadowDisc(d.x, d.y, d.width * .4, .24);
+    }
+  }
+
   // 桌边陶盆：低面数叶片与木材走同一套真实光照，避免贴图装饰悬浮。
   function deskPlant(p, s, yaw) {
     if (!P.tri) return;
@@ -291,27 +394,6 @@
         }
         break;
       }
-      case 'door': {
-        if (p.solidNow === false) break;
-        // 分板、横向拼缝与两侧铰链铆钉让厚木门更像可开启的实体。
-        for (var panel = -1; panel <= 1; panel++) {
-          local(panel * s.sx * 0.25, s.sy * 0.28, 5,
-            s.sx * 0.19, 0.85, s.h * 0.72,
-            s.cr * 0.77, s.cg * 0.79, s.cb * 0.78, 1.03);
-          local(panel * s.sx * 0.25, s.sy * 0.285, s.h * 0.18,
-            s.sx * 0.15, 0.5, 1.2, 182, 148, 96, 1.05);
-        }
-        for (var hinge = -1; hinge <= 1; hinge += 2) {
-          local(hinge * s.sx * 0.44, s.sy * 0.3, s.h * 0.26,
-            2.2, 1.5, s.h * 0.12,
-            goldR * 0.74, goldG * 0.69, goldB * 0.55, 1.12);
-          stud(hinge * s.sx * 0.44, s.sy * 0.47, s.h * 0.28, 1.3);
-          stud(hinge * s.sx * 0.44, s.sy * 0.47, s.h * 0.38, 1.3);
-        }
-        local(s.sx * 0.31, s.sy * 0.18, s.h * 0.48,
-          2.6, 2.6, 2.6, goldR, goldG, goldB, 1.15);
-        break;
-      }
       default: break;
     }
   }
@@ -326,7 +408,7 @@
       if (Math.abs(p.x - cam.x) > 520 + margin || p.y < cam.y - 520 - margin || p.y > cam.y + 340 + margin) return;
     }
     if (p.breakFlash > 0) { s.cr = Math.min(240, s.cr + 55); s.cg += 35; s.cb += 20; }
-    var open = p.kind === 'door' && p.solidNow === false;
+    if (p.kind === 'door') { drawDoor(p, s); return; }
     var i, lx, ly;
 
     /* 贴地阴影：有高度的东西不给影子就会"浮"在地砖上。
@@ -334,7 +416,7 @@
        方向取决于实际灯光位置，不随玩家位置旋转。 */
     /* 半透明回绘只重画物体本身，避免重复提交同一物体的接触影和长影。 */
     var ghost = P.coverDrawing && P.coverDrawing();
-    if (!open && !s.k.flat && !s.k.mounted && s.h > 6 && !ghost) {
+    if (!s.k.flat && !s.k.mounted && s.h > 6 && !ghost) {
       var pr = Math.max(s.sx, s.sy) * 0.5;
       P.castShadow(p.x, p.y, pr, s.h, 0.20, p);
       P.shadowDisc(p.x, p.y, pr, 0.3);
@@ -503,28 +585,6 @@
           p.y + Math.cos(steleYaw) * s.sy * .54, s.h * .62, 13, 154, 211, 196, .20 * pulse, 1);
         break;
       }
-      case 'door': {
-        // 门框永远在：开着的门只剩下框，玩家一眼就知道"这里是通道"
-        var fw = P.T * 0.09;
-        P.box(p.x - s.sx * 0.5 + fw * 0.5, p.y, 0, fw, s.sy * 1.4, s.h + 5, p.rot,
-          s.cr * 0.8, s.cg * 0.8, s.cb * 0.86, 1.08);
-        P.box(p.x + s.sx * 0.5 - fw * 0.5, p.y, 0, fw, s.sy * 1.4, s.h + 5, p.rot,
-          s.cr * 0.8, s.cg * 0.8, s.cb * 0.86, 1.08);
-        if (!open) {
-          P.box(p.x, p.y, 1, s.sx * 0.94, s.sy * 0.5, s.h, p.rot, s.cr, s.cg, s.cb, s.top);
-          // 门板沿用家具木色，凹槽和一道横撑交代手工拼装感。
-          for (i = -1; i <= 1; i += 2) {
-            P.localBox(p.x, p.y, p.rot || 0, i * s.sx * .17, s.sy * .27, 3,
-              .55, .5, s.h - 5, s.cr * .78, s.cg * .84, s.cb * .83, 1);
-          }
-          P.localBox(p.x, p.y, p.rot || 0, 0, s.sy * .29, s.h * .27,
-            s.sx * .83, .7, 2.2, s.cr * 1.08, s.cg * 1.10, s.cb * 1.04, 1);
-          // 门把手：一个亮点就够，像素尺寸下多了会糊
-          var hx = p.x + Math.cos(p.rot || 0) * s.sx * 0.34;
-          P.box(hx, p.y, s.h * 0.5, 3, 3, 3, p.rot, 214, 186, 120, 1.1);
-        }
-        break;
-      }
       case 'barrel': {
         var barrelYaw = p.rot || 0.3927;
         // 中段鼓起，两端收拢；环箍紧贴桶板而非悬在桶外。
@@ -624,6 +684,7 @@
     init: function (prim) { P = prim; if (G.Chests) G.Chests.init(prim); },
     ready: ready,
     propSize: propSize,
+    doorBounds: doorBounds,
     drawProp: drawProp,
     drawPropDecals: drawPropDecals
   };

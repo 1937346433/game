@@ -42,7 +42,9 @@
 
 暂停、背包、对话及道具选择冻结计时和火焰动画。到 120 秒时清空唯一效果列表，将火球透明度和强度归零；同一渲染帧不再提交火焰像素片、光晕或动态灯，并隐藏倒计时。
 
-切图、换层、死亡、回菜单、读档、重置剧情或重置特效都会清除火球；读取效果时还会验证世界、地图网格与玩家身份。效果不使用延迟定时器，不留下独立余烬或尾迹，不写入存档。剩余瓶数正常保存，读档不会恢复火球或返还已使用的瓶子。
+同一局切图、剧情传送、换层或重进当前关卡保留燃烧年龄与剩余时间，世界、网格或玩家身份变化时立即重新绑定并清空旧跟随速度。新场景的火焰、光晕、动态灯和 HUD 继续读取同一份寿命，倒计时不会重新从 `02:00` 开始；最后 2 秒的淡出也不会被转场打断。
+
+死亡、回菜单、开始新的一局、读档、重置剧情或显式完整重置特效仍清除火球。场景粒子清理使用 `G.FX.reset({ keepPlayerEffects: true })`，清除旧场景粒子与脚步扬尘，保留随身计时效果；无参数的 `G.FX.reset()` 仍全部清除。效果不使用延迟定时器，不留下独立余烬或尾迹，不写入存档。剩余瓶数正常保存，读档不会恢复火球或返还已使用的瓶子。详见 [light-lifecycle.md](light-lifecycle.md)。
 
 ## 验证
 
@@ -59,6 +61,8 @@
 ```powershell
 node --test project/frontend/test/bottled-flame.test.cjs project/frontend/test/inventory-use.test.cjs project/frontend/test/inventory-art.test.cjs project/frontend/test/fireflies.test.cjs project/frontend/test/firefly-acquisition.test.cjs project/frontend/test/item-choice.test.cjs project/frontend/test/interaction-state.test.cjs project/frontend/test/lighting.test.cjs project/frontend/test/light-halo.test.cjs project/frontend/test/scene-decor.test.cjs
 node --test project/frontend/test/light-follow.test.cjs
+node --test project/frontend/test/light-lifecycle.test.cjs
+node project/frontend/test/light-lifecycle-browser.test.cjs
 node project/frontend/test/bottled-flame-browser.test.cjs
 node project/frontend/test/firefly-browser.test.cjs
 node project/frontend/test/item-choice-browser.test.cjs --file

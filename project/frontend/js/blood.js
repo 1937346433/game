@@ -80,6 +80,16 @@
 
   G.Blood = {
     texture: texture,
+    capture: function (game) {
+      if (!game || world !== game.world || worldGrid !== game.world.grid) return null;
+      return { world: world, grid: worldGrid, marks: marks.slice(), sequence: sequence };
+    },
+    restore: function (game, saved) {
+      world = game.world; worldGrid = world && world.grid;
+      var valid = saved && saved.world === world && saved.grid === worldGrid;
+      marks = valid ? saved.marks.slice() : [];
+      sequence = valid ? saved.sequence : 0;
+    },
     impact: function (game, entity, dx, dy, damage) {
       if (!game || game.state !== 'playing' || !entity || !(damage > 0) || !Number.isFinite(damage) ||
           !Number.isFinite(entity.x + entity.y + dx + dy)) return;

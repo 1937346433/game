@@ -32,12 +32,12 @@ function runtime(flags = {}) {
   };
 }
 
-test('the firefly box reuses the storage crate and gives three bottles once through the actual story commands', () => {
+test('the firefly box uses the storage chest and gives three bottles once through the actual story commands', () => {
   const r = runtime(), { G, game } = r;
   const point = game.world.markers['萤火虫匣'];
   assert.deepEqual([point.x, point.y], [5.5 * 32, 13.5 * 32]);
   const box = game.world.props.find(p => p.label === '萤火虫匣');
-  assert.ok(box && box.kind === 'crate');
+  assert.ok(box && box.kind === 'chest');
   assert.deepEqual([box.x, box.y, box.tw, box.th], [point.x, point.y, 1.4, 1.4]);
   assert.deepEqual(Array.from(G.Map.errors()), []);
   const text = r.collect();

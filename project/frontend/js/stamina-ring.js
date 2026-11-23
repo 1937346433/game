@@ -44,7 +44,7 @@
       alpha = 0; fullTime = 0; hide(); return;
     }
     // 模态界面与编辑状态隐藏圆环并冻结淡出计时，回到游戏时按当前资源继续。
-    if (game.state !== 'playing' || (G.EditorRuntime && G.EditorRuntime.isEditing())) { hide(); return; }
+    if (game.state !== 'playing' || game.doorTransition || (G.EditorRuntime && G.EditorRuntime.isEditing())) { hide(); return; }
     if (ratio >= 1 && alpha > 0) {
       fullTime += Number.isFinite(dt) && dt > 0 ? Math.min(dt, .05) : 0;
       var duration = motion && motion.matches ? .12 : FADE_TIME;

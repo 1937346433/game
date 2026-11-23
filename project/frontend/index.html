@@ -10,6 +10,8 @@
 <link rel="stylesheet" href="css/item-choice.css">
 <link rel="stylesheet" href="css/art-direction.css">
 <link rel="stylesheet" href="css/pause.css">
+<link rel="stylesheet" href="css/ui-frames.css">
+<link rel="stylesheet" href="css/scene-title.css">
 <link rel="preload" href="assets/ui/pause-frame.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/backgrounds/bg_main.png" as="image" fetchpriority="high">
 <link rel="preload" href="assets/ui/main-menu/branding/logo_emblem.png" as="image">
@@ -23,6 +25,9 @@
 <link rel="preload" href="assets/ui/inventory-slot.png" as="image">
 <link rel="preload" href="assets/ui/inventory-slot-hover.png" as="image">
 <link rel="preload" href="assets/ui/inventory-slot-selected.png" as="image">
+<link rel="preload" href="assets/ui/toast-frame.png" as="image">
+<link rel="preload" href="assets/ui/hud-chip-frame.png" as="image">
+<link rel="preload" href="assets/ui/result-frame.png" as="image">
 </head>
 <body>
 <div id="app">
@@ -62,16 +67,16 @@
              程序化地牢要的是"层 / 金币 / 击杀 / 用时"；
              手工剧情地图上这些都没有意义，该回答的是"我在哪"。 -->
         <div class="hud-right" id="hud-location">
-          <div class="chip hidden" id="flame-chip" role="timer" aria-label="瓶装火焰剩余时间"><span class="k">火焰</span><b id="flame-time">02:00</b></div>
-          <div class="chip chip-map hidden" id="map-chip"><span class="k">所在</span><b id="map-text"></b></div>
-          <div class="chip chip-run"><span class="k">层</span><b id="floor-text">1</b></div>
-          <div class="chip chip-run"><span class="k">金币</span><b id="coin-text">0</b></div>
-          <div class="chip chip-run"><span class="k">击杀</span><b id="kill-text">0</b></div>
-          <div class="chip chip-run"><span class="k">用时</span><b id="time-text">00:00</b></div>
+          <div class="chip hidden" id="flame-chip" data-ui-frame="hud" role="timer" aria-label="瓶装火焰剩余时间"><span class="k">火焰</span><b id="flame-time">02:00</b></div>
+          <div class="chip chip-map hidden" id="map-chip" data-ui-frame="hud"><span class="k">所在</span><b id="map-text"></b></div>
+          <div class="chip chip-run" data-ui-frame="hud"><span class="k">层</span><b id="floor-text">1</b></div>
+          <div class="chip chip-run" data-ui-frame="hud"><span class="k">金币</span><b id="coin-text">0</b></div>
+          <div class="chip chip-run" data-ui-frame="hud"><span class="k">击杀</span><b id="kill-text">0</b></div>
+          <div class="chip chip-run" data-ui-frame="hud"><span class="k">用时</span><b id="time-text">00:00</b></div>
         </div>
       </div>
       <div class="hud-hint hidden" id="hud-hint" aria-hidden="true">WASD 走路 · Shift 按住奔跑 · J 攻击 · L 短跳 · E 交互 · B 背包 · Esc 暂停</div>
-      <div class="toast" id="toast"></div>
+      <div class="toast" id="toast" data-ui-frame="toast" role="status" aria-live="polite" aria-atomic="true"><span class="toast-copy" id="toast-text"></span></div>
 
       <!-- 经典 RPG 式获得提示：不抢焦点、不暂停游戏，图标直接复用背包的点阵资源 -->
       <div class="loot-popup" id="loot-popup" aria-live="polite" aria-atomic="true">
@@ -93,6 +98,12 @@
 
     <!-- 与世界投影对齐的发现标记；操作文字只在当前目标上出现。 -->
     <div id="interaction-hints" class="interaction-hints" aria-hidden="true"></div>
+    <div id="scene-title" class="scene-title" aria-hidden="true">
+      <div id="scene-title-chapter" class="scene-title-chapter" hidden></div>
+      <div id="scene-title-name" class="scene-title-name"></div>
+      <div class="scene-title-rule"></div>
+    </div>
+    <div id="scene-arrival-status" class="scene-arrival-status" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="prompt" class="prompt hidden" role="status" aria-live="polite" aria-atomic="true">
       <svg class="prompt-frame-art" viewBox="12 228 1648 444" preserveAspectRatio="none" aria-hidden="true" focusable="false"><image href="assets/ui/interaction-frame.png" width="1672" height="941" /></svg>
       <kbd id="prompt-key" class="prompt-key">E</kbd>
@@ -216,26 +227,28 @@
 
   <!-- ============ 结算 ============ -->
   <div class="overlay hidden" id="over">
-    <div class="panel">
-      <div class="brand"><span class="dot"></span>本次结算</div>
-      <h1 id="over-title" style="font-size:34px">你倒下了</h1>
-      <p class="sub" id="over-sub">深渊记住了你的名字，但没记住你的血条。</p>
+    <div class="panel result-panel" data-ui-frame="result">
+      <div class="result-content">
+        <div class="brand"><span class="dot"></span>本次结算</div>
+        <h1 id="over-title" style="font-size:34px">你倒下了</h1>
+        <p class="sub" id="over-sub">深渊记住了你的名字，但没记住你的血条。</p>
 
-      <div class="stats">
-        <div class="stat"><span class="k">到达层数</span><b class="gold" id="stat-floor">1</b></div>
-        <div class="stat"><span class="k">击杀</span><b id="stat-kills">0</b></div>
-        <div class="stat"><span class="k">金币</span><b class="gold" id="stat-coins">0</b></div>
-        <div class="stat"><span class="k">用时</span><b id="stat-time">00:00</b></div>
-        <div class="stat"><span class="k">造成伤害</span><b id="stat-dealt">0</b></div>
-        <div class="stat"><span class="k">受到伤害</span><b id="stat-taken">0</b></div>
+        <div class="stats">
+          <div class="stat"><span class="k">到达层数</span><b class="gold" id="stat-floor">1</b></div>
+          <div class="stat"><span class="k">击杀</span><b id="stat-kills">0</b></div>
+          <div class="stat"><span class="k">金币</span><b class="gold" id="stat-coins">0</b></div>
+          <div class="stat"><span class="k">用时</span><b id="stat-time">00:00</b></div>
+          <div class="stat"><span class="k">造成伤害</span><b id="stat-dealt">0</b></div>
+          <div class="stat"><span class="k">受到伤害</span><b id="stat-taken">0</b></div>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btn-again" type="button">再来一局</button>
+          <button class="btn btn-ghost" id="btn-over-menu" type="button">返回主菜单</button>
+        </div>
+
+        <div class="meta-row"><span>历史最深 <b id="over-best">0</b> 层</span></div>
       </div>
-
-      <div class="actions">
-        <button class="btn btn-primary" id="btn-again" type="button">再来一局</button>
-        <button class="btn btn-ghost" id="btn-over-menu" type="button">返回主菜单</button>
-      </div>
-
-      <div class="meta-row"><span>历史最深 <b id="over-best">0</b> 层</span></div>
     </div>
   </div>
 
@@ -354,6 +367,8 @@
 <script src="test/puzzle-lab.js"></script>
 <script src="js/stamina-ring.js"></script>
 <script src="js/health-bar.js"></script>
+<script src="js/scene-title.js"></script>
+<script src="js/ui-frames.js"></script>
 <script src="js/game.js"></script>
 <script src="js/editor-model.js"></script>
 <script src="js/editor-runtime.js"></script>

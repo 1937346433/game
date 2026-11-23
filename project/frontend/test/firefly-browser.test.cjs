@@ -226,15 +226,19 @@ async function main() {
     assert.equal(await count(), 2); assert.equal((await stats()).active, 0);
     await press('KeyB'); await evaluate(`document.querySelector(${JSON.stringify(tile)}).focus()`); await press('ContextMenu');
     assert.equal(await menuOpen(), true); await press('Enter'); assert.equal(await count(), 1); assert.equal((await stats()).active, 5);
-    await evaluate('G.Game.loadMap("ch1.cellar",{fullHp:true});G.Game.enemies=[];G.Game.render(1/60)'); assert.equal((await stats()).active, 0);
+    const beforeMapChange = (await stats()).remaining;
+    await evaluate('G.Game.loadMap("ch1.cellar",{fullHp:true});G.Game.enemies=[];G.Game.render(1/60)');
+    assert.equal((await stats()).active, 5); assert.equal((await stats()).remaining, beforeMapChange);
     await step(2);await evaluate('G.Story.stop(G.Game);G.Input.clear();G.Game.state="playing"');
+    await evaluate('G.Fireflies.update(G.Game,G.Fireflies.remaining(G.Game));G.Game.render(1/60)');
+    assert.equal((await stats()).active, 0);
     await press('KeyB'); assert.equal(await evaluate('G.Game.state'),'inventory');
     await context(); await click('#inventory-context-use');
     assert.equal(await count(), 0); assert.equal((await stats()).active, 5);
     await evaluate('G.Game.toMenu();G.Game.render(1/60)'); assert.equal((await stats()).active, 0);
     await load(); assert.equal(await count(), 0); assert.equal((await stats()).active, 0);
     assert.equal(await evaluate('G.Inventory.owned().some(i=>i.id==="bottled-fireflies")'), false);
-    pass('Reload preserves only the consumed stack; keyboard use works, and map/menu transitions clear temporary effects');
+    pass('Maps retain the swarm and its deadline; keyboard use works, while reload and menu clear temporary effects');
 
     assert.deepEqual(errors, [], 'no browser exceptions');
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ checks, floorPixels:{off:floorOff,on:floorOn},

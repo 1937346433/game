@@ -167,8 +167,11 @@ test('paused momentum freezes, teleports rebase and pooled effects restart with 
   r.step(.05); r.controls.x = 0;
   r.effects.forEach(effect => { effect.reset(); effect.start(r.game); });
   r.items().forEach(f => assert.equal(f.vx + f.vy + f.vz, 0));
+  const beforeMapChange = r.effects.map(effect => effect.remaining(r.game));
   r.game.world.grid = new Uint8Array(128 * 128);
-  assert.equal(r.items().length, 0, 'in-place map replacement also clears the swarm');
+  assert.equal(r.items().length, 6, 'in-place map replacement retains both attached effects');
+  r.items().forEach(f => assert.equal(f.vx + f.vy + f.vz, 0));
+  r.effects.forEach((effect, i) => assert.equal(effect.remaining(r.game), beforeMapChange[i]));
 });
 
 test('sustained running around a thin door keeps emitters visible from the player side', () => {

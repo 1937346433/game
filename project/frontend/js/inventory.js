@@ -10,7 +10,7 @@
     { id: 'rust-key', flag: 'ch1_钥匙', name: '生锈的钥匙', type: '任务物品',
       tier: 'quest', icon: 'key',
       description: '一把沉甸甸的铁钥匙。齿槽里积着细灰，握柄却像被人反复攥过。',
-      note: '在书房的书桌上找到。可以打开通往地窖的门。' },
+      note: '在书房的书桌上找到的旧宅钥匙。门厅与地窖的通道现可直接通行。' },
     { id: 'lockpick', flag: 'ch1_开锁器', name: '细齿开锁器', type: '开锁工具', icon: 'pick',
       description: '用细齿挑动锈锁里的锁舌。机关松开的同时，纤细的齿尖也会折断。',
       note: '在储藏间的工具箱里找到。可以开门，使用后消耗一件。' },
@@ -633,7 +633,7 @@
   }
 
   function open(game) {
-    if (!root || game.state !== 'playing') return false;
+    if (!root || game.state !== 'playing' || game.doorTransition) return false;
     previousFocus = document.activeElement;
     render(game);
     inventorySession = { game: game, world: game.world, player: game.player, sourceRevision: sourceRevision };

@@ -1228,6 +1228,15 @@
         var p = world.props[i];
         if (!p || p.broken || p.kind === 'blood' || p.kind === 'sigil' || p.kind === 'rug' || p.kind === 'banner') continue;
         if (p.solidNow === false) continue;       // 开着的门不再是掩体
+        if (p.kind === 'door' && G.Views && G.Views.props && G.Views.props.ready()) {
+          var leaf = G.Views.props.doorBounds(p);
+          var leafX = Math.abs(leaf.c) * leaf.hw + Math.abs(leaf.s) * leaf.hh;
+          var leafY = Math.abs(leaf.s) * leaf.hw + Math.abs(leaf.c) * leaf.hh;
+          var doorHit = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
+            leaf.x - leafX, leaf.y - leafY, leaf.bottom, leaf.x + leafX, leaf.y + leafY, leaf.top);
+          if (doorHit >= 0) hits[propCoverKey(p, i)] = doorHit;
+          continue;
+        }
         if (p.kind === 'chest' && G.Chests) {
           var chest = G.Chests.bounds(p);
           var chestX = Math.abs(chest.c) * chest.hw + Math.abs(chest.s) * chest.hh;
@@ -1499,6 +1508,8 @@
     if (p.kind === 'chest' && G.Chests) return G.Chests.bounds(p);
     var k = PROP_KINDS[p.kind];
     if (!k || k.flat || k.mounted || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
+    // 灯光缓存使用门扇的关门位置；黑幕下短暂开合不触发整图重新烘焙。
+    if (p.kind === 'door' && G.Views && G.Views.props && G.Views.props.ready()) return G.Views.props.doorBounds(p, false);
     var height = p.h === undefined ? k.h : p.h;
     if (k.occluderHeight) height *= k.occluderHeight;
     if (height <= 1) return null;

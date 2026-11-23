@@ -240,13 +240,16 @@ async function main() {
     assert.equal(await menuOpen(),true);assert.equal(await count(),1);assert.equal((await stats()).active,0);await press('Enter');
     assert.equal(await count(),0);assert.equal((await stats()).active,1);await press('KeyB');
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(tile)})===null`),true);await press('KeyB');
-    await evaluate('G.Game.loadMap("ch1.hall",{fullHp:true});G.Game.render(1/60)');assert.equal((await stats()).active,0);
-    assert.equal(await evaluate('document.querySelector("#flame-chip").classList.contains("hidden")'),true);
+    const beforeMapChange=(await stats()).remaining;
+    await evaluate('G.Game.loadMap("ch1.hall",{fullHp:true});G.Game.render(1/60)');
+    assert.equal((await stats()).active,1);assert.equal((await stats()).remaining,beforeMapChange);
+    assert.equal(await evaluate('document.querySelector("#flame-chip").classList.contains("hidden")'),false);
     await evaluate('G.Story.stop(G.Game);G.Game.state="playing";G.Story.setFlag("ch1_瓶装火焰",1);G.Input.clear()');
+    await evaluate('G.BottledFlame.update(G.Game,G.BottledFlame.remaining(G.Game));G.Game.render(1/60)');
     await press('KeyB');await context();await click('#inventory-context-use');assert.equal((await stats()).active,1);
     await evaluate('G.Game.toMenu();G.Game.render(1/60)');assert.equal((await stats()).active,0);
     await load();assert.equal(await count(),0);assert.equal((await stats()).active,0);
-    pass('Keyboard use spends the final bottle; reload, map changes and the menu leave no restored temporary light');
+    pass('Keyboard use spends the final bottle; maps retain its deadline, while reload and menu clear the effect');
 
     await evaluate('G.Game.startStory("ch1.hall");G.Game.enemies=[];G.Story.stop(G.Game);G.Game.state="playing";G.Story.setFlag("ch1_瓶装火焰",2);G.Input.clear()');
     await command('Emulation.setDeviceMetricsOverride',{width:375,height:760,deviceScaleFactor:1,mobile:false});

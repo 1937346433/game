@@ -514,12 +514,17 @@
         return false;
 
       /* ---------- 世界类 ---------- */
+      case 'door':
+        if (game && game.travelDoor) game.travelDoor(cmd.map,
+          { at: cmd.to, face: cmd.face, from: cmd.from, entryDoor: cmd.entryDoor });
+        else report('door 指令需要游戏场景切换接口');
+        return false;
+
       case 'tp': {
         if (!game || !game.player) return false;
 
-        /* 先换地图再解析 to：game.world 已经变了，锚点必须在新的那张图上找。
-           （这条路只给"剧本里写死的转场"用；普通进出房间由地图的 next 字段走，
-             不经过解释器，免得每次开门都占用一帧解释器栈。） */
+        /* 先换地图再解析 to：锚点必须在目标图上找。
+           tp 用于剧情即时传送；带淡出的门间往返使用上面的 door 指令。 */
         if (cmd.map) {
           if (!game.loadMap) { report('tp 指定了 map，但 game 没有 loadMap'); return false; }
           if (!game.loadMap(cmd.map, { via: 'story' })) return false;
@@ -747,6 +752,21 @@
     for (var i = 0; i < list.length; i++) pending.push(list[i].id);
   }
 
+  // 嵌墙门只从室内、门扇正前方交互，避免隔着侧墙或从门背后触发。
+  function inInteractRange(event, p, a) {
+    var dx = p.x - a.x, dy = p.y - a.y;
+    if (Math.hypot(dx, dy) > (event.radius || 62)) return false;
+    if (event.interactSide) {
+      var side = event.interactSide, length = Math.hypot(side[0], side[1]);
+      if (length > 0) {
+        var nx = side[0] / length, ny = side[1] / length;
+        if (dx * nx + dy * ny <= 0) return false;
+        if (event.interactWidth && Math.abs(dx * ny - dy * nx) > event.interactWidth * .5) return false;
+      }
+    }
+    return true;
+  }
+
   function nearestInteract(game, world, p) {
     var list = candidates(game, 'interact', game.floor);
     var best = null, bestD = 1e9;
@@ -754,7 +774,7 @@
       var a = anchorOf(list[i].at, world);
       if (!a) continue;
       var d = G.dist(p.x, p.y, a.x, a.y);
-      if (d <= (list[i].radius || 62) && d < bestD) { bestD = d; best = list[i]; }
+      if (d < bestD && inInteractRange(list[i], p, a)) { bestD = d; best = list[i]; }
     }
     return best;
   }
@@ -817,7 +837,7 @@
       places[place] = true;
       out.push({ id: inter[i].id, x: a.x, y: a.y, kind: 'interact', label: inter[i].label || '',
         stateKey: place, interacted: visited, actionable: true,
-        near: G.dist(p.x, p.y, a.x, a.y) <= (inter[i].radius || 62),
+        near: inInteractRange(inter[i], p, a),
         focused: promptTarget === inter[i].id, hintZ: inter[i].hintZ, hintStatus: inter[i].hintStatus || (visited ? '已交互' : '') });
     }
 
@@ -1017,6 +1037,7 @@
     if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Fireflies) G.Fireflies.reset();
     if (G.BottledFlame) G.BottledFlame.reset();
+    if (G.Game && G.Game.clearSceneStates) G.Game.clearSceneStates();
     flags = {};
     seen = {};
     interactions = Object.create(null);
@@ -1053,6 +1074,7 @@
     if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Fireflies) G.Fireflies.reset();
     if (G.BottledFlame) G.BottledFlame.reset();
+    if (G.Game && G.Game.clearSceneStates) G.Game.clearSceneStates();
     flags = {};
     seen = {};
     interactions = Object.create(null);

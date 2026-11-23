@@ -1,0 +1,87 @@
+/* 到达区域时的魂系标题：暖白衬线字、旧金细线与透明暗衬。 */
+.scene-title {
+  position: absolute;
+  z-index: 20; /* 低于交互、对白、道具通知、背包和暂停界面。 */
+  top: max(26%, 68px);
+  left: 50%;
+  width: min(76%, 760px);
+  padding: clamp(8px, 1.6cqh, 16px) 4% clamp(10px, 2cqh, 20px);
+  transform: translateX(-50%);
+  isolation: isolate;
+  color: #eee5d1;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  /* 透明度完全由当前游戏帧控制，打断时没有 CSS 动画尾帧。 */
+}
+.scene-title::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse, #07100cc2 0%, #07100c65 42%, #07100c00 74%);
+}
+.scene-title-chapter {
+  margin-bottom: clamp(3px, .8cqh, 8px);
+  color: #c9bc9e;
+  font: 400 clamp(8px, 1.15cqw, 13px)/1.4 var(--font);
+  letter-spacing: .36em;
+  padding-left: .36em;
+  text-shadow: 0 1px 4px #000;
+}
+.scene-title-name {
+  margin: 0;
+  padding-left: .22em;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", Georgia, serif;
+  font-size: clamp(16px, 4.3cqw, 48px);
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: .22em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  text-shadow: 0 2px 3px #000, 0 3px 14px #000b, 0 0 24px #dec28d38;
+}
+.scene-title.is-long .scene-title-name {
+  font-size: clamp(14px, 2.7cqw, 32px);
+  letter-spacing: .12em;
+  padding-left: .12em;
+}
+.scene-title-rule {
+  position: relative;
+  width: 88%;
+  height: 1px;
+  margin: clamp(7px, 1.6cqh, 16px) auto 0;
+  background: linear-gradient(90deg, transparent, #a48b5866 12%, #e8d6a8d9 50%, #a48b5866 88%, transparent);
+  box-shadow: 0 1px 2px #0008;
+}
+.scene-title-rule::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  background: #d7c397;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+/* 矮画面只保留主地名，把位置留给顶部血量与底部操作卡片。 */
+@container game (max-height: 260px) {
+  .scene-title { top: max(28%, 60px); padding-block: 3px 5px; }
+  .scene-title-chapter { display: none; }
+  .scene-title-name { font-size: clamp(14px, 4cqw, 18px); line-height: 1.2; }
+  .scene-title.is-long .scene-title-name { font-size: 12px; }
+  .scene-title-rule { margin-top: 4px; }
+}
+.scene-arrival-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.interaction-marker.scene-title-occluded { visibility: hidden; }

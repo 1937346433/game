@@ -204,6 +204,7 @@
         color: pr.color || null,
         solid: pr.solid !== false,     // 默认挡路
         solidIf: pr.solidIf || null,   // 条件挡路：复用剧情层的条件表达式
+        doorway: pr.kind === 'door' && pr.doorway === true, // 嵌墙场景门：通行由门事件控制
         label: pr.label || null,
         chestStyle: pr.chestStyle || 'oak',
         emptyIf: pr.emptyIf || null,
@@ -371,6 +372,7 @@
     if (!d) { report('build：没有名为 "' + id + '" 的地图'); return null; }
 
     var w = Object.create(G.World);
+    w._mapDefinition = d; // 编辑器替换定义后，旧场景缓存不能覆盖新地图。
     w.mapId = id;
     w.mapName = d.name;
     w.handmade = true;
@@ -408,7 +410,7 @@
       var p = d.props[i];
       w.props.push({
         kind: p.kind, x: p.x, y: p.y, tw: p.tw, th: p.th, rot: p.rot,
-        h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf,
+        h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf, doorway: p.doorway,
         label: p.label, lit: p.lit, litIf: p.litIf, pad: p.pad, breakable: p.breakable,
         chestStyle: p.chestStyle, emptyIf: p.emptyIf, chestEmpty: p.chestEmpty,
         open: p.open

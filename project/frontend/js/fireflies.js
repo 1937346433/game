@@ -1,5 +1,5 @@
 /* 瓶装萤火虫：固定五只、有限微光，模拟与光照读取同一份寿命和位置。
-   只累计可游玩时间；不写入存档，换图/死亡/离开游戏即清除。 */
+   只累计可游玩时间；同一局换图保留寿命，死亡/离开游戏即清除，不写入存档。 */
 (function (window) {
   'use strict';
   var G = window.G;
@@ -23,8 +23,12 @@
   }
 
   function items(game) {
-    if (swarm.length && (game !== session || !valid(game) || game.world !== world ||
-        game.world.grid !== grid || game.player !== player)) reset();
+    if (swarm.length && (game !== session || !valid(game))) reset();
+    if (swarm.length && (game.world !== world || game.world.grid !== grid || game.player !== player)) {
+      // 场景更换只重新绑定空间与跟随目标，保留同一局的年龄、数量和消散阶段。
+      world = game.world; grid = world.grid; player = game.player;
+      position(0, true);
+    }
     if (swarm.length && G.LightFollow.needsSnap(swarm[0], player, FOLLOW, game.state !== 'playing')) position(0, true);
     return swarm;
   }

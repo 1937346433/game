@@ -16,10 +16,16 @@
     (w.props || []).forEach(function (p) { if (isBarrel(p)) value += '|' + [p.x,p.y,p.tw,p.th,p.h].join(','); });
     return value;
   }
-  function enter(game) {
+  function capture(game) {
+    if (!game || activeWorld !== game.world || activeGrid !== game.world.grid) return null;
+    return { world: activeWorld, grid: activeGrid, shards: shards.slice() };
+  }
+  function enter(game, saved) {
     var w = game && game.world;
     if (!w) return;
-    activeWorld = w; activeGrid = w.grid; shards.length = 0;
+    var restore = saved && saved.world === w && saved.grid === w.grid;
+    activeWorld = w; activeGrid = w.grid;
+    shards = restore ? saved.shards.slice() : [];
     var id = key(w);
     record = history.get(id);
     if (!record) {
@@ -28,6 +34,10 @@
     }
     (w.props || []).forEach(function (p, index) {
       if (!isBarrel(p)) return;
+      if (restore) {
+        if (p.broken) record.add(index);
+        return; // 同一实例保留未击碎木桶的耐久和剩余碎片寿命。
+      }
       p.breakable = true; p.breakId = index; p.barrelHp = record.has(index) ? 0 : config.hp;
       p.broken = record.has(index); p.breakFlash = 0;
     });
@@ -102,6 +112,7 @@
   G.Breakables = {
     config: config,
     enter: enter,
+    capture: capture,
     reset: function () { history.clear(); activeWorld = activeGrid = record = null; shards.length = 0; serial = 0; },
     damage: damage,
     attack: function (game, attack) {

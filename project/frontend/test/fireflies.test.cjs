@@ -70,9 +70,8 @@ test('inventory, dialogue and pause freeze the lifetime; invalid deltas cannot c
   f.update(r.game,48);r.frame();assert.equal(r.G.Lights.activeCount(),0);
 });
 
-test('map/player changes, death, menu and story reload clear swarm and lights even before simulation',()=>{
-  for(const invalidate of [r=>{r.game.world={...r.game.world};},r=>{r.game.player={...r.game.player};},
-    r=>{r.game.player.hp=0;},r=>{r.game.state='menu';},r=>{r.game.state='over';},
+test('death, menu and story reload clear swarm and lights even before simulation',()=>{
+  for(const invalidate of [r=>{r.game.player.hp=0;},r=>{r.game.state='menu';},r=>{r.game.state='over';},
     r=>r.G.Story.load({story:{flags:{},seen:{}}}),r=>r.G.Story.reset(),r=>r.G.FX.reset()]){
     const r=runtime();r.G.Fireflies.start(r.game);r.frame();assert.equal(r.G.Lights.activeCount(),5);
     invalidate(r);r.frame();assert.equal(r.G.Fireflies.items(r.game).length,0);assert.equal(r.G.Lights.activeCount(),0);

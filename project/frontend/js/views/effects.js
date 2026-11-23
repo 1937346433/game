@@ -192,7 +192,7 @@
     if (!doc || !doc.getElementById) return;
     if (!hintRoot) hintRoot = doc.getElementById('interaction-hints');
     if (!hintRoot) return;
-    var hidden = !game || game.state !== 'playing' || !game.world || !G.Render3D;
+    var hidden = !game || game.state !== 'playing' || !!game.doorTransition || !game.world || !G.Render3D;
     hintRoot.classList.toggle('hidden', hidden);
     // 暂停/背包可能发生在 Story.update 之后，同一帧就清掉操作卡片。
     if (hidden) {

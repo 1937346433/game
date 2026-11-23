@@ -59,7 +59,7 @@
         if (direction.x || direction.y) { p.dirX = direction.x; p.dirY = direction.y; }
       }
     }
-    G.FX.reset(); G.FootDust.reset(); G.PlayerRig.reset(); G.Cape.reset();
+    G.FX.reset({ keepPlayerEffects: true }); G.FootDust.reset(); G.PlayerRig.reset(); G.Cape.reset();
     G.Render3D.snap(p.x, p.y); G.Render3D.coverFade.reset();
     G.Camera.snapTo(p.x, p.y, w);
     G.Story.setPrompt(''); active = null;
@@ -76,6 +76,7 @@
     if (G.Inventory.isOpen()) G.Inventory.close(game);
     if (G.Story.isRunning()) G.Story.stop(null);
     game.hideItemGet();
+    G.FX.reset();
     state = G.Puzzles.create(definition, snapshot);
     interacted = Object.create(null);
     Object.keys(rooms).forEach(function (id) {

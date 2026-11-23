@@ -353,11 +353,14 @@
   }
 
   G.FX = {
-    reset: function () {
+    reset: function (options) {
       parts.length = 0; floats.length = 0;
       if (G.FootDust) G.FootDust.reset();
-      if (G.Fireflies) G.Fireflies.reset();
-      if (G.BottledFlame) G.BottledFlame.reset();
+      // 场景粒子清理可保留随身计时效果；新局、读档与显式重置仍全部清除。
+      if (!(options && options.keepPlayerEffects)) {
+        if (G.Fireflies) G.Fireflies.reset();
+        if (G.BottledFlame) G.BottledFlame.reset();
+      }
     },
 
     /* 供 3D 渲染器读取（粒子在世界空间，带独立高度） */

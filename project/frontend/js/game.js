@@ -38,6 +38,8 @@
     input: G.Input,
     portalReady: false,
     currentMap: null,     // 当前手工地图的 id（程序化地牢时是 null）
+    sceneStates: Object.create(null), // 本局各手工场景的独立实例，离开时暂停。
+    doorTransition: null,
     deathMap: null,       // 死在哪张手工地图上，"再来一局"回到这里
     _hudMapMode: undefined  // HUD 当前是"剧情口径"还是"地牢口径"，见 syncHudMode
   };
@@ -62,6 +64,7 @@
       mapText: $('map-text'),
       runChips: document.querySelectorAll('.chip-run'),
       toast: $('toast'),
+      toastText: $('toast-text'),
       lootPopup: $('loot-popup'),
       lootIcon: $('loot-popup-icon'),
       lootName: $('loot-popup-name'),
@@ -83,6 +86,7 @@
     this.ctx = this.canvas.getContext('2d', { alpha: false });
     if (G.StaminaRing) G.StaminaRing.init($('stamina-ring'), $('stamina-fill'));
     if (G.HealthBar) G.HealthBar.init($('hp-bar'), $('hp-fill'));
+    if (G.SceneTitle) G.SceneTitle.init();
     this.save = G.Save.read();
 
     // 剧情层接管存档：变量、一次性事件与地点交互记录随存档走，跨局保留
@@ -271,7 +275,7 @@
   var toastTimer = 0;
   Game.toast = function (msg) {
     if (!el.toast) return;
-    el.toast.textContent = msg;
+    (el.toastText || el.toast).textContent = msg;
     el.toast.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 1800);
@@ -335,6 +339,7 @@
     this.elapsed = 0;
     this.carryHp = undefined;
     this.stats = freshStats();
+    this.clearSceneStates();
     if (G.Breakables) G.Breakables.reset();
     this.bullets = [];
     this.pickups = [];
@@ -355,8 +360,9 @@
   // hpOverride：本层起始血量。跨层由 nextFloor 传入，重开本层沿用进入时的血量。
   Game.loadFloor = function (floor, hpOverride, movement) {
     if (G.ItemChoice) G.ItemChoice.dismiss();
-    if (G.Fireflies) G.Fireflies.reset();
-    if (G.BottledFlame) G.BottledFlame.reset();
+    this.rememberScene();
+    this._sceneWorld = null;
+    this.doorTransition = null;
     this.floor = floor;
     var seed = (this.seedBase + floor * 7919) >>> 0;
 
@@ -396,6 +402,7 @@
     this.syncHudMode();
     this.updateHealthHud();
     this.updateStaminaHud();
+    if (G.SceneTitle) G.SceneTitle.enter(this.world);
   };
 
   Game.spawnEnemies = function (floor) {
@@ -444,9 +451,121 @@
      都不需要分两套代码 —— 真正不同的只有"这张图从哪来"。
      ============================================================ */
 
+  Game.clearSceneStates = function () {
+    if (G.SceneTitle) G.SceneTitle.clear();
+    this.sceneStates = Object.create(null);
+    this._sceneWorld = null;
+    this.doorTransition = null;
+  };
+
+  Game.rememberScene = function () {
+    var w = this.world;
+    if (this.mode || !w || !w.handmade || this._sceneWorld !== w) return;
+    this.sceneStates[w.mapId] = {
+      world: w, enemies: this.enemies, bullets: this.bullets, pickups: this.pickups,
+      blood: G.Blood && G.Blood.capture(this),
+      breakables: G.Breakables && G.Breakables.capture(this)
+    };
+  };
+
+  // 优先使用门前锚点。被家具或返回时的敌人占住时，只在同侧附近找落点。
+  function mapArrival(w, target, enemies, bullets, face) {
+    var r = 11, origin = w.resolveCircle(target.x, target.y, r);
+    function reachable(x, y) {
+      var count = Math.ceil(Math.hypot(x - origin.x, y - origin.y) / 4);
+      for (var i = 1; i <= count; i++) {
+        var sx = origin.x + (x - origin.x) * i / count, sy = origin.y + (y - origin.y) * i / count;
+        var at = w.resolveCircle(sx, sy, r);
+        if (Math.hypot(at.x - sx, at.y - sy) > .05) return false;
+      }
+      return true;
+    }
+    function clear(x, y) {
+      if (w.isSolidAt(x, y) || w.blocksIn(x, y)) return false;
+      var resolved = w.resolveCircle(x, y, r);
+      if (Math.hypot(resolved.x - x, resolved.y - y) > .05) return false;
+      for (var i = 0; i < enemies.length; i++) {
+        var e = enemies[i];
+        if (e.alive && Math.hypot(e.x - x, e.y - y) < r + e.r + 10) return false;
+      }
+      for (var j = 0; j < bullets.length; j++) {
+        var b = bullets[j];
+        if (b.life > 0 && Math.hypot(b.x - x, b.y - y) < r + b.r + 10) return false;
+      }
+      return true;
+    }
+    if (clear(origin.x, origin.y)) return origin;
+    var angle = face ? Math.atan2(face[1], face[0]) : Math.PI / 2;
+    for (var distance = 8; distance <= T * 3; distance += 8) {
+      for (var step = 0; step < 9; step++) {
+        var offset = Math.ceil(step / 2) * (step % 2 ? 1 : -1);
+        var a = angle + offset * Math.PI / 8;
+        var x = origin.x + Math.cos(a) * distance, y = origin.y + Math.sin(a) * distance;
+        if (clear(x, y) && reachable(x, y)) return { x: x, y: y };
+      }
+    }
+    return null;
+  }
+
+  function sceneDoorAt(world, anchor) {
+    if (!world || !anchor || !G.Story || !G.Story.anchor) return null;
+    var at = G.Story.anchor(anchor, world), props = world.props || [];
+    if (!at) return null;
+    for (var i = 0; i < props.length; i++) {
+      var p = props[i];
+      if (p.kind === 'door' && p.doorway && Math.hypot(p.x - at.x, p.y - at.y) < 1) return p;
+    }
+    return null;
+  }
+
+  Game.travelDoor = function (id, options) {
+    if (this.doorTransition || !this.player || this.player.hp <= 0 || !['playing', 'story'].includes(this.state)) return false;
+    if (!G.Map || !G.Map.has(id)) { this.toast('目的地暂时无法进入。'); return false; }
+    if (G.SceneTitle) G.SceneTitle.clear();
+    options = options || {};
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.doorTransition = { id: id, options: options, phase: 'out', elapsed: 0, alpha: 0,
+      duration: reduce ? .04 : .18, animateDoor: !reduce,
+      sourceDoor: sceneDoorAt(this.world, options.from), arrivalDoor: null };
+    G.Input.consume('interact');
+    G.Story.setPrompt('');
+    this.hideItemGet();
+    G.Audio.play('door');
+    return true;
+  };
+
+  Game.updateDoorTransition = function (dt) {
+    var transition = this.doorTransition;
+    if (!transition) return;
+    // 保持 held，避免长按 E 的键盘重复事件在到达后再次触发门。
+    G.Input.endFrame();
+    if (transition.phase === 'load') {
+      var options = transition.options;
+      // 只保存实例引用，渲染时按淡出进度求开合，不把临时开门状态写入场景缓存。
+      transition.arrivalDoor = transition.sourceDoor;
+      try {
+        if (this.loadMap(transition.id, { at: options.at, face: options.face, via: 'door' })) {
+          transition.arrivalDoor = sceneDoorAt(this.world, options.entryDoor);
+          this.persist();
+        } else this.toast('门前暂时没有可用落点，请稍后再试。');
+      } catch (err) {
+        showRuntimeError('场景切换失败：' + (err && err.message || err));
+      }
+      transition.phase = 'in'; transition.elapsed = 0; transition.alpha = 1;
+      return;
+    }
+    transition.elapsed += Math.max(0, Math.min(dt, .05));
+    var t = Math.min(1, transition.elapsed / transition.duration), fade = t * t * (3 - 2 * t);
+    transition.alpha = transition.phase === 'out' ? fade : 1 - fade;
+    if (t < 1) return;
+    // 完整绘出一帧黑幕，再实例化目标并准备其光照，避免露出半加载画面。
+    if (transition.phase === 'out') transition.phase = 'load';
+    else this.doorTransition = null;
+  };
+
   /* opts.at    落点锚点（'marker:门口' / {room:'门厅'} / …），默认用地图的 enter
      opts.hp    起始血量，默认沿用当前血量（跨房间不该回血）
-     opts.via   'exit' | 'story' | 'restart'，只用于调试与提示语 */
+     opts.face  到达后的朝向向量；opts.via === 'door' 表示通过门切图。 */
   Game.loadMap = function (id, opts) {
     opts = opts || {};
     if (!G.Map) { showRuntimeError('map.js 未加载'); return false; }
@@ -455,34 +574,53 @@
       return false;
     }
 
-    var prevHp = this.player ? this.player.hp : undefined;
+    var previous = this.player, prevHp = previous ? previous.hp : undefined;
     var prevMovement = G.Movement.capture(this.player);
-    var w = G.Map.build(id);
+    this.rememberScene();
+    var saved = !this.mode && this.sceneStates[id];
+    if (saved && saved.world._mapDefinition !== G.Map.get(id)) { delete this.sceneStates[id]; saved = null; }
+    var w = saved ? saved.world : G.Map.build(id);
     if (!w) {
       showRuntimeError('地图 "' + id + '" 载入失败：' + G.Map.errors().join('；'));
       return false;
     }
-    if (G.ItemChoice) G.ItemChoice.dismiss();
-
     // 地图定义里报出来的问题（悬空锚点、出生点埋在墙里……）照样要浮上来，
     // 否则作者只会看到"某个道具不见了"，查半天。
     if (G.Map.errors().length) showRuntimeError('地图 ' + id + ' 有问题：' + G.Map.errors().join('；'));
 
-    if (G.Fireflies) G.Fireflies.reset();
-    if (G.BottledFlame) G.BottledFlame.reset();
-    this.world = w;
-    if (G.Breakables) G.Breakables.enter(this);
-    this.floor = w.floor;
-
+    G.Map.refreshBlocks(w);
+    var enemies = saved ? saved.enemies : [], bullets = saved ? saved.bullets : [], pickups = saved ? saved.pickups : [];
+    if (!saved) this.spawnMapEnemies(w, enemies);
     var start = null;
     if (opts.at && G.Story && G.Story.anchor) start = G.Story.anchor(opts.at, w);
+    if (opts.at && !start) { showRuntimeError('地图 ' + id + ' 缺少指定的到达位置'); return false; }
     if (!start) start = w.enter || w.spawn;
-    start = w.resolveCircle(start.x, start.y, 11);   // 别把玩家塞进刚放好的书柜里
+    start = mapArrival(w, start, enemies, bullets, opts.face);
+    if (!start) return false; // 目标准备成功之前不替换当前世界。
 
+    if (G.ItemChoice) G.ItemChoice.dismiss();
+    if (opts.via !== 'door') this.doorTransition = null;
+    this.world = w;
+    this._sceneWorld = this.mode ? null : w;
+    this.floor = w.floor;
     this.player = G.createPlayer(start.x, start.y);
     var d = DIFF[this.save.difficulty] || DIFF.normal;
     this.player.maxHp = Math.round(100 + (d.hp < 1 ? 20 : 0));
+    if (opts.via === 'door' && previous) {
+      this.player.maxHp = previous.maxHp;
+      this.player.maxStamina = previous.maxStamina;
+    }
     G.Movement.restore(this.player, opts.movement !== undefined ? opts.movement : opts.fullHp ? null : prevMovement);
+    var face = opts.face || (!opts.fullHp && previous ? [previous.dirX, previous.dirY] : [1, 0]);
+    var direction = G.norm(face[0], face[1]);
+    if (direction.x || direction.y) {
+      this.player.dirX = direction.x; this.player.dirY = direction.y;
+      this.player.facing = Math.atan2(direction.y, direction.x);
+    }
+    if (opts.via === 'door') {
+      this.player.attackCd = previous ? previous.attackCd : 0;
+      this.player.invuln = Math.max(.5, previous ? previous.invuln : 0);
+    }
 
     /* 血量三种来源，优先级从高到低：
          fullHp  满血（从菜单进本章、或者死在本章里重来）
@@ -495,11 +633,17 @@
     else hp = prevHp;
     if (hp !== undefined) this.player.hp = G.clamp(Math.round(hp), 1, this.player.maxHp);
 
-    this.enemies = [];
-    this.bullets = [];
-    this.pickups = [];
-    this.spawnMapEnemies(w);
+    this.enemies = enemies;
+    this.bullets = bullets;
+    this.pickups = pickups;
+    if (G.Breakables) G.Breakables.enter(this, saved && saved.breakables);
+    if (G.Blood) G.Blood.restore(this, saved && saved.blood);
     this.portalReady = false;
+    G.FX.reset({ keepPlayerEffects: true });
+    if (G.PlayerRig) G.PlayerRig.reset();
+    if (G.Cape) G.Cape.reset();
+    if (G.Render3D && G.Render3D.coverFade) G.Render3D.coverFade.reset();
+    G.Camera.shake = 0;
     G.Camera.snapTo(this.player.x, this.player.y, w);
 
     // 与 loadFloor 同理：此刻 state 可能还不是 playing，auto 事件要排队
@@ -507,25 +651,29 @@
 
     this.layerStartHp = this.player.hp;
     this.layerStartMovement = G.Movement.capture(this.player);
+    this.layerStartAt = { x: start.x, y: start.y };
+    this.layerStartFace = [this.player.dirX, this.player.dirY];
     this.currentMap = id;
     if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(id);
     this.syncHudMode();
     this.updateHealthHud();
     this.updateStaminaHud();
     if (G.EditorRuntime) G.EditorRuntime.onMapLoaded(id);
+    if (G.SceneTitle) G.SceneTitle.enter(w);
     return true;
   };
 
   /* 手工地图上的敌人由地图数据指名道姓地摆，不随机刷 */
-  Game.spawnMapEnemies = function (w) {
+  Game.spawnMapEnemies = function (w, output) {
     var d = DIFF[this.save.difficulty] || DIFF.normal;
+    output = output || this.enemies;
     var list = w.spawnDefs || [];
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
       // 出生点可以挂条件：同一张图，第一次来有埋伏，第二次来是空的
       if (s.cond && G.Story && !G.Story.test(s.cond)) continue;
 
-      var e = G.createEnemy(s.kind, this.floor);
+      var e = G.createEnemy(s.kind, w.floor);
       // 落在桌子/书架里的出生点会被推出来，而不是卡在里面原地抽搐
       var pos = w.resolveCircle(s.x, s.y, e.r);
       e.x = pos.x;
@@ -539,7 +687,7 @@
       if (s.faceX !== undefined && s.faceY !== undefined) {
         e.faceYaw = Math.atan2(s.faceY - e.y, s.faceX - e.x);
       }
-      this.enemies.push(e);
+      output.push(e);
     }
   };
 
@@ -555,6 +703,7 @@
     this.elapsed = 0;
     this.carryHp = undefined;
     this.stats = freshStats();
+    this.clearSceneStates();
     if (G.Breakables) G.Breakables.reset();
     this.bullets = [];
     this.pickups = [];
@@ -573,10 +722,10 @@
     el.hud.classList.remove('hidden');
     this.state = 'playing';
     this.syncStoryProgress();
-    this.toast(this.world.mapName || id);
   };
 
   Game.onPlayerDeath = function () {
+    if (G.SceneTitle) G.SceneTitle.clear();
     if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Fireflies) G.Fireflies.reset();
     if (G.BottledFlame) G.BottledFlame.reset();
@@ -617,20 +766,18 @@
       if (!w.next) return;
       var nextHp = this.player.hp + (w.healHp || 0);
       G.Audio.play('portal');
-      G.FX.reset();
+      G.FX.reset({ keepPlayerEffects: true });
       if (this.loadMap(w.next, { hp: nextHp, via: 'exit' })) {
         this.carryHp = this.player.hp;
-        this.toast((this.world.mapName || w.next) + (this.enemies.length ? ' · 敌人 ' + this.enemies.length : ''));
       }
       return;
     }
 
     G.Audio.play('portal');
     var hp2 = this.player.hp + 26; // 每层补一点，保持推进节奏
-    G.FX.reset();
+    G.FX.reset({ keepPlayerEffects: true });
     this.loadFloor(this.floor + 1, hp2, G.Movement.capture(this.player));
     this.carryHp = this.player.hp;
-    this.toast('第 ' + this.floor + ' 层 · 敌人 ' + this.enemies.length);
   };
 
   Game.restartLayer = function () {
@@ -639,7 +786,7 @@
     var w = this.world;
     if (w && w.handmade) {
       var id = w.mapId;
-      if (this.loadMap(id, { hp: this.layerStartHp, movement: this.layerStartMovement, via: 'restart' })) {
+      if (this.loadMap(id, { at: this.layerStartAt, face: this.layerStartFace, hp: this.layerStartHp, movement: this.layerStartMovement, via: 'restart' })) {
         this.toast('重开 ' + (this.world.mapName || id));
       }
       return;
@@ -649,7 +796,7 @@
   };
 
   Game.pause = function () {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.doorTransition) return;
     this.state = 'paused';
     $('pause-place').textContent = this.world && this.world.handmade
       ? (this.world.mapName || this.currentMap || '未知区域') : '无尽回廊 · 第 ' + this.floor + ' 层';
@@ -681,6 +828,8 @@
   };
 
   Game.toMenu = function () {
+    if (G.SceneTitle) G.SceneTitle.clear();
+    this.doorTransition = null;
     if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Fireflies) G.Fireflies.reset();
     if (G.BottledFlame) G.BottledFlame.reset();
@@ -734,6 +883,7 @@
 
   Game.update = function (dt) {
     if (G.EditorRuntime && G.EditorRuntime.isEditing()) return;
+    if (this.doorTransition) { this.updateDoorTransition(dt); return; }
     if (G.ItemChoice && G.ItemChoice.isOpen()) {
       G.ItemChoice.update(this);
       if (G.ItemChoice.isOpen()) return;
@@ -761,6 +911,7 @@
       }
     }
 
+    if (this.doorTransition) return;
     if (G.Chests && (this.state === 'playing' || this.state === 'story')) G.Chests.update(this, dt);
 
     if (this.state === 'inventory') {
@@ -805,7 +956,7 @@
          所以"门"和"出口"重叠时以剧情为准。 */
       var gated = !this.world || this.world.gate !== false;
       this.portalReady = !gated || this.enemies.length === 0;
-      if (this.portalReady && G.Input.pressed('interact')) {
+      if (this.portalReady && (!this.world.handmade || this.world.next) && G.Input.pressed('interact')) {
         if (G.dist(p.x, p.y, this.world.portal.x, this.world.portal.y) < 64) {
           this.nextFloor();
           return;
@@ -901,12 +1052,21 @@
     this.drawVignette(ctx);
     this.drawFloorBadge(ctx);
     this.drawStoryFx(ctx);
+    if (this.doorTransition) {
+      ctx.save();
+      ctx.globalAlpha = this.doorTransition.alpha;
+      ctx.fillStyle = '#050908';
+      ctx.fillRect(0, 0, G.VIEW_W, G.VIEW_H);
+      ctx.restore();
+    }
     // 对白中的治疗和死亡帧也要刷新血量，即使 playing 状态的 updateHud 没有执行。
     this.updateHealthHud();
     if (G.HealthBar) G.HealthBar.render(dt);
     this.updateFlameHud();
     // 使用本帧已求解的 3D 相机与角色骨架，不能在 updateHud 中投影上一帧的位置。
     if (G.StaminaRing) G.StaminaRing.render(this, dt);
+    // 使用最终 UI 状态与本帧交互标记，标题避让对白/弹窗，切场黑幕结束后才开始。
+    if (G.SceneTitle) G.SceneTitle.render(this, dt);
   };
 
   /* 剧情演出：目前只有闪屏。放屏幕空间是因为它必须盖住 HUD 之外的一切，
