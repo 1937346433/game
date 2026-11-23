@@ -10,7 +10,7 @@
 
 ## 显示与适配
 
-`project/frontend/js/ui-frames.js` 使用九个 SVG 视口组成图片层，只裁定源图的显示区域，不重新编码 PNG。切片坐标以源图像素为单位；四角使用统一比例，直边延展，中央等比裁切。配置集中在 `frames` 中。
+`project/frontend/js/ui-frames.js` 使用九个 SVG 视口组成图片层，只裁定源图的显示区域，不重新编码 PNG。切片坐标以源图像素为单位；四角使用统一比例，直边延展。短消息只伸缩中央无字底纹，死亡结算中央等比裁切。配置集中在 `frames` 中。
 
 源图外侧有低透明度底色残留，显示时用共用的 SVG Alpha 过滤器抑制 Alpha 不超过约 33/255 的杂边；完全不透明的底纹与装饰保持不变。
 
@@ -19,6 +19,14 @@
 短消息使用独立的 `#toast-text` 内容节点，连续提示只更新文字，不会删除图片层。保留原来的显示动画和 1.8 秒隐藏计时；支持长中文与无空格字符串换行。HUD 在窄窗口下缩小间距并自动换行，提示条根据 HUD 高度向下让位。
 
 所有图片层不接收鼠标或键盘输入，数字、提示内容、统计、再来一局与返回主菜单仍使用原有游戏逻辑。资源通过普通相对路径加载，支持静态服务器与 `file://`。
+
+## 再次获得同一道具
+
+道具获得弹窗按剧情 `set`／`add` 指令执行前后的实际持有数量判断：每次增加都触发，包括从门厅领取萤火虫后再从庭院补充。数量先按堆叠上限规整；满额未增加、重复赋相同值、消耗和普通剧情变量不触发，读档及外部状态同步保持静默。
+
+连续获得同一道具会逐条排队，淡出间隔也视为通知占用，防止旧定时回调提前覆盖下一条。每条继续显示 2.6 秒，间隔 280 毫秒，不暂停游玩。清理弹窗会同时取消队列与待执行计时。
+
+回归命令为 `node --test project/frontend/test/item-get.test.cjs project/frontend/test/firefly-acquisition.test.cjs project/frontend/test/item-choice.test.cjs project/frontend/test/inventory-use.test.cjs`，共 27 项通过；`node project/frontend/test/item-get-browser.test.cjs` 检查实际门厅／庭院领取、重复调查、满额、同类连续获得与淡出期间领取。
 
 ## 核对结果
 

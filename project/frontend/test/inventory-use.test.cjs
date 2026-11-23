@@ -30,7 +30,7 @@ function runtime(count=3,id='bottled-fireflies'){
   }
   document.body=element('body');
   for(const id of ['inventory','inventory-grid','inventory-place','inventory-art','inventory-type','inventory-name',
-    'inventory-description','inventory-note','inventory-page','inventory-close','inventory-detail','inventory-space','inventory-use']){
+    'inventory-description','inventory-note','inventory-page','inventory-close','inventory-detail','inventory-space','inventory-use','inventory-sort']){
     const node=element();node.id=id;
   }
   nodes.get('inventory').classList.add('hidden');
@@ -48,6 +48,37 @@ function runtime(count=3,id='bottled-fireflies'){
     rightClick(){const grid=nodes.get('inventory-grid'),tile=grid.children.find(n=>n.getAttribute('data-item-id')===id);
       let prevented=false;grid.dispatch('contextmenu',{target:tile,clientX:1270,clientY:710,preventDefault(){prevented=true;}});return prevented;}};
 }
+
+test('category sorting compacts gaps, preserves each category order and saves only an actual change',()=>{
+  const r=runtime(2,'bottled-flame');
+  Object.assign(r.flags,{ch1_钥匙:1,ch1_开锁器:2,ch1_打火石:1,ch1_撬棍:1,ch1_火柴:4,ch1_引火符:1,ch1_瓶装萤火虫:3});
+  const original=['bottled-flame',null,'flint','match','prybar','bottled-fireflies','lockpick','fire-charm'];
+  original[49]='rust-key';r.I.restoreLayout(original);r.open();
+  const before=JSON.stringify(r.flags),saves=[];r.game.persist=()=>saves.push(Array.from(r.I.captureLayout()));
+  r.nodes.get('inventory-sort').dispatch('click');
+  const expected=['rust-key','lockpick','flint','prybar','bottled-flame','match','bottled-fireflies','fire-charm'];
+  assert.deepEqual(Array.from(r.I.captureLayout()),expected);assert.equal(JSON.stringify(r.flags),before);
+  assert.deepEqual(saves,[expected]);assert.equal(r.game.state,'inventory');
+  r.nodes.get('inventory-sort').dispatch('click');assert.equal(saves.length,1);
+  assert.equal(r.I.move(r.game,'match',23),true);assert.equal(r.I.captureLayout()[23],'match');
+  assert.equal(r.I.sort(r.game),true);assert.equal(r.I.captureLayout()[7],'match','same-category order follows the current arrangement');
+});
+
+test('sort handles an empty bag and a single scattered item, while refusing a stale inventory session',()=>{
+  const empty=runtime(0);empty.open();assert.equal(empty.nodes.get('inventory-sort').disabled,true);assert.equal(empty.I.sort(empty.game),false);
+  const r=runtime(1);const sparse=Array(24).fill(null);sparse[23]='bottled-fireflies';r.I.restoreLayout(sparse);r.open();
+  assert.equal(r.I.sort(r.game),true);assert.deepEqual(Array.from(r.I.captureLayout()),['bottled-fireflies']);
+  r.I.move(r.game,'bottled-fireflies',23);r.game.world={};
+  assert.equal(r.I.sort(r.game),false);assert.equal(r.I.captureLayout()[23],'bottled-fireflies');
+});
+
+test('custom inventory categories sort independently and keep stable order within new categories',()=>{
+  const r=runtime();const story=Array.from(r.I.captureLayout('story'));
+  r.I.setSource(()=>[{id:'a',type:'材料'},{id:'b',type:'任务物品'},{id:'c',type:'配方'},{id:'d',type:'材料'},{id:'e',type:'消耗品'}]);
+  r.open();assert.equal(r.I.sort(r.game),true);
+  assert.deepEqual(Array.from(r.I.captureLayout()),['b','e','a','d','c']);
+  assert.deepEqual(Array.from(r.I.captureLayout('story')),story);
+});
 
 test('a successful inventory use starts one swarm, consumes one saved bottle and resumes play',()=>{
   const r=runtime();assert.equal(r.open(),true);

@@ -27,6 +27,10 @@
         for (var x = 0; x < row.length; x++) {
           var ch = row[x], custom = s.scene.base.legend && s.scene.base.legend[ch];
           ctx.fillStyle = ch === '#' || (custom && custom.wall) ? '#3b4655' : /[ _]/.test(ch) ? '#0d1117' : /[A-Z]/.test(ch) ? '#25343b' : '#202b34';
+          if (s.scene.base.outdoors && custom && !custom.wall) {
+            var groundColors = { grass: '#3d5138', soil: '#5a4f3e', puddle: '#46636b' };
+            ctx.fillStyle = groundColors[custom.surface] || ctx.fillStyle;
+          }
           ctx.fillRect(x * 32, y * 32, 32, 32);
           if (grid) { ctx.strokeStyle = '#53647730'; ctx.lineWidth = 1 / camera.scale; ctx.strokeRect(x * 32, y * 32, 32, 32); }
           if (/[A-Z]/.test(ch) && row.indexOf(ch) === x && (!rows[y - 1] || rows[y - 1].indexOf(ch) < 0)) {

@@ -259,6 +259,31 @@
     }
   }
 
+  function drawOutdoorWeather(game, dt) {
+    var world = game && game.world;
+    if (!P || !world || !world.outdoors || world.weather !== 'after-rain') return;
+    // 每个场景实例持有自己的天气时钟，离开、暂停、对白或过门期间冻结。
+    var time = world._weatherTime || 0;
+    if (game.state === 'playing' && !game.doorTransition) time += Math.max(0, Math.min(dt || 0, .05));
+    world._weatherTime = time;
+    if (reducedMotion && reducedMotion.matches) return;
+    var cam = P.camera();
+    // 雨已停，仅少量风中落叶；世界空间绘制，遵循深度遮挡，不盖住 UI。
+    for (var i = 0; i < 12; i++) {
+      var seed = G.hash2(i, world.seed, 1307), life = (time * .10 + seed) % 1;
+      var x = (2 + G.hash2(i, world.seed, 1319) * (world.W - 4)) * G.TILE + Math.sin(time * .55 + i) * 9;
+      var y = (2 + G.hash2(i, world.seed, 1327) * (world.H - 5)) * G.TILE + life * 20;
+      if (Math.abs(x - cam.x) > 480 || y < cam.y - 450 || y > cam.y + 300) continue;
+      if (world.isWall(Math.floor(x / G.TILE), Math.floor(y / G.TILE))) continue;
+      var z = 3 + (1 - life) * 43, turn = time * .7 + seed * 6.28;
+      var dx = Math.cos(turn) * 2.1, dy = Math.sin(turn) * 1.4;
+      P.face(0, 0, 1, 136, 128, 76,
+        x - dx, y - dy, z, x - dy * .5, y + dx * .5, z + .3,
+        x + dx, y + dy, z, x + dy * .5, y - dx * .5, z - .3,
+        Math.min(1, life * 8, (1 - life) * 8), 4);
+    }
+  }
+
   function drawDust(items) {
     for (var i = 0; i < items.length; i++) {
       var p = items[i];
@@ -337,6 +362,7 @@
     drawStoryMarkers: drawStoryMarkers,
     drawInteractionHints: drawInteractionHints,
     drawParticles: drawParticles,
+    drawOutdoorWeather: drawOutdoorWeather,
     drawDust: drawDust,
     drawFireflies: drawFireflies,
     drawBottledFlame: drawBottledFlame,

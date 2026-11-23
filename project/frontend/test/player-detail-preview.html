@@ -43,7 +43,7 @@ canvas{display:block;width:100%;image-rendering:pixelated;background:#0b1511}.sc
     p.x=9.5*32;p.y=10.5*32;p.dirX=Math.cos(yaw);p.dirY=Math.sin(yaw);p.hurtFlash=0;p.invuln=0;p.justLanded=false;p.landImpact=0;
     p.vx=p.vy=0;p.z=0;p.grounded=true;p.attacking=0;p.walkPhase=0;
     var speed=action==='walk'?140:action==='run'?200:0;p.vx=Math.cos(yaw)*speed;p.vy=Math.sin(yaw)*speed;
-    if(action==='attack')p.attacking=.10;
+    if(action==='attack')p.attacking=G.PlayerAttack.config.duration-.12;
     if(action==='jump'){p.grounded=false;p.z=11;p.vx=Math.cos(yaw)*140;p.vy=Math.sin(yaw)*140;}
     for(var i=0;i<42;i++){game.time=3+i/60;if(speed)p.walkPhase=i*(action==='run'?.27:.19);G.PlayerRig.update(game,1/60);if(G.Cape)G.Cape.update(game,1/60);}
     G.Render3D.snap(p.x,p.y);game.render(1/60);

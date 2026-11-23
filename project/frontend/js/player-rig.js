@@ -144,12 +144,66 @@
     }
     closeRings(start, rings.length, mat);
   }
+  function detailedChest(vertex, tri, quad, outline) {
+    var count = outline.length, cy = 0, cz = 0, ids = [];
+    for (var i = 0; i < count; i++) { cy += outline[i][0]; cz += outline[i][1]; }
+    cy /= count; cz /= count;
+    // A closed cuirass: dark thickness, a brass bevel, and inset steel facets.
+    // The inset is on the same pyramid as plateDetail(..., .95), so fittings
+    // sit on the actual surface instead of floating in front of the animation.
+    for (var ring = 0; ring < 3; ring++) for (i = 0; i < count; i++) {
+      var scale = ring === 2 ? .82 : 1;
+      ids.push(vertex(3, ring === 0 ? 5.8 : ring === 1 ? 6.6 : 6.6 + .95 * .18,
+        cy + (outline[i][0] - cy) * scale, cz + (outline[i][1] - cz) * scale));
+    }
+    var center = vertex(3, 7.55, cy, cz);
+    for (i = 0; i < count; i++) {
+      var j = (i + 1) % count;
+      quad(ids[i], ids[j], ids[count + j], ids[count + i], 10);
+      quad(ids[count + i], ids[count + j], ids[count * 2 + j], ids[count * 2 + i], 6);
+      tri(center, ids[count * 2 + i], ids[count * 2 + j], 0);
+    }
+    for (i = 1; i < count - 1; i++) tri(ids[0], ids[i + 1], ids[i], 10);
+  }
+
+  function enrichArmor(p) {
+    var plate = p.plate, hull = p.hull, detail = p.plateDetail;
+    var chestOutline = p.chestOutline;
+    // Broad chased bands remain legible at the game's native pixel scale.
+    detail(3, 6.6, chestOutline, .95, 0, 1.2, 5.5, .65, 6);
+    detail(3, 6.6, chestOutline, .95, 0, -.65, .85, 3.1, 6);
+    for (var s = -1; s <= 1; s += 2) {
+      detail(3, 6.6, chestOutline, .95, s * 3.3, -2.4, .9, .75, 5);
+      // Raised cheek planes stop below the eyes and inherit the head matrix.
+      var cheek = [[s * 1.1, .25], [s * 3.7, .6], [s * 4.45, 1.65], [s * 2.45, 1.35]];
+      if (s < 0) cheek.reverse();
+      plate(5, 5.71, cheek, .20, 3, .23);
+      var shoulder = s > 0 ? 6 : 10, fore = s > 0 ? 8 : 12;
+      var shin = s > 0 ? 15 : 18, foot = shin + 1;
+      // Overlapping shoulder lames with volume on the top and outer contour.
+      hull(shoulder, .05, s * 2.1, [[2.6, 3.5, 2.5], [2.05, 4.35, 3.1], [1.45, 4.55, 3.35]], 6);
+      var arm = [[-1.5, -3.6], [1.5, -3.6], [1.8, -.25], [1.35, .8], [-1.35, .8], [-1.8, -.25]];
+      plate(fore, 2.12, arm, .55, 0, .45);
+      detail(fore, 2.12, arm, .45, 0, -2.8, 2.3, .6, 6);
+      detail(fore, 2.12, arm, .45, 0, -.2, .6, 1.5, 5);
+      // Lower shin plates make the boot silhouette and knee separation readable.
+      var greave = [[-1.6, -4.45], [1.6, -4.45], [1.85, -2.05], [-1.85, -2.05]];
+      plate(shin, 2.25, greave, .38, 10, .28);
+      detail(shin, 2.25, greave, .28, 0, -3.1, .6, 2.15, 6);
+      // A beveled toe cap follows the ankle including running and landing.
+      hull(foot, 3.65, 0, [[1.2, 1.3, 1.65], [.35, 1.9, 2.35], [-.5, 1.8, 2.32]], 0);
+    }
+    // Hat seams and crown panels share the original contour; no emissive trim.
+    p.frontDetail(5, 5.31, 1.7, 6.85, 1.25, .85, 6, 0, .1 / 1.8);
+  }
+
+
   // 0 暖灰甲、1 灰蓝布、2 深色内衬、3 肤色、4 皮革、5 钢、6 黄铜、7 五官，
   // 8 棕发、9 红领巾、10 护甲暗边、11 袖口布、12 皮肤暗面、13 刃口、14 发束高光。
   hull(1, 0, 0, [[2.5, 5.6, 6.9], [-1.9, 5.8, 6.7]], 2);
   tube(0, [[23, 6.4, 8.0, 3, 3, 1], [17, 6.1, 7.6, 2, 3, .65], [13, 5.6, 6.8, 1, 2, .8]], 1);
   var chestOutline = [[-4.4, -3.9], [4.4, -3.9], [5.5, 1.3], [3.8, 3], [-3.8, 3], [-5.5, 1.3]];
-  plate(3, 6.6, chestOutline, .8, 0, .65);
+  detailedChest(localVertex, triangle, quad, chestOutline);
   // 两片下摆随骨盆摆动，分开留出迈步空间。
   plate(1, 5.7, [[-6.2, -2.6], [-1.0, -3.3], [-.6, 1.5], [-6.8, 1.5]], .6, 1, .1);
   plate(1, 5.7, [[1.0, -3.3], [6.2, -2.6], [6.8, 1.5], [.6, 1.5]], .6, 1, .1);
@@ -162,9 +216,9 @@
   frontDetail(1, 4.69, -7.1, .4, .65, .9, 6, 0, .075);
   hull(4, 0, 0, [[1.2, 2.2, 2.4], [-1.9, 2.4, 2.5]], 3);
   hull(3, -.6, 0, [[5.0, 3.1, 3.8], [3.2, 4.7, 5.8]], 9);
-  plateDetail(3, 6.6, chestOutline, .65, -3.4, 1.5, 1.1, 1.1, 6);
+  plateDetail(3, 6.6, chestOutline, .95, -3.4, 1.5, 1.1, 1.1, 6);
   // 下颌、颧骨、额头分层；肤色从颈部连续连接到帽檐，不再悬空。
-  hull(5, 0, 0, [[5.7, 5.1, 5.1], [4.4, 5.7, 5.6], [-.3, 5.6, 5.3], [-2.1, 3.8, 4.0]], 3);
+  hull(5, 0, 0, [[5.7, 5.1, 5.1], [4.4, 5.7, 5.6], [2.0, 5.65, 5.55], [-.3, 5.6, 5.3], [-1.25, 4.9, 4.6], [-2.1, 3.8, 4.0]], 3);
   for (var side = -1; side <= 1; side += 2) {
     frontDetail(5, 5.687, side * 2.25, 2.5, 1.5, .65, 7, 0, .1 / 4.7);
     frontDetail(5, 5.71, side * 2.25, 3.6, 1.6, .4, 8, 0, .1 / 4.7);
@@ -188,7 +242,7 @@
   for (side = 0; side < 2; side++) {
     var sign = side === 0 ? 1 : -1, upper = side === 0 ? 7 : 11;
     var fore = upper + 1, hand = upper + 2, thigh = side === 0 ? 14 : 17, shin = thigh + 1;
-    hull(upper - 1, 0, sign * 2.1, [[2.3, 3.3, 2.2], [.8, 4.5, 3.1], [-1.8, 4.1, 3.1]], 0);
+    hull(upper - 1, 0, sign * 2.1, [[2.3, 3.3, 2.2], [1.55, 4.2, 2.9], [.8, 4.5, 3.1], [-.85, 4.4, 3.25], [-1.8, 4.1, 3.1]], 0);
     frontDetail(upper - 1, 4.433, sign * 2.1, .2, 3.2, .65, 6, 0, .4 / 2.6);
     tube(sign * 9.5, [[22.1, 2.3, 2.4, upper, upper, 1], [18, 1.9, 1.9, upper, fore, .8],
       [17, 2, 2, upper, fore, .5], [16, 1.7, 1.8, upper, fore, .2],
@@ -207,10 +261,11 @@
     hull(thigh + 2, 1.3, 0, [[-.7, 4.25, 2.65], [-1.2, 4.2, 2.6]], 10);
     frontDetail(thigh + 2, 5.465, 0, -.35, 2.6, .4, 6, 0, .1 / 1.15);
   }
-  plateDetail(3, 6.6, chestOutline, .65, 0, -2.3, .6, 2.6, 10);
-  plateDetail(3, 6.6, chestOutline, .65, -2.7, 1.2, .6, .6, 6);
-  plateDetail(3, 6.6, chestOutline, .65, 2.7, 1.2, .6, .6, 6);
+  plateDetail(3, 6.6, chestOutline, .95, 0, -2.3, .6, 2.6, 10);
+  plateDetail(3, 6.6, chestOutline, .95, -2.7, 1.2, .6, .6, 6);
+  plateDetail(3, 6.6, chestOutline, .95, 2.7, 1.2, .6, .6, 6);
   // 剑的几何保持在手骨子级网格末尾，渲染层可按攻击状态整段显隐。
+  enrichArmor({ hull: hull, plate: plate, plateDetail: plateDetail, frontDetail: frontDetail, chestOutline: chestOutline });
   weaponTriangleStart = materials.length;
   box(20, 0, 0, 0, 5.8, 2.6, 2.6, 4);
   box(20, -3.1, 0, 0, 1.3, 3.2, 3.2, 6);
@@ -250,7 +305,8 @@
     return { player: null, world: null, matrices: new Float64Array(COUNT * 12), positions: new Float64Array(VERTICES * 3),
       rotations: new Float64Array(COUNT * 3), capePose: new Float64Array(7), indices: indices, materials: materialIds,
       weaponTriangleStart: weaponTriangleStart, weaponTriangleEnd: weaponTriangleEnd, weaponVisible: false,
-      move: 0, run: 0, air: 0, turn: 0, land: 0, attack: 0, hit: 0, time: 0, yaw: 0, x: 0, y: 0, z: 0 };
+      sword: {}, move: 0, run: 0, air: 0, turn: 0, land: 0, attack: 0, hit: 0, time: 0, yaw: 0, x: 0, y: 0, z: 0,
+      attackClock: -1, attackAim: 0 };
   }
   var active = makePose(), preview = makePose();
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -264,33 +320,85 @@
     var knee = Math.PI - Math.acos(clamp((36 + 30.25 - distance * distance) / 66, -1, 1));
     set(r, thigh, 0, hip, 0); set(r, thigh + 1, 0, knee, 0); set(r, thigh + 2, 0, -hip - knee, 0);
   }
+  // Align a limb's local -Z axis with the segment. Full rigid transforms keep
+  // the bracer, glove and sword attached while the elbow bends independently.
+  function limb(m, bone, x,y,z, ex,ey,ez, yaw) {
+    var zx=x-ex,zy=y-ey,zz=z-ez,inv=1/(Math.hypot(zx,zy,zz)||1);
+    zx*=inv;zy*=inv;zz*=inv;
+    var xx=Math.cos(yaw),xy=Math.sin(yaw),xz=0,dot=xx*zx+xy*zy;
+    xx-=dot*zx;xy-=dot*zy;xz-=dot*zz;
+    inv=1/(Math.hypot(xx,xy,xz)||1);xx*=inv;xy*=inv;xz*=inv;
+    var o=bone*12;
+    m[o]=xx;m[o+1]=zy*xz-zz*xy;m[o+2]=zx;m[o+3]=x;
+    m[o+4]=xy;m[o+5]=zz*xx-zx*xz;m[o+6]=zy;m[o+7]=y;
+    m[o+8]=xz;m[o+9]=zx*xy-zy*xx;m[o+10]=zz;m[o+11]=z;
+  }
+  function swordArm(s) {
+    var m=s.matrices,a=11*12,h=13*12,pose=s.sword,w=pose.weight;
+    var sx=m[a+3],sy=m[a+7],sz=m[a+11];
+    var hx=m[h+3]+(pose.x-m[h+3])*w,hy=m[h+7]+(pose.y-m[h+7])*w,hz=m[h+11]+(pose.z-m[h+11])*w;
+    var dx=hx-sx,dy=hy-sy,dz=hz-sz,raw=Math.hypot(dx,dy,dz),distance=clamp(raw,1.01,9.99);
+    var inv=1/(raw||1);dx*=inv;dy*=inv;dz*=inv;
+    hx=sx+dx*distance;hy=sy+dy*distance;hz=sz+dz*distance;
+    // Elbow trails outward and below the hand rather than flipping across it.
+    var bx=Math.sin(pose.yaw),by=-Math.cos(pose.yaw),bz=-.55;
+    var dot=bx*dx+by*dy+bz*dz;bx-=dot*dx;by-=dot*dy;bz-=dot*dz;
+    inv=1/(Math.hypot(bx,by,bz)||1);bx*=inv;by*=inv;bz*=inv;
+    var oldX=m[12*12+3]-sx,oldY=m[12*12+7]-sy,oldZ=m[12*12+11]-sz;
+    dot=oldX*dx+oldY*dy+oldZ*dz;oldX-=dot*dx;oldY-=dot*dy;oldZ-=dot*dz;
+    var oldLength=Math.hypot(oldX,oldY,oldZ);
+    if(oldLength>1e-5) {
+      bx=oldX/oldLength*(1-w)+bx*w;by=oldY/oldLength*(1-w)+by*w;bz=oldZ/oldLength*(1-w)+bz*w;
+      inv=1/(Math.hypot(bx,by,bz)||1);bx*=inv;by*=inv;bz*=inv;
+    }
+    var along=(5.5*5.5-4.5*4.5+distance*distance)/(2*distance);
+    var lift=Math.sqrt(Math.max(0,5.5*5.5-along*along));
+    var ex=sx+dx*along+bx*lift,ey=sy+dy*along+by*lift,ez=sz+dz*along+bz*lift;
+    limb(m,11,sx,sy,sz,ex,ey,ez,pose.yaw);
+    limb(m,12,ex,ey,ez,hx,hy,hz,pose.yaw);
+    var handYaw=Math.atan2(m[h+4],m[h]),handPitch=Math.asin(clamp(-m[h+8],-1,1)),handRoll=Math.atan2(m[h+9],m[h+10]);
+    compose(m,13,-1,hx,hy,hz,handRoll*(1-w),handPitch+(pose.pitch-handPitch)*w,
+      handYaw+angleDelta(handYaw,pose.angle)*w);
+    compose(m,20,13,2,0,-.1,0,0,0);
+  }
   function evaluate(s, p, time) {
     var r = s.rotations, yaw = yawOf(p), phase = p.walkPhase || 0;
     s.weaponVisible = p.attacking > 0;
+    var attackClock=G.PlayerAttack?G.PlayerAttack.elapsed(p):0;
+    if(s.weaponVisible && G.PlayerAttack) { G.PlayerAttack.pose(p,s.sword); yaw=s.sword.yaw; }
     var stride = Math.sin(phase), breath = Math.sin(time * 1.8) * .07;
     var bob = Math.abs(stride) * .8 * s.move * (1 - s.air) - s.land * .8;
-    var attackPhase = p.attacking > 0 ? clamp(1 - p.attacking / .19, 0, 1) : 1;
-    var recoil = Math.sin(attackPhase * Math.PI) * s.attack;
+    var attackWeight=s.weaponVisible&&G.PlayerAttack?s.sword.weight:0;
+    var twist=attackWeight?s.sword.body:0;
     r.fill(0);
     set(r, 0, 0, 0, yaw);
     set(r, 2, 0, .045 * s.move + .045 * s.run - .07 * s.hit, -.06 * stride * s.move);
-    set(r, 3, .025 * stride * s.move, .035 * s.run, -.13 * s.turn + recoil * .16);
-    set(r, 4, 0, -.025 * s.move, .06 * s.turn - recoil * .08);
+    set(r, 3, .025 * stride * s.move*(1-attackWeight*.75), .035 * s.run, -.13 * s.turn*(1-attackWeight) + twist);
+    set(r, 4, 0, -.025 * s.move, .06 * s.turn - twist*.45);
     set(r, 5, 0, -.025 * s.run, .035 * s.turn);
     leg(r, 14, stride, s.move, s.air, bob); leg(r, 17, -stride, s.move, s.air, bob);
+    if(attackWeight) {
+      var speed=Math.hypot(p.vx||0,p.vy||0)||1;
+      var forward=((p.vx||0)*Math.cos(yaw)+(p.vy||0)*Math.sin(yaw))/speed;
+      var side=(-(p.vx||0)*Math.sin(yaw)+(p.vy||0)*Math.cos(yaw))/speed;
+      leg(r,14,stride*forward,s.move,s.air,bob);leg(r,17,-stride*forward,s.move,s.air,bob);
+      r[14*3]=side*stride*.28*s.move;r[17*3]=-side*stride*.28*s.move;
+      r[16*3]=-r[14*3];r[19*3]=-r[17*3];
+    }
     set(r, 6, 0, 0, .035 * s.turn); set(r, 10, 0, 0, -.035 * s.turn);
-    set(r, 7, .10 + s.run * .06, stride * (.32 + .13 * s.run) * s.move, .035);
-    set(r, 8, 0, -.16 - .25 * s.run - Math.max(0, -stride) * .16 * s.move, 0);
+    set(r, 7, .10 + s.run * .06, stride * (.32 + .13 * s.run) * s.move*(1-attackWeight*.7)-attackWeight*.25, .035+twist*.35);
+    set(r, 8, 0, -.16 - .25 * s.run - Math.max(0, -stride) * .16 * s.move-attackWeight*.32, 0);
     set(r, 9, 0, .06, 0);
-    set(r, 11, -.10 - s.run * .06, -stride * .27 * s.move - recoil * .65, -.035 - recoil * .18);
-    set(r, 12, 0, -.2 - s.run * .15 - recoil * .3, 0);
+    set(r, 11, -.10 - s.run * .06, -stride * .27 * s.move, -.035);
+    set(r, 12, 0, -.2 - s.run * .15, 0);
     set(r, 13, 0, .08, 0);
-    set(r, 20, 0, 0, -.55 + s.attack * (-.7 + attackPhase * 2.4));
+    set(r, 20, 0, 0, -.55);
     for (var bone = 0; bone < COUNT; bone++) {
       var b = bones[bone], k = bone * 3;
       compose(s.matrices, bone, b[1], bone ? b[2] : p.x, bone ? b[3] : p.y,
         bone ? b[4] : (p.z || 0) + bob + breath, r[k], r[k + 1], r[k + 2]);
     }
+    if(s.weaponVisible && G.PlayerAttack) swordArm(s);
     for (var i = 0; i < VERTICES; i++) {
       var k = i * 3, a = aBone[i] * 12, b = bBone[i] * 12, w = weights[i], m = s.matrices;
       for (var axis = 0; axis < 3; axis++) {
@@ -308,11 +416,14 @@
     cape[0] = m[o + 3]; cape[1] = m[o + 7]; cape[2] = m[o + 11];
     cape[3] = Math.atan2(m[o + 4], m[o]); cape[4] = Math.asin(clamp(-m[o + 8], -1, 1));
     cape[5] = Math.atan2(m[o + 9], m[o + 10]); cape[6] = p.z || 0;
-    s.x = p.x; s.y = p.y; s.z = p.z || 0; s.yaw = yaw;
+    s.x = p.x; s.y = p.y; s.z = p.z || 0; s.yaw = yawOf(p);
+    s.attackClock=attackClock;s.attackAim=p.facing;
   }
   function sample(p) {
     if (!p || !isFinite(p.x + p.y + (p.z || 0))) return null;
-    if (active.player === p && active.x === p.x && active.y === p.y && active.z === (p.z || 0) && active.yaw === yawOf(p)) return active;
+    if (active.player === p && active.x === p.x && active.y === p.y && active.z === (p.z || 0) && active.yaw === yawOf(p) &&
+        active.weaponVisible === (p.attacking>0) && active.attackAim === p.facing &&
+        (!G.PlayerAttack || active.attackClock === G.PlayerAttack.elapsed(p))) return active;
     preview.move = Math.hypot(p.vx || 0, p.vy || 0) > 1 ? 1 : 0;
     preview.run = 0; preview.air = p.grounded === false ? 1 : 0; preview.turn = preview.land = preview.hit = 0;
     preview.attack = p.attacking > 0 ? 1 : 0;

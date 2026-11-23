@@ -48,6 +48,10 @@
   box-shadow: none;
 }
 .toast[data-ui-frame] .ui-frame-art { filter: drop-shadow(0 6px 12px #0008); }
+.toast[data-ui-frame] .ui-frame-art > svg:nth-child(2),
+.toast[data-ui-frame] .ui-frame-art > svg:nth-child(8) { height: calc(var(--ui-slice-unit) * 24); }
+.toast[data-ui-frame] .ui-frame-art > svg:nth-child(2) { align-self: start; }
+.toast[data-ui-frame] .ui-frame-art > svg:nth-child(8) { align-self: end; }
 .toast-copy { position: relative; z-index: 1; display: block; line-height: 1.4; overflow-wrap: anywhere; }
 
 #over .result-panel {
@@ -72,17 +76,25 @@
 #over .ui-frame-art > svg:nth-child(6) { width: calc(var(--ui-slice-unit) * 40); }
 #over .ui-frame-art > svg:nth-child(4) { justify-self: start; }
 #over .ui-frame-art > svg:nth-child(6) { justify-self: end; }
-/* 中央整块底纹位于八块边框下面，切角遮罩保留外框的透明轮廓。 */
-#over .ui-frame-art > svg:nth-child(5) {
-  --result-inset: calc(var(--ui-slice-unit) * 20);
-  --result-cut: calc(var(--ui-slice-unit) * 55);
+/* 整块底纹位于边框下面，切角遮罩保留外框轮廓，短提示也不会出现底纹接缝。 */
+#over .ui-frame-art > svg:nth-child(5),
+.toast[data-ui-frame] .ui-frame-art > svg:nth-child(5) {
+  --ui-inner-inset: calc(var(--ui-slice-unit) * 20);
+  --ui-inner-cut: calc(var(--ui-slice-unit) * 55);
   grid-area: auto;
   position: absolute;
-  inset: var(--result-inset);
+  inset: var(--ui-inner-inset);
   z-index: -1;
-  width: calc(100% - var(--result-inset) * 2);
-  height: calc(100% - var(--result-inset) * 2);
-  clip-path: polygon(var(--result-cut) 0, calc(100% - var(--result-cut)) 0, 100% var(--result-cut), 100% calc(100% - var(--result-cut)), calc(100% - var(--result-cut)) 100%, var(--result-cut) 100%, 0 calc(100% - var(--result-cut)), 0 var(--result-cut));
+  width: calc(100% - var(--ui-inner-inset) * 2);
+  height: calc(100% - var(--ui-inner-inset) * 2);
+  clip-path: polygon(var(--ui-inner-cut) 0, calc(100% - var(--ui-inner-cut)) 0, 100% var(--ui-inner-cut), 100% calc(100% - var(--ui-inner-cut)), calc(100% - var(--ui-inner-cut)) 100%, var(--ui-inner-cut) 100%, 0 calc(100% - var(--ui-inner-cut)), 0 var(--ui-inner-cut));
+}
+.toast[data-ui-frame] .ui-frame-art > svg:nth-child(5) {
+  --toast-cap: calc(var(--ui-slice-unit) * 170);
+  left: var(--toast-cap);
+  right: var(--toast-cap);
+  width: calc(100% - var(--toast-cap) * 2);
+  clip-path: none;
 }
 #over .btn-primary { color: #f5e7bf; text-shadow: 0 1px 2px #0009; }
 .result-content {

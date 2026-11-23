@@ -10,7 +10,7 @@
     { id: 'rust-key', flag: 'ch1_钥匙', name: '生锈的钥匙', type: '任务物品',
       tier: 'quest', icon: 'key',
       description: '一把沉甸甸的铁钥匙。齿槽里积着细灰，握柄却像被人反复攥过。',
-      note: '在书房的书桌上找到的旧宅钥匙。门厅与地窖的通道现可直接通行。' },
+      note: '在书房的书桌上找到。可在地窖门前选择使用，打开门锁；使用后钥匙保留。' },
     { id: 'lockpick', flag: 'ch1_开锁器', name: '细齿开锁器', type: '开锁工具', icon: 'pick',
       description: '用细齿挑动锈锁里的锁舌。机关松开的同时，纤细的齿尖也会折断。',
       note: '在储藏间的工具箱里找到。可以开门，使用后消耗一件。' },
@@ -263,7 +263,7 @@
   }
 
   var root, grid, place, art, type, name, description, note, page, closeButton;
-  var detail, space, use;
+  var detail, space, use, sortButton;
   var laid = [];      // [{ it, x, y }]，本帧的排布结果
   var tiles = [];     // 与 laid 同序的 DOM 按钮
   var cells = [];     // 每个占用格独立显示原始格子或选中素材。
@@ -273,6 +273,8 @@
   var itemSource = null;
   var sourceRevision = 0, inventorySession = null;
   var contextMenu = null, contextButton = null, contextStatus = null, contextItem = null, contextOrigin = null;
+  var storySlots = [], sourceSlots = [], layoutRevision = 0;
+  var drag = null, dragFrame = 0, suppressClick = false, dragStatus = null;
 
   function normalizeQuantity(flag, value) {
     var item = byFlag(flag);
@@ -281,14 +283,68 @@
     return isFinite(count) ? Math.max(0, Math.min(item.maxStack, Math.floor(count))) : 0;
   }
 
-  function owned() {
-    if (itemSource) return itemSource().slice(0, CAPACITY);
+  function storyItems() {
     var found = [];
-    for (var i = 0; i < ITEMS.length; i++) {
-      var quantity = G.Story && Math.max(0, Math.floor(Number(normalizeQuantity(ITEMS[i].flag, G.Story.flag(ITEMS[i].flag))) || 0));
-      if (quantity) found.push(Object.assign({}, ITEMS[i], { quantity: quantity }));
+    // 旧存档没有格位记录时，用 flag 的写入顺序迁移；后续获得在写入时立即登记。
+    var keys = G.Story && G.Story.vars ? Object.keys(G.Story.vars()) : ITEMS.map(function (it) { return it.flag; });
+    for (var i = 0; i < keys.length; i++) {
+      var item = byFlag(keys[i]);
+      if (!item) continue;
+      var quantity = G.Story && Math.max(0, Math.floor(Number(normalizeQuantity(item.flag, G.Story.flag(item.flag))) || 0));
+      if (quantity) found.push(Object.assign({}, item, { quantity: quantity }));
     }
-    return found.length > CAPACITY ? found.slice(0, CAPACITY) : found;
+    return found.slice(0, CAPACITY);
+  }
+
+  function appendSlot(slots, id) {
+    while (slots.length && slots[slots.length - 1] === null) slots.pop();
+    if (slots.length < COLS * ROWS) slots.push(id);
+    else { var empty = slots.indexOf(null); if (empty >= 0) slots[empty] = id; }
+  }
+
+  function reconcileSlots(saved, list) {
+    var slots = [], used = Object.create(null), known = Object.create(null);
+    list.forEach(function (item) { known[item.id] = true; });
+    for (var i = 0; i < Math.min(Array.isArray(saved) ? saved.length : 0, COLS * ROWS); i++) {
+      var id = saved[i], valid = typeof id === 'string' && known[id] && !used[id];
+      slots.push(valid ? id : null); if (valid) used[id] = true;
+    }
+    list.forEach(function (item) { if (!used[item.id]) { appendSlot(slots, item.id); used[item.id] = true; } });
+    while (slots.length && slots[slots.length - 1] === null) slots.pop();
+    return slots;
+  }
+
+  function layoutState(scope) {
+    var custom = scope !== 'story' && !!itemSource;
+    var list = custom ? itemSource().slice(0, CAPACITY) : storyItems();
+    var slots = reconcileSlots(custom ? sourceSlots : storySlots, list);
+    if (custom) sourceSlots = slots; else storySlots = slots;
+    return { custom: custom, list: list, slots: slots };
+  }
+
+  function captureLayout(scope) { return layoutState(scope).slots.slice(); }
+
+  function restoreLayout(saved, scope) {
+    cancelDrag(false); layoutRevision++;
+    if (scope !== 'story' && itemSource) sourceSlots = Array.isArray(saved) ? saved.slice(0, COLS * ROWS) : [];
+    else storySlots = Array.isArray(saved) ? saved.slice(0, COLS * ROWS) : [];
+    layoutState(scope);
+  }
+
+  function quantityChanged(flag, before, after) {
+    var item = byFlag(flag); if (!item) return;
+    var had = Math.floor(Number(before) || 0) > 0, has = Math.floor(Number(after) || 0) > 0;
+    if (had === has) return; // 补充同一堆叠保持原格，清空后再次获得才重新入包。
+    cancelDrag(false); layoutRevision++;
+    var old = storySlots.indexOf(item.id);
+    if (old >= 0) storySlots[old] = null;
+    if (has) appendSlot(storySlots, item.id);
+  }
+
+  function owned() {
+    var state = layoutState(), byId = Object.create(null);
+    state.list.forEach(function (item) { byId[item.id] = item; });
+    return state.slots.filter(function (id) { return id !== null; }).map(function (id) { return byId[id]; });
   }
 
   /* 剧情 flag → 物品定义。剧情只认 flag，弹窗要的是名字、说明和点阵图标；
@@ -303,12 +359,14 @@
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function sign(n) { return n > 0 ? 1 : (n < 0 ? -1 : 0); }
 
-  function sessionValid(game) {
+  function layoutSessionValid(game) {
     return !!(game && game.state === 'inventory' && root && !root.classList.contains('hidden') &&
       inventorySession && inventorySession.game === game && inventorySession.world === game.world &&
       inventorySession.player === game.player && inventorySession.sourceRevision === sourceRevision &&
-      !itemSource && !game.mode);
+      game.player && game.player.hp > 0);
   }
+
+  function sessionValid(game) { return layoutSessionValid(game) && !itemSource && !game.mode; }
 
   function hideContext(focus) {
     if (contextMenu) contextMenu.hidden = true;
@@ -359,10 +417,12 @@
     return true;
   }
 
-  /* 从左上角按行顺序摆放，兼容旧物品数据但不再读取其 w/h 占格尺寸。 */
+  /* 按保存的格位摆放；每种物品仍只占一个格，空位不会被自动压缩。 */
   function pack(list) {
-    return list.slice(0, COLS * ROWS).map(function (item, i) {
-      return { it: item, x: i % COLS, y: i / COLS | 0 };
+    var slots = captureLayout();
+    return list.slice(0, COLS * ROWS).map(function (item) {
+      var at = slots.indexOf(item.id);
+      return { it: item, x: at % COLS, y: at / COLS | 0 };
     });
   }
 
@@ -401,6 +461,7 @@
   }
 
   function render(game) {
+    cancelDrag(false);
     hideContext(false);
     var list = owned();
     laid = pack(list);
@@ -414,7 +475,8 @@
     selectedId = selected >= 0 ? laid[selected].it.id : null;
 
     place.textContent = game.world ? (game.world.mapName || '无尽回廊') : '无尽回廊';
-    if (space) space.textContent = '已占 ' + laid.length + ' / ' + (COLS * ROWS) + ' 格';
+    if (space) space.textContent = '已占 ' + laid.length + ' / ' + (COLS * ROWS) + ' 格 · 拖动整理';
+    if (sortButton) sortButton.disabled = !laid.length;
 
     grid.textContent = '';
     tiles = [];
@@ -444,7 +506,9 @@
       tile.setAttribute('data-slot', i);
       tile.setAttribute('data-item-id', it.id);
       tile.setAttribute('aria-pressed', i === selected ? 'true' : 'false');
-      tile.setAttribute('aria-label', it.name + '，' + it.type + '，数量 ' + (it.quantity || 1));
+      tile.setAttribute('aria-label', it.name + '，' + it.type + '，数量 ' + (it.quantity || 1) +
+        '，第 ' + (spot.y + 1) + ' 行第 ' + (spot.x + 1) + ' 格。可拖动，或按 Alt 加方向键移动。');
+      tile.setAttribute('draggable', 'false');
       if (it.usable) tile.setAttribute('aria-haspopup', 'menu');
       var sprite = icon(it.icon);
       if (sprite) tile.appendChild(sprite);
@@ -494,6 +558,156 @@
     if (best >= 0) select(game, best, true);
   }
 
+  function moveItem(game, id, target) {
+    if (!layoutSessionValid(game) || !Number.isInteger(target) || target < 0 || target >= COLS * ROWS) return false;
+    var state = layoutState(), slots = state.slots, from = slots.indexOf(id);
+    if (from < 0 || from === target) return false;
+    while (slots.length <= target) slots.push(null);
+    var displaced = slots[target]; slots[target] = id; slots[from] = displaced;
+    layoutRevision++;
+    selectedId = id; render(game);
+    if (tiles[selected]) tiles[selected].focus({ preventScroll: true });
+    if (dragStatus) dragStatus.textContent = '已移至第 ' + ((target / COLS | 0) + 1) + ' 行，第 ' + (target % COLS + 1) + ' 格' + (displaced ? '，已交换物品。' : '。');
+    if (game.persist) game.persist();
+    return true;
+  }
+
+  function sortItems(game) {
+    if (!layoutSessionValid(game)) return false;
+    cancelDrag(false); hideContext(false);
+    var list = owned(), categories = ['任务物品', '开锁工具', '工具', '消耗品'];
+    if (!list.length) return false;
+    var next = list.map(function (item, index) {
+      var category = item.type || '其他', rank = categories.indexOf(category);
+      // 自定义背包的其他分类按首次出现的顺序接在末尾，同类仍聚在一起。
+      if (rank < 0) { rank = categories.length; categories.push(category); }
+      return { id: item.id, rank: rank, index: index };
+    }).sort(function (a, b) { return a.rank - b.rank || a.index - b.index; })
+      .map(function (item) { return item.id; });
+    var current = captureLayout(), changed = current.length !== next.length || current.some(function (id, i) { return id !== next[i]; });
+    if (changed) {
+      if (itemSource) sourceSlots = next; else storySlots = next;
+      layoutRevision++;
+      render(game);
+      if (game.persist) game.persist();
+    }
+    if (dragStatus) dragStatus.textContent = changed ? '已按物品分类整理背包，同类物品保持原顺序。' : '背包已按分类排列。';
+    return changed;
+  }
+
+  function cancelDrag(focus) {
+    if (!drag) return;
+    var old = drag; drag = null;
+    if (dragFrame) { window.cancelAnimationFrame(dragFrame); dragFrame = 0; }
+    if (old.ghost) old.ghost.remove();
+    old.button.classList.remove('is-dragging');
+    if (old.target >= 0 && cells[old.target]) cells[old.target].classList.remove('drop-target');
+    grid.classList.remove('is-dragging');
+    if (grid.hasPointerCapture && grid.hasPointerCapture(old.pointer)) grid.releasePointerCapture(old.pointer);
+    if (old.active) suppressClick = true;
+    if (focus && old.button.isConnected) old.button.focus({ preventScroll: true });
+  }
+
+  function dragValid(game) {
+    return drag && layoutSessionValid(game) && drag.revision === layoutRevision && drag.button.isConnected &&
+      owned().some(function (item) { return item.id === drag.id; });
+  }
+
+  function drawDrag(game) {
+    dragFrame = 0;
+    if (!dragValid(game)) { cancelDrag(false); return; }
+    if (!drag.active) return;
+    var body = root.querySelector('.inventory-body'), area = grid.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+    var now = performance.now(), step = Math.min(.04, Math.max(0, (now - drag.lastTick) / 1000));
+    drag.lastTick = now;
+    var scrolling = false;
+    if (body.scrollHeight > body.clientHeight && drag.x >= area.left && drag.x < area.right && drag.y >= viewport.top && drag.y < viewport.bottom) {
+      var edge = Math.min(24, viewport.height * .22), speed = 0;
+      if (drag.y < viewport.top + edge) speed = -220 * (1 - (drag.y - viewport.top) / edge);
+      else if (drag.y > viewport.bottom - edge) speed = 220 * (1 - (viewport.bottom - drag.y) / edge);
+      var oldScroll = body.scrollTop;
+      // 只卷动到网格末行，不能将拖动带入下方的物品说明区域。
+      var limit = Math.min(body.scrollHeight - body.clientHeight, oldScroll + Math.max(0, area.bottom - viewport.bottom));
+      body.scrollTop = Math.max(0, Math.min(limit, oldScroll + speed * step));
+      scrolling = Math.abs(body.scrollTop - oldScroll) > .01;
+      if (scrolling) area = grid.getBoundingClientRect();
+    }
+    var left = Math.max(area.left, viewport.left), right = Math.min(area.right, viewport.right);
+    var top = Math.max(area.top, viewport.top), bottom = Math.min(area.bottom, viewport.bottom);
+    var target = -1;
+    if (drag.x >= left && drag.x < right && drag.y >= top && drag.y < bottom) {
+      // 真实格子边界包含 CSS 间距、缩放和窄屏滚动，不依赖逻辑画布分辨率。
+      for (var i = 0; i < cells.length; i++) {
+        var r = cells[i].getBoundingClientRect();
+        if (drag.x >= r.left && drag.x < r.right && drag.y >= r.top && drag.y < r.bottom) { target = i; break; }
+      }
+    }
+    if (drag.target !== target) {
+      if (drag.target >= 0) cells[drag.target].classList.remove('drop-target');
+      if (target >= 0) cells[target].classList.add('drop-target');
+      drag.target = target;
+    }
+    var x = Math.max(left, Math.min(drag.x - drag.width / 2, right - drag.width));
+    var y = Math.max(top, Math.min(drag.y - drag.height / 2, bottom - drag.height));
+    drag.ghost.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+    drag.ghost.classList.toggle('outside', target < 0);
+    if (scrolling && !dragFrame) dragFrame = window.requestAnimationFrame(function () { drawDrag(game); });
+  }
+
+  function pointerDown(game, event) {
+    if (event.button !== 0 || event.isPrimary === false || !layoutSessionValid(game)) return;
+    var button = event.target.closest && event.target.closest('[data-slot]');
+    if (!button || !grid.contains(button)) return;
+    cancelDrag(false); hideContext(false); suppressClick = false;
+    var index = Number(button.getAttribute('data-slot')), spot = laid[index];
+    if (!spot) return;
+    select(game, index, false);
+    drag = { id: spot.it.id, button: button, pointer: event.pointerId, revision: layoutRevision,
+      startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, active: false, target: -1 };
+    if (grid.setPointerCapture) grid.setPointerCapture(event.pointerId);
+  }
+
+  function pointerMove(game, event) {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!dragValid(game)) { cancelDrag(false); return; }
+    drag.x = event.clientX; drag.y = event.clientY;
+    if (!drag.active && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
+    event.preventDefault();
+    if (!drag.active) {
+      drag.active = true;
+      drag.lastTick = performance.now();
+      var rect = drag.button.getBoundingClientRect(), ghost = document.createElement('div');
+      ghost.className = 'inventory-drag-ghost'; ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.width = rect.width + 'px'; ghost.style.height = rect.height + 'px';
+      var item = laid.find(function (spot) { return spot.it.id === drag.id; }).it, sprite = icon(item.icon);
+      if (sprite) ghost.appendChild(sprite);
+      if (item.quantity > 1) { var count = document.createElement('span'); count.className = 'inventory-quantity'; count.textContent = item.quantity; ghost.appendChild(count); }
+      document.body.appendChild(ghost);
+      drag.ghost = ghost; drag.width = rect.width; drag.height = rect.height;
+      drag.button.classList.add('is-dragging'); grid.classList.add('is-dragging');
+      hovered = -1; hoveredCell = -1;
+      if (dragStatus) dragStatus.textContent = '正在移动' + item.name + '，拖出背包松手或按 Esc 取消。';
+    }
+    // 只移动一个预览层，每帧最多写一次位置；松手才更新真实格位和存档。
+    if (!dragFrame) dragFrame = window.requestAnimationFrame(function () { drawDrag(game); });
+  }
+
+  function pointerUp(game, event) {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    var valid = dragValid(game), id = drag.id, active = drag.active, button = drag.button;
+    if (valid && active) {
+      if (dragFrame) { window.cancelAnimationFrame(dragFrame); dragFrame = 0; }
+      drag.x = event.clientX; drag.y = event.clientY; drawDrag(game);
+    }
+    var target = drag ? drag.target : -1;
+    cancelDrag(false);
+    if (valid && active) {
+      event.preventDefault();
+      if (target >= 0) moveItem(game, id, target);
+      else if (dragStatus) dragStatus.textContent = '已取消移动，物品保留原位置。';
+    } else if (valid) button.focus({ preventScroll: true });
+  }
+
   function init(game) {
     root = document.getElementById('inventory');
     grid = document.getElementById('inventory-grid');
@@ -508,6 +722,8 @@
     detail = document.getElementById('inventory-detail');
     space = document.getElementById('inventory-space');
     use = document.getElementById('inventory-use');
+    dragStatus = document.getElementById('inventory-drag-status');
+    sortButton = document.getElementById('inventory-sort');
     if (!root || !grid || !closeButton) return;
 
     // Keep the menu outside the inventory template: ItemChoice clones the
@@ -557,12 +773,36 @@
       if (contextMenu.hidden || contextMenu.contains(e.target)) return;
       hideContext(false);
     });
-    window.addEventListener('resize', function () { hideContext(true); });
-    root.addEventListener('scroll', function () { hideContext(false); }, true);
+    window.addEventListener('resize', function () { cancelDrag(false); hideContext(true); });
+    window.addEventListener('blur', function () { cancelDrag(false); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) cancelDrag(false); });
+    root.addEventListener('scroll', function (event) {
+      if (drag && drag.active && event.target === root.querySelector('.inventory-body')) {
+        if (!dragFrame) dragFrame = window.requestAnimationFrame(function () { drawDrag(game); });
+      } else cancelDrag(false);
+      hideContext(false);
+    }, true);
+
+    grid.addEventListener('pointerdown', function (e) { pointerDown(game, e); });
+    grid.addEventListener('pointermove', function (e) { pointerMove(game, e); });
+    grid.addEventListener('pointerup', function (e) { pointerUp(game, e); });
+    grid.addEventListener('pointercancel', function () { cancelDrag(true); });
+    grid.addEventListener('lostpointercapture', function () { cancelDrag(false); });
+    grid.addEventListener('dragstart', function (e) { e.preventDefault(); });
 
     closeButton.addEventListener('click', function () { close(game); });
+    if (sortButton) {
+      sortButton.addEventListener('click', function () { sortItems(game); });
+      sortButton.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault(); e.stopPropagation();
+        if (!e.repeat && !sortButton.disabled) sortItems(game);
+        G.Input.clear();
+      });
+    }
 
     grid.addEventListener('click', function (e) {
+      if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
       hideContext(false);
       var button = e.target.closest ? e.target.closest('[data-slot]') : null;
       if (!button) return;
@@ -571,12 +811,14 @@
     grid.addEventListener('contextmenu', function (e) {
       if (game.state !== 'inventory') return;
       e.preventDefault();
+      if (drag && drag.active) { cancelDrag(true); return; }
+      cancelDrag(false);
       var button = e.target.closest ? e.target.closest('[data-slot]') : null;
       showContext(game, button, e.clientX, e.clientY);
     });
 
     grid.addEventListener('pointerover', function (e) {
-      if (e.pointerType === 'touch') return;
+      if (drag || e.pointerType === 'touch') return;
       var button = e.target.closest ? e.target.closest('[data-slot]') : null;
       var cell = e.target.closest ? e.target.closest('[data-cell]') : null;
       var next = button ? Number(button.getAttribute('data-slot')) : -1;
@@ -588,18 +830,25 @@
       paint();
     });
     grid.addEventListener('pointerleave', function () {
+      if (drag) return;
       if (hovered < 0 && hoveredCell < 0) return;
       hovered = -1;
       hoveredCell = -1;
       paint();
     });
     grid.addEventListener('focusin', function (e) {
+      if (drag && drag.active) return;
       var button = e.target.closest ? e.target.closest('[data-slot]') : null;
       if (button) select(game, Number(button.getAttribute('data-slot')), false);
     });
 
     root.addEventListener('keydown', function (e) {
       if (game.state !== 'inventory') return;
+      if (drag) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.key === 'Escape') { cancelDrag(true); G.Input.clear(); }
+        return;
+      }
       if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) {
         e.preventDefault(); e.stopPropagation();
         var button = e.target.closest ? e.target.closest('[data-slot]') : null;
@@ -618,7 +867,7 @@
         return;
       }
       if (e.key === 'Tab') {
-        var ring = tiles.concat([closeButton]);
+        var ring = tiles.concat(sortButton && !sortButton.disabled ? [sortButton, closeButton] : [closeButton]);
         var at = ring.indexOf(document.activeElement);
         var next = at < 0 ? (e.shiftKey ? ring.length - 1 : 0) :
           (at + (e.shiftKey ? -1 : 1) + ring.length) % ring.length;
@@ -628,6 +877,12 @@
       }
       var dx = e.key === 'ArrowRight' ? 1 : (e.key === 'ArrowLeft' ? -1 : 0);
       var dy = e.key === 'ArrowDown' ? 1 : (e.key === 'ArrowUp' ? -1 : 0);
+      if ((dx || dy) && e.altKey && laid[selected]) {
+        e.preventDefault(); e.stopPropagation();
+        var spot = laid[selected], x = spot.x + dx, y = spot.y + dy;
+        if (x >= 0 && x < COLS && y >= 0 && y < ROWS) moveItem(game, spot.it.id, y * COLS + x);
+        return;
+      }
       if (dx || dy) { e.preventDefault(); move(game, dx, dy); }
     });
   }
@@ -652,6 +907,7 @@
   }
 
   function close(game) {
+    cancelDrag(false);
     hideContext(false);
     inventorySession = null;
     if (!root || game.state !== 'inventory') return false;
@@ -667,9 +923,10 @@
 
   G.Inventory = { init: init, open: open, close: close, owned: owned,
     setSource: function (source) {
-      hideContext(false); inventorySession = null; sourceRevision++;
+      cancelDrag(false); hideContext(false); inventorySession = null; sourceRevision++; sourceSlots = [];
       itemSource = typeof source === 'function' ? source : null; selectedId = null;
     },
+    quantityChanged: quantityChanged, captureLayout: captureLayout, restoreLayout: restoreLayout, move: moveItem, sort: sortItems,
     byFlag: byFlag, icon: icon, use: useItem, normalizeQuantity: normalizeQuantity,
     isOpen: function () { return !!root && !root.classList.contains('hidden'); } };
 })(window);

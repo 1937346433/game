@@ -1,5 +1,5 @@
 /* 瓶装萤火虫：固定五只、有限微光，模拟与光照读取同一份寿命和位置。
-   只累计可游玩时间；同一局换图保留寿命，死亡/离开游戏即清除，不写入存档。 */
+   只累计可游玩时间；切图与续玩保留剩余寿命，死亡或新局清除。 */
 (function (window) {
   'use strict';
   var G = window.G;
@@ -74,6 +74,13 @@
 
   G.Fireflies = {
     start: start, canUse: canUse, update: update, reset: reset, items: items, follow: FOLLOW,
+    restore: function (game, remaining) {
+      reset();
+      if (!valid(game) || !Number.isFinite(remaining) || remaining <= 0 || remaining > DURATION) return;
+      session = game; world = game.world; grid = world.grid; player = game.player; age = DURATION - remaining;
+      for (var i = 0; i < COUNT; i++) swarm.push(pool[i]);
+      position(0, true);
+    },
     remaining: function (game) { return items(game).length ? Math.max(0, DURATION - age) : 0; },
     stats: function (game) {
       return { active: items(game).length, remaining: this.remaining(game), duration: DURATION,

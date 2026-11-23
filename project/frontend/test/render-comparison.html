@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>画质对照测试 · 深渊回响</title>
+<style>
+:root{color-scheme:dark;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#0b1110;color:#e9e6d7;--line:#82907844;--gold:#dfbd79;--muted:#a5afa1;--panel:#151e19}
+*{box-sizing:border-box}body{margin:0;background:#0b1110;min-height:100vh}
+main{max-width:1500px;margin:0 auto;padding:18px 24px 22px;display:grid;gap:12px}
+header{display:flex;align-items:center;justify-content:space-between;gap:18px}.eyebrow{font-size:10px;letter-spacing:.2em;color:var(--gold)}h1{font-size:23px;letter-spacing:.08em;margin:4px 0 5px}p{margin:0;color:var(--muted);font-size:12px;line-height:1.6}
+.tag{padding:8px 11px;border:1px solid #dfbd7966;color:#e9d3a1;font-size:11px;white-space:nowrap}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px;background:#111914;border:1px solid var(--line)}
+button,select{font:inherit;color:#e9e6d7;background:#1c2921;border:1px solid #74856b66;padding:9px 13px;cursor:pointer}button:hover,select:hover{border-color:var(--gold)}button[aria-pressed=true]{background:#4a3d24;border-color:#dfbd79;color:#ffe5aa}button:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.spacer{flex:1}.quality{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:11px}.quality select{padding:8px}.frame{position:relative;border:1px solid #687a5b88;background:#070b09;box-shadow:0 14px 40px #0008;overflow:hidden;aspect-ratio:16/9}
+iframe{width:100%;height:100%;border:0;display:block;background:#070b09}.loading{position:absolute;inset:0;display:grid;place-items:center;background:#070b09;color:#d4c18e;font-size:13px;pointer-events:none}.loading[hidden]{display:none}
+.under{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}.keys{display:flex;gap:5px;align-items:center;flex-wrap:wrap;color:#a9b3a4;font-size:11px}kbd{font:11px Consolas,monospace;background:#1a241e;border:1px solid #70806866;padding:4px 6px;color:#e6dfc5}.metrics{display:flex;gap:7px;flex-wrap:wrap;justify-content:end}.metric{min-width:95px;background:var(--panel);border:1px solid var(--line);padding:7px 9px}.metric b{display:block;color:#f0d294;font-size:14px;font-weight:600}.metric span{display:block;color:#9da99b;font-size:9px;letter-spacing:.08em;margin-top:3px}
+.note{border-left:2px solid #c3a362;padding:5px 10px;color:#adb7a7;font-size:10px;line-height:1.6}.fail{color:#ff9a8d}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:12px;align-items:start}.inspector{display:grid;gap:10px}.card{background:var(--panel);border:1px solid var(--line);padding:12px}.card strong{display:block;font-size:12px;color:#e6cf9c;margin-bottom:8px}.card p{font-size:11px}.closeup{width:100%;aspect-ratio:1;display:block;image-rendering:pixelated;background:#070b09;margin-bottom:8px}.controls{display:flex;gap:8px;flex-wrap:wrap}.controls button{font-size:11px;padding:7px 9px}.budget-state{font-size:12px;color:var(--gold)}.budget-state[data-state=slow]{color:#f6b38b}.under{grid-template-columns:1fr}.metrics{justify-content:start}.metric{min-width:140px;flex:1}.compare{font-size:11px;line-height:1.8;color:#bdc6b6}.note p{font-size:11px}.note summary{cursor:pointer;color:#dfc58f;font-size:12px}.disabled button:disabled{opacity:.45}
+@media(max-width:1080px){.workspace{grid-template-columns:minmax(0,1fr) 190px}main{padding:14px}.metric{min-width:115px}.toolbar{gap:6px}button,select{padding:8px 10px}}
+@media(max-width:760px){main{padding:13px}.frame{min-height:280px;max-height:none}.under{grid-template-columns:1fr}.metrics{justify-content:start}.tag{display:none}h1{font-size:19px}}
+@media(max-width:760px){.workspace{grid-template-columns:1fr}.inspector{grid-template-columns:160px 1fr}.frame{min-height:0}.toolbar .spacer{display:none}}
+</style>
+</head>
+<body><main>
+<header><div><div class="eyebrow">ABYSS ECHOES · RENDER STUDY / 02</div><h1>玩家模型与场景光影对照</h1><p>保留应用前模型对照；两版共用当前攻击动作。</p></div><div class="tag">模型已应用 · 光影仅供预览</div></header>
+<nav class="toolbar" aria-label="测试控制">
+  <button id="original" type="button" aria-pressed="true">原版效果</button>
+  <button id="enhanced" type="button" aria-pressed="false">新版候选</button>
+  <label class="quality" for="scope">对比范围 <select id="scope"><option value="both">模型 + 光影</option><option value="model" selected>仅模型</option><option value="lighting">仅光影</option></select></label>
+  <label class="quality" for="scene">场景 <select id="scene"><option value="hall">旧宅门厅</option><option value="studio">材质采样室</option><option value="cellar">地下室</option><option value="courtyard">庭院</option></select></label>
+  <span class="spacer"></span>
+  <label class="quality" for="quality">渲染档位
+    <select id="quality"><option value="fine">精细 · 640×360</option><option value="balanced">均衡 · 480×270</option><option value="performance">性能 · 384×216</option><option value="auto">自动</option></select>
+  </label>
+  <button id="reset" type="button">重置场景</button>
+</nav>
+<div class="workspace"><section class="frame" aria-label="可游玩测试场景">
+  <iframe id="game" title="深渊回响可游玩画质对照"></iframe>
+  <div class="loading" id="loading">正在初始化真实游戏场景与对照参数…</div>
+</section><aside class="inspector" aria-label="对照辅助">
+  <div class="card"><strong>角色局部 · 实时放大</strong><canvas class="closeup" id="closeup" width="256" height="256" aria-label="角色实时像素放大"></canvas><p>同一游戏帧的最近邻放大，便于检查面部、肩甲和靴子。</p></div>
+  <div class="card"><strong id="mode-note">原版基准</strong><p id="changes">现有角色模型与场景光照。</p><div class="controls" style="margin-top:12px"><button id="freeze" type="button" aria-pressed="false">冻结画面</button><button id="turn" type="button">转向 45°</button></div><p style="margin-top:9px">冻结后切换版本，可比较相同姿态和灯光时刻。运行时才能采集帧率。</p></div>
+</aside></div>
+<div class="under">
+  <div class="keys"><span>操作：</span><kbd>W A S D</kbd><span>移动</span><kbd>Shift</kbd><span>奔跑</span><kbd>J</kbd><span>攻击</span><kbd>L</kbd><span>跳跃</span><kbd>E</kbd><span>互动</span><span>切换版本后点击画面即可继续操作</span></div>
+  <div class="metrics" aria-live="polite">
+    <div class="metric"><b id="fps">—</b><span>帧回调 FPS / 帧间隔 P95</span></div>
+    <div class="metric"><b id="work-ms">—</b><span>更新 + 渲染 中位数 / P95</span></div>
+    <div class="metric"><b id="frame-ms">—</b><span>渲染中位数 / P95</span></div>
+    <div class="metric"><b id="resolution">—</b><span>内部像素 / 档位</span></div>
+    <div class="metric"><b id="geometry">—</b><span>顶点数 / 三角面数</span></div>
+    <div class="metric"><b id="lighting">—</b><span>活动灯光 / 静态阴影缓存</span></div>
+  </div>
+</div>
+<div class="budget-state" id="budget-state" role="status">正在加载测试场景…</div>
+<div class="compare" id="compare">两个版本各运行数秒，即可查看同档位最近一组耗时；自由移动后的数据仅供参考。</div>
+<details class="note"><summary>平台、性能预算与本版改动</summary>
+<p>目标平台：Windows 10/11 桌面 Chrome / Edge，建议验收基线为 Core i5-8250U / Ryzen 5 3500U 或更高、8 GB 内存；这是待实机验证的目标配置。输出 1280×720～1920×1080，逻辑画布 960×540，目标 60 FPS。</p>
+<p>稳态预算：每帧 16.67 ms；游戏更新与渲染合计 P95 ≤ 14 ms，渲染 P95 ≤ 12 ms，余量留给浏览器。初次加载、换场和静态阴影重建单独观察；页面实时测量帧回调间隔，不直接测量屏幕实际呈现时间。</p>
+<p>默认锁定精细档便于公平比较。自动档沿用平均渲染 13.5 ms 降档线；切档会清空对比数据。角色网格上限 2200 面；静态阴影每套上限 8 MiB，间接光缓存上限 2 MiB、精确遮挡查询缓存小于 1 MiB，每帧最多构建 32 个间接光采样点。</p>
+<p>候选模型采用有厚度的倒角胸甲、分层肩甲、护腕、胫甲与靴头，完整继承原骨骼矩阵。钢、黄铜、布、皮革和皮肤使用独立材质参数。光影采用遮挡一致的直接高光、静态单次间接光近似、局部环境遮蔽和 8 单位阴影采样；不包含镜面倒影或光线追踪。所有改动只在本页加载。</p>
+</details>
+</main>
+<script src="render-study-patches.js"></script>
+<script src="render-study-page.js"></script>
+</body></html>

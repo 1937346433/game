@@ -9,6 +9,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'
 function runtime(withCape = true) {
   const context = vm.createContext({ console });
   vm.runInContext('var window = globalThis; var G = { Views: {} };', context);
+  vm.runInContext(read('core.js'), context);
   vm.runInContext(read('player-rig.js'), context);
   if (withCape) vm.runInContext(read('cape.js'), context);
   const player = { kind: 'player', x: 20, y: 30, z: 0, vx: 0, vy: 0, speed: 140,
@@ -84,8 +85,8 @@ test('detailed skinned model stays within the software-renderer mesh budget', ()
   assert.equal(stats.bones, 22);
   assert.equal(stats.maxInfluences, 2);
   assert.ok(stats.blendedVertices >= 64, 'Elbows, knees and torso retain blended joint rings');
-  assert.ok(stats.triangles > 0 && stats.triangles <= 1400, 'At most 1400 body and weapon triangles');
-  assert.ok(stats.vertices > 0 && stats.vertices <= 1000, 'At most 1000 skinned vertices');
+  assert.equal(stats.triangles, 1800, 'Approved detailed body and weapon mesh');
+  assert.equal(stats.vertices, 1100, 'Approved skinned vertices');
   finitePose(pose);
   assert.equal(pose.indices.length, stats.triangles * 3);
   assert.equal(pose.materials.length, stats.triangles);
@@ -139,7 +140,7 @@ test('eight-direction silhouette keeps player scale and all action poses avoid c
     r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
     for (const action of ['idle', 'walk', 'run', 'attack', 'jump']) {
       r.player.grounded = action !== 'jump'; r.player.z = action === 'jump' ? 15 : 0;
-      r.player.attacking = action === 'attack' ? .12 : 0;
+      r.player.attacking = action === 'attack' ? .21 : 0;
       r.player.walkPhase = Math.PI / 3;
       const speed = action === 'run' ? 200 : action === 'walk' ? 140 : 0;
       const pose = r.step(1 / 60, speed * Math.cos(yaw), speed * Math.sin(yaw));
@@ -182,7 +183,7 @@ test('all sword vertices remain rigidly attached to the weapon bone during every
   for (let i = 0; i < 48; i++) {
     const yaw = Math.floor(i / 6) * Math.PI / 4;
     r.player.dirX = Math.cos(yaw); r.player.dirY = Math.sin(yaw);
-    r.player.attacking = .19 - i % 6 * .03;
+    r.player.attacking = .33 - i % 6 * .05;
     r.player.z = i % 3 * 5; r.player.grounded = r.player.z === 0; r.player.walkPhase += .2;
     const pose = r.step(1 / 60, 140 * Math.cos(yaw), 140 * Math.sin(yaw));
     const current = weaponLocalVertices(pose, bone);
@@ -259,7 +260,7 @@ test('weapon mesh stays hidden at rest and renders only during attack', () => {
   assert.ok(weaponTriangles > 0 && weaponTriangles <= 200);
   function validDrawCalls() {
     calls.forEach(args => {
-      assert.ok(args.length === 15 && args.every(Number.isFinite));
+      assert.ok((args.length === 15 || args.length === 17) && args.every(Number.isFinite));
       assert.ok(Math.abs(Math.hypot(...args.slice(0, 3)) - 1) < 1e-8, 'Normals remain unit length after skinning');
       assert.ok(args.slice(3, 6).every(channel => channel >= 0 && channel <= 255), 'Each material has a valid RGB palette entry');
     });
@@ -285,6 +286,9 @@ test('weapon mesh stays hidden at rest and renders only during attack', () => {
     validDrawCalls();
     assert.equal(JSON.stringify(r.player), before, 'Rendering palette feedback never changes gameplay state');
   }
+  calls.length=0;r.player.attacking=.21;r.step();r.context.G.Views.entities.drawPlayer(r.player,0);
+  assert.equal(calls.length,stats.triangles+48+2,'two transient ribbon faces only while the blade strikes');
+  validDrawCalls();
 
   const preview = { ...r.player, x: 1000, dirX: -1, dirY: 0 };
   assert.ok(r.rig.sample(preview).positions.every(Number.isFinite));

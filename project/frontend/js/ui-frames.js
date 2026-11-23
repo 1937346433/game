@@ -7,7 +7,12 @@
   var frames = {
     toast: {
       file: 'toast-frame.png', rect: [16, 336, 1640, 230],
-      left: 170, top: 90, right: 170, bottom: 90
+      left: 170, top: 90, right: 170, bottom: 90,
+      patches: {
+        1: [186, 336, 1300, 24],
+        4: [186, 354, 1300, 192],
+        7: [186, 542, 1300, 24]
+      }
     },
     hud: {
       file: 'hud-chip-frame.png', rect: [82, 334, 1508, 256],
@@ -34,7 +39,7 @@
   }
 
   // 源图外缘有 Alpha <= 32 的底色残留。只清理显示透明度，原始 PNG 不变。
-  // 共用三个 image 定义，所有切片复用同一图片资源和过滤结果。
+  // 共用三个 image 定义，所有切片通过 use 引用同一图片资源。
   var definitions = svgElement('svg', { 'class': 'ui-frame-defs', 'aria-hidden': 'true', focusable: 'false' });
   var defs = svgElement('defs');
   var filter = svgElement('filter', {
@@ -70,9 +75,9 @@
       var index = row * 3 + col;
       var patch = frame.patches && frame.patches[index] || [xs[col], ys[row], widths[col], heights[row]];
       var piece = svgElement('svg', {
-        viewBox: patch.join(' '), preserveAspectRatio: index === 4 ? 'xMidYMid slice' : 'none', focusable: 'false'
+        viewBox: patch.join(' '), preserveAspectRatio: index === 4 && name !== 'toast' ? 'xMidYMid slice' : 'none', focusable: 'false'
       });
-      if (name !== 'result' || index !== 4) {
+      if (index !== 4 || name === 'hud') {
         piece.style.gridRow = row + 1; piece.style.gridColumn = col + 1;
       }
       piece.appendChild(svgElement('use', { href: '#ui-frame-source-' + name }));

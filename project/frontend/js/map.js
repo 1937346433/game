@@ -93,12 +93,14 @@
       // light：环境光倍率。0.6 = 明显更暗，0.8 = 略暗。
       // 恐怖游戏里"让玩家看不清"是最便宜的紧张感来源。
       light: def.light === undefined ? null : def.light,
+      outdoors: def.outdoors === true,
+      weather: def.weather === 'after-rain' ? 'after-rain' : null,
       gate: def.gate === true,
       next: def.next || null,
       label: def.label || null,
       showExit: def.showExit === true,
       legend: legend,
-      grid: null, regionGrid: null, rooms: [], roomByName: {},
+      grid: null, regionGrid: null, terrainGrid: null, rooms: [], roomByName: {},
       markers: {}, props: [], spawns: [],
       spawn: null, portal: null, enter: null
     };
@@ -106,6 +108,7 @@
     // ---- 逐格解析 ----
     var grid = new Uint8Array(W * H);
     var regionGrid = new Uint8Array(W * H);   // 0 = 不属于任何区域，否则是区域序号+1
+    var terrainGrid = new Uint8Array(W * H); // 0 石路 / 1 草地 / 2 泥土 / 3 浅积水，均沿用平地碰撞。
     var box = {};                              // 字母 → {key, minTx, minTy, maxTx, maxTy}
     var letters = [];
 
@@ -122,6 +125,7 @@
         }
         var idx = ty * W + tx;
         grid[idx] = g.solid ? (g.wall ? 1 : 2) : 0;
+        terrainGrid[idx] = g.surface === 'grass' ? 1 : g.surface === 'soil' ? 2 : g.surface === 'puddle' ? 3 : 0;
 
         if (g.region) {
           if (!box[g.region]) {
@@ -177,6 +181,7 @@
 
     parsed.grid = grid;
     parsed.regionGrid = regionGrid;
+    parsed.terrainGrid = terrainGrid;
 
     /* ---- 标记点 ---- */
     var markers = def.markers || {};
@@ -313,6 +318,7 @@
           solid: v.solid === true,
           wall: v.wall === true,
           region: v.region || (k >= 'A' && k <= 'Z' ? k : null),
+          surface: v.surface || null,
           name: v.name || k
         };
       }
@@ -388,10 +394,13 @@
     w.showPortal = d.showExit;
     w.tint = d.tint;
     w.light = d.light;
+    w.outdoors = d.outdoors;
+    w.weather = d.weather;
 
     // 拷贝而不是共享：save/restore 之类的操作不该改到定义本身
     w.grid = new Uint8Array(d.grid);
     w.regionGrid = new Uint8Array(d.regionGrid);
+    w.terrainGrid = new Uint8Array(d.terrainGrid);
     w.rooms = [];
     for (var i = 0; i < d.rooms.length; i++) {
       var r = d.rooms[i];

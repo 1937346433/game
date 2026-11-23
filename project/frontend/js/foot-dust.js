@@ -32,6 +32,7 @@
   }
 
   function emit(player, w, x, y, dx, dy, profile, landing, phase) {
+    if (w && w.outdoors && w.weather === 'after-rain') return; // 湿石路、草地与积水不扬起室内干尘。
     var yaw = Math.atan2(player.dirY, player.dirX);
     yaw = Math.round(yaw / (Math.PI / 4)) * (Math.PI / 4);
     var fx = Math.cos(yaw), fy = Math.sin(yaw);

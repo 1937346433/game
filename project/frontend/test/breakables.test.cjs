@@ -20,14 +20,15 @@ function runtime(extra={}){
   G.Breakables.enter(game);
   return {c,G,game,world,controls,sounds,get barrel(){return game.world.props[0];},
     step(dt=1/60){game.time+=dt;G.Breakables.update(game,dt);G.Ent.updatePlayer(game,dt);G.Ent.updateBullets(game,dt);},
-    attack(){controls.attack=true;this.step();controls.attack=false;},
+    attack(){controls.attack=true;this.step();controls.attack=false;for(let i=0;i<20&&!this.barrel.broken;i++)this.step(1/120);},
     advance(seconds){for(let i=0;i<Math.round(seconds*60);i++)this.step();},
     reload(){game.world=G.Map.build('barrel.verify');G.Breakables.enter(game);}
   };
 }
 
 test('normal attacks break reachable barrels once, remove collision and leave bounded shards and loot',()=>{
-  const r=runtime();assert.equal(r.barrel.barrelHp,18);assert.equal(r.world.blocksIn(r.barrel.x,r.barrel.y),true);
+  const r=runtime();r.game.player.x=r.barrel.x-32;
+  assert.equal(r.barrel.barrelHp,18);assert.equal(r.world.blocksIn(r.barrel.x,r.barrel.y),true);
   r.attack();assert.equal(r.barrel.broken,true);assert.equal(r.barrel.barrelHp,0);
   assert.equal(r.world.blocksIn(r.barrel.x,r.barrel.y),false);assert.equal(r.barrel.solidNow,false);
   assert.equal(r.G.Breakables.stats().shards,10);assert.equal(r.sounds.filter(s=>s==='wood-break').length,1);
@@ -73,12 +74,12 @@ test('pause, dialogue, inventory and death reject destruction and freeze debris'
   for(const state of ['paused','story','inventory','menu','over']){
     const r=runtime();r.game.state=state;r.G.Breakables.damage(r.game,r.barrel,100,1,0);assert.equal(r.barrel.broken,false,state);
   }
-  const r=runtime();r.attack();r.game.state='paused';r.advance(8);assert.equal(r.G.Breakables.stats().shards,10);
+  const r=runtime();r.game.player.x=r.barrel.x-32;r.attack();r.game.state='paused';r.advance(8);assert.equal(r.G.Breakables.stats().shards,10);
   r.game.state='playing';r.advance(6);assert.equal(r.G.Breakables.stats().shards,0);
 });
 
 test('re-entering or restarting a map remembers broken barrels; beginning a new run restores them',()=>{
-  const r=runtime();r.attack();r.reload();assert.equal(r.barrel.broken,true);assert.equal(r.game.world.blocks.length,0);
+  const r=runtime();r.game.player.x=r.barrel.x-32;r.attack();r.reload();assert.equal(r.barrel.broken,true);assert.equal(r.game.world.blocks.length,0);
   assert.equal(r.G.Breakables.stats().shards,0);r.G.Breakables.reset();r.reload();assert.equal(r.barrel.broken,false);
   assert.equal(r.barrel.barrelHp,18);
 });

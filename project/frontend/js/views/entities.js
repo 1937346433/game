@@ -13,6 +13,22 @@
   if (!G) return;
 
   var P = null;
+  var swordNow = {}, swordBefore = {};
+
+  function drawSwordTrail(p) {
+    if (!G.PlayerAttack || !(p.attacking>0)) return;
+    var attack=G.PlayerAttack, t=attack.elapsed(p),cfg=attack.config;
+    if(t<=cfg.windup||t>=cfg.activeEnd)return;
+    attack.pose(p,swordNow,t);attack.pose(p,swordBefore,Math.max(cfg.windup,t-.016));
+    var a=swordNow,b=swordBefore;
+    var x0=a.baseX+(a.tipX-a.baseX)*.6,y0=a.baseY+(a.tipY-a.baseY)*.6,z0=a.baseZ+(a.tipZ-a.baseZ)*.6;
+    var ux=a.tipX-x0,uy=a.tipY-y0,uz=a.tipZ-z0,vx=b.tipX-x0,vy=b.tipY-y0,vz=b.tipZ-z0;
+    var nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,len=Math.hypot(nx,ny,nz);
+    if(len<.001)return;nx/=len;ny/=len;nz/=len;
+    // A short, non-emissive ribbon uses the normal depth/lighting pipeline.
+    P.tri(nx,ny,nz,224,216,190,x0,y0,z0,a.tipX,a.tipY,a.tipZ,b.tipX,b.tipY,b.tipZ,.23,4);
+    P.tri(-nx,-ny,-nz,224,216,190,b.tipX,b.tipY,b.tipZ,a.tipX,a.tipY,a.tipZ,x0,y0,z0,.23,4);
+  }
 
   function capeTriangle(mesh, a, b, c, tone) {
     a *= 3; b *= 3; c *= 3;
@@ -82,6 +98,7 @@
       P.tri(nx / length, ny / length, nz / length, playerPalette[material], playerPalette[material + 1], playerPalette[material + 2],
         mesh[a], mesh[a + 1], mesh[a + 2], mesh[b], mesh[b + 1], mesh[b + 2], mesh[c], mesh[c + 1], mesh[c + 2]);
     }
+    drawSwordTrail(p);
   }
   function drawLegacyPlayer(p, time) {
     var yaw = Math.atan2(p.dirY, p.dirX);
@@ -137,8 +154,8 @@
     // 剑：攻击时挥动；护手、握柄和刀身分开，挥砍时轮廓更像武器
     var swingA;
     if (p.attacking > 0) {
-      var t = 1 - p.attacking / 0.19;
-      swingA = -1.25 + t * 2.4;
+      var motion=G.PlayerAttack.pose(p,swordNow);
+      yaw=motion.yaw;swingA=motion.swing;
     } else {
       swingA = -0.55;
     }

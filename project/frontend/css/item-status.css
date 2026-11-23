@@ -1,0 +1,116 @@
+/* 常驻地名与道具共用右上角锚点；独立于世界相机与软件渲染分辨率。 */
+.hud-top { align-items: flex-start; }
+.hud-info {
+  display: flex;
+  flex: 0 1 394px;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: calc(76% - 16px);
+  min-width: 0;
+  gap: 6px;
+}
+.hud-location {
+  --status-size: clamp(32px, 3.75cqw, 42px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: min(100%, 394px);
+  min-height: var(--status-size);
+  min-width: 0;
+}
+.hud-run-stats { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.hud-location .chip {
+  flex: 0 1 clamp(148px, 24cqw, 294px);
+  align-items: center;
+  min-width: 0;
+  height: clamp(30px, 3.4cqw, 38px);
+  pointer-events: auto;
+}
+.hud-location .chip > b {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.hud-location .chip > .k { font-size: 10px; }
+.item-status { display: flex; flex: none; align-items: center; gap: 7px; }
+.item-status-badge {
+  --status-tint: #52643ee0;
+  position: relative;
+  flex: none;
+  width: var(--status-size);
+  height: var(--status-size);
+  border: 1px solid #c5ad78;
+  border-radius: 50%;
+  padding: 2px;
+  background: #17201c;
+  box-shadow: 0 0 0 1px #0a110ee6, inset 0 0 0 1px #665a40, 0 2px 5px #0008;
+  pointer-events: auto;
+  cursor: help;
+  outline-offset: 3px;
+}
+.item-status-badge:focus-visible { outline: 2px solid #f0dab0; }
+#flame-chip { --status-tint: #805a32dc; }
+.item-status-disc {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 25%, #34453a, #111e19 76%);
+}
+.item-status-base, .item-status-fill {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.item-status-base { opacity: .74; filter: saturate(.55) brightness(.85); }
+.item-status-fill {
+  background: linear-gradient(145deg, #cfb98120, var(--status-tint));
+  clip-path: inset(var(--item-elapsed, 0%) 0 0 0);
+  /* 只裁切亮色层，图标尺寸不变。顶边从 0% 下移到 100%，无独立 CSS 计时。 */
+}
+.item-status-fill::before {
+  content: "";
+  position: absolute;
+  top: var(--item-elapsed, 0%);
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: #e6d4a36b;
+}
+.item-status-disc .inventory-sprite {
+  display: block;
+  width: 69%;
+  height: 92%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.item-status-time {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* 窄屏仍然左血条、右地名与道具；统计在右侧下一行按需折行。 */
+@container game (max-width: 720px) {
+  .hud-top { gap: 8px; }
+  .hud-info { max-width: calc(76% - 8px); }
+  .hud-run-stats { gap: 6px; }
+}
+@container game (max-width: 420px) {
+  .hud-top { top: 10px; left: 10px; right: 10px; }
+  .hud-location { gap: 6px; }
+  .hud-location .chip { flex-basis: 172px; padding-inline: 14px; gap: 4px; }
+  .hud-location .chip > b { font-size: 12px; }
+  .item-status { gap: 5px; }
+  .hud-run-stats .chip { padding-inline: 12px; gap: 4px; }
+}

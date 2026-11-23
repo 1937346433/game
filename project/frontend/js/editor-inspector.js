@@ -41,6 +41,9 @@
         var sf = section('场景');
         field(sf, '名称', scene.name, 'text', function (v) { api.changeScene('name', v); }, { full: true, maxLength: 120 });
         field(sf, '环境光', scene.base.light === undefined || scene.base.light === null ? 1 : scene.base.light, 'number', function (v) { api.changeScene('light', v); }, { min: 0, max: 2, step: .05 });
+        field(sf, '室外天光', !!scene.base.outdoors, 'checkbox', function (v) { api.changeScene('outdoors', v); });
+        field(sf, '天气', scene.base.weather || '', 'select', function (v) { api.changeScene('weather', v || null); },
+          { choices: [{ value: '', label: '无' }, { value: 'after-rain', label: '雨后微风（室外）' }] });
         field(sf, '清场后开启出口', !!scene.base.gate, 'checkbox', function (v) { api.changeScene('gate', v); });
         field(sf, '下一场景', scene.base.next || '', 'select', function (v) { api.changeScene('next', v || null); }, { full: true, choices: [{ value: '', label: '无 / 章节终点' }].concat(state.project.scenes.map(function (s) { return { value: s.id, label: s.name }; })) });
         field(sf, '作为工程入口', state.project.entry === scene.id, 'checkbox', function (v) { if (v) api.changeScene('entry', scene.id); else render(); });

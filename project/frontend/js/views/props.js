@@ -98,6 +98,457 @@
     };
   }
 
+  // 庭院模型以局部尺寸缓存网格。纹理刻在模型上，换机位不重新抽样；
+  // 非等比缩放用逆转置法线，所有面仍走原有光照、深度与掩体回绘。
+  var courtyardMeshes = Object.create(null), courtyardMeshBytes = 0;
+  function GardenMesh() {
+    this.vertices = []; this.normals = []; this.materials = []; this.tones = []; this.details = [];
+  }
+  GardenMesh.prototype.triangle = function (a, b, c, material, tone, detail) {
+    var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (length < 1e-10) return;
+    this.vertices.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    this.normals.push(nx / length, ny / length, nz / length);
+    this.materials.push(material); this.tones.push(tone === undefined ? 1 : tone); this.details.push(detail ? 1 : 0);
+  };
+  GardenMesh.prototype.quad = function (a, b, c, d, material, tone, detail) {
+    this.triangle(a, b, c, material, tone, detail); this.triangle(a, c, d, material, tone, detail);
+  };
+  GardenMesh.prototype.finish = function () {
+    // 面仍独立保留法线与颜色，共用位置顶点，控制加细后的缓存体积。
+    var unique = [], indices = [], lookup = new Map();
+    for (var i = 0; i < this.vertices.length; i += 3) {
+      var x = Math.fround(this.vertices[i]), y = Math.fround(this.vertices[i + 1]), z = Math.fround(this.vertices[i + 2]);
+      var key = x + ',' + y + ',' + z, index = lookup.get(key);
+      if (index === undefined) { index = unique.length / 3; lookup.set(key, index); unique.push(x, y, z); }
+      indices.push(index);
+    }
+    this.vertices = new Float32Array(unique); this.indices = new Uint16Array(indices);
+    this.normals = new Float32Array(this.normals);
+    this.materials = new Uint8Array(this.materials); this.tones = new Float32Array(this.tones);
+    this.details = new Uint8Array(this.details);
+    this.bytes = this.vertices.byteLength + this.indices.byteLength + this.normals.byteLength + this.materials.byteLength +
+      this.tones.byteLength + this.details.byteLength;
+    courtyardMeshBytes += this.bytes; return this;
+  };
+
+  function gardenNoise(index, seed) { return G.hash2(index, seed, 1297); }
+
+  // 分层的不规则圆截面：保留低面像素感，收拢顶部并打散直锥轮廓。
+  function gardenLobe(mesh, cx, cy, rx, ry, profile, sides, seed, material, tone, organic) {
+    var rings = [];
+    for (var row = 0; row < profile.length; row++) {
+      var level = profile[row], ring = [];
+      for (var i = 0; i < sides; i++) {
+        var angle = (i + .5) * Math.PI * 2 / sides + (gardenNoise(i, seed) - .5) * .15;
+        var shape = .91 + gardenNoise(i, seed + 3) * .14;
+        if (organic) {
+          angle += Math.sin(i * 2.3 + row * 1.7 + seed) * .10;
+          shape *= 1 + (gardenNoise(i + row * sides, seed + 29) - .5) * .22;
+        }
+        ring.push([cx + (level[2] || 0) + Math.cos(angle) * rx * level[1] * shape,
+          cy + (level[3] || 0) + Math.sin(angle) * ry * level[1] * shape,
+          level[0] + (row && row < profile.length - 1 ? (gardenNoise(i, seed + 7) - .5) * .025 : 0)]);
+      }
+      rings.push(ring);
+    }
+    for (var band = 0; band < rings.length - 1; band++) {
+      for (var side = 0; side < sides; side++) {
+        var next = (side + 1) % sides, tint = tone * (.91 + gardenNoise(side + band * sides, seed + 11) * .18);
+        if (organic) tint *= band === 0 ? .78 : band === 1 ? .94 : 1.06;
+        mesh.quad(rings[band][side], rings[band][next], rings[band + 1][next], rings[band + 1][side], material, tint);
+      }
+    }
+    var top = profile[profile.length - 1], center = [cx + (top[2] || 0), cy + (top[3] || 0), top[0]];
+    for (var cap = 0; cap < sides; cap++) mesh.triangle(center, rings[rings.length - 1][cap],
+      rings[rings.length - 1][(cap + 1) % sides], material, tone * 1.03);
+    return rings;
+  }
+
+  // 贴在确切三角面上，避免树皮和叶片细节埋进体积网格。
+  function gardenSkinPoint(rings, band, side, u, v, offset) {
+    var next = (side + 1) % rings[band].length, a = rings[band][side], b, c, wa, wb, wc;
+    if (v <= u) {
+      b = rings[band][next]; c = rings[band + 1][next]; wa = 1 - u; wb = u - v; wc = v;
+    } else {
+      b = rings[band + 1][next]; c = rings[band + 1][side]; wa = 1 - v; wb = u; wc = v - u;
+    }
+    var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var length = Math.hypot(nx, ny, nz) || 1;
+    return [a[0] * wa + b[0] * wb + c[0] * wc + nx / length * offset,
+      a[1] * wa + b[1] * wb + c[1] * wc + ny / length * offset,
+      a[2] * wa + b[2] * wb + c[2] * wc + nz / length * offset];
+  }
+
+  // 纹理块在同一三角面内用重心坐标定位，轮廓不跨折面、不漂浮。
+  function gardenSurfaceMark(mesh, a, b, c, outline, material, tone, offset) {
+    var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var length = Math.hypot(nx, ny, nz) || 1, lift = offset === undefined ? .0015 : offset;
+    var points = [];
+    for (var i = 0; i < outline.length; i++) {
+      var u = outline[i][0], v = outline[i][1];
+      points.push([a[0] + ux * u + vx * v + nx / length * lift,
+        a[1] + uy * u + vy * v + ny / length * lift, a[2] + uz * u + vz * v + nz / length * lift]);
+    }
+    for (var j = 1; j < points.length - 1; j++) mesh.triangle(points[0], points[j], points[j + 1], material, tone, true);
+  }
+
+  // 宽叶簇色块在游戏原生分辨率下仍有数个像素，不以密集噪点模拟枝叶。
+  function gardenFoliage(mesh, rings, seed, tone) {
+    var sides = rings[0].length;
+    for (var side = 0; side < sides; side++) {
+      var band = 1 + side % (rings.length - 2), next = (side + 1) % sides;
+      var a = rings[band][side], b = rings[band][next], c = rings[band + 1][next], d = rings[band + 1][side];
+      gardenSurfaceMark(mesh, a, b, c, [[.10, .14], [.45, .10], [.58, .24], [.29, .57], [.15, .41]],
+        9, tone * (1.01 + gardenNoise(side, seed) * .16));
+      if (side % 2 === 0) gardenSurfaceMark(mesh, a, c, d,
+        [[.14, .18], [.43, .12], [.48, .27], [.26, .53], [.12, .40]], 0, tone * .75);
+    }
+  }
+
+  // 真正朝任意方向的收细枝条/绳索，交接处藏在树干或石沿内部。
+  function gardenBranch(mesh, a, b, radius, endRadius, sides, material, tone, detail) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], length = Math.hypot(dx, dy, dz);
+    if (!length) return;
+    dx /= length; dy /= length; dz /= length;
+    var ux = -dy, uy = dx, uz = 0, ul = Math.hypot(ux, uy);
+    if (ul < .01) { ux = 1; uy = 0; ul = 1; }
+    ux /= ul; uy /= ul;
+    var vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux;
+    var lower = [], upper = [];
+    for (var i = 0; i < sides; i++) {
+      var angle = i * Math.PI * 2 / sides, c = Math.cos(angle), s = Math.sin(angle);
+      var x = ux * c + vx * s, y = uy * c + vy * s, z = uz * c + vz * s;
+      lower.push([a[0] + x * radius, a[1] + y * radius, a[2] + z * radius]);
+      upper.push([b[0] + x * endRadius, b[1] + y * endRadius, b[2] + z * endRadius]);
+    }
+    for (var side = 0; side < sides; side++) {
+      var next = (side + 1) % sides;
+      mesh.quad(lower[side], lower[next], upper[next], upper[side], material, tone * (side % 2 ? .97 : 1.03), detail);
+    }
+    for (var cap = 0; cap < sides; cap++) mesh.triangle(b, upper[cap], upper[(cap + 1) % sides], material, tone, detail);
+  }
+
+  function gardenBox(mesh, cx, cy, z, width, depth, height, cut, bevel, material, tone, roundCorners, wearSeed) {
+    cut = Math.min(cut, width * .22, depth * .22);
+    var inset = Math.min(cut * .5, width * .07, depth * .07), edge = Math.min(bevel, height * .24);
+    var worn = wearSeed !== undefined;
+    var bands = worn ? [[z, inset * .65], [z + edge * .65, 0], [z + height - edge, 0], [z + height, inset]] :
+      [[z, 0], [z + height - edge, 0], [z + height, inset]], rings = [];
+    for (var band = 0; band < bands.length; band++) {
+      var hx = width * .5 - bands[band][1], hy = depth * .5 - bands[band][1];
+      var corner = Math.max(.0001, cut - bands[band][1] * .5), zz = bands[band][0];
+      rings.push(roundCorners ? [[cx - hx + corner, cy - hy, zz], [cx + hx - corner, cy - hy, zz],
+        [cx + hx, cy - hy + corner, zz], [cx + hx, cy + hy - corner, zz],
+        [cx + hx - corner, cy + hy, zz], [cx - hx + corner, cy + hy, zz],
+        [cx - hx, cy + hy - corner, zz], [cx - hx, cy - hy + corner, zz]] :
+        [[cx - hx, cy - hy, zz], [cx + hx, cy - hy, zz], [cx + hx, cy + hy, zz], [cx - hx, cy + hy, zz]]);
+      if (worn) for (var v = 0; v < rings[band].length; v++) {
+        rings[band][v][0] += (gardenNoise(v, wearSeed) - .5) * Math.min(width * .045, .009);
+        rings[band][v][1] += (gardenNoise(v + 13, wearSeed) - .5) * Math.min(depth * .045, .009);
+      }
+    }
+    var sides = rings[0].length, last = rings.length - 1;
+    for (var row = 0; row < last; row++) for (var i = 0; i < sides; i++) {
+      var j = (i + 1) % sides;
+      mesh.quad(rings[row][i], rings[row][j], rings[row + 1][j], rings[row + 1][i], material,
+        tone * (row === last - 1 ? 1.13 : worn && row === 0 ? .79 : 1));
+    }
+    if (sides === 4) mesh.quad(rings[last][0], rings[last][1], rings[last][2], rings[last][3], material, tone * 1.04);
+    else for (var cap = 0; cap < sides; cap++) mesh.triangle([cx, cy, z + height], rings[last][cap], rings[last][(cap + 1) % sides], material, tone * 1.04);
+    return rings;
+  }
+
+  function gardenLeaf(mesh, x, y, z, angle, length, width, material, tone) {
+    var ux = Math.cos(angle), uy = Math.sin(angle), base = [x, y, z];
+    var tip = [x + ux * length, y + uy * length, z - length * .10];
+    var left = [x + ux * length * .46 - uy * width, y + uy * length * .46 + ux * width, z + width * .32];
+    var right = [x + ux * length * .55 + uy * width, y + uy * length * .55 - ux * width, z - width * .22];
+    mesh.triangle(base, tip, left, material, tone, true); mesh.triangle(base, right, tip, material, tone * .91, true);
+    mesh.triangle(tip, base, left, material, tone * .78, true); mesh.triangle(right, base, tip, material, tone * .76, true);
+  }
+
+  function buildGardenTree(variant) {
+    var mesh = new GardenMesh(), seed = 37 + variant * 19;
+    var trunkRings = gardenLobe(mesh, 0, 0, .12, .105, [[.012, 1], [.10, .79, .009, -.007],
+      [.30, .61, .018, -.013], [.48, .43, -.021, .012], [.64, .25, .036, -.014]], 8, seed, 1, 1);
+    for (var root = 0; root < 6; root++) {
+      var angle = root * Math.PI / 3 + variant * .17, c = Math.cos(angle), s = Math.sin(angle), reach = .21 + gardenNoise(root, seed) * .06;
+      mesh.quad([c * .06 - s * .034, s * .06 + c * .034, .11],
+        [c * .06 + s * .034, s * .06 - c * .034, .11],
+        [c * reach + s * .012, s * reach - c * .012, .014],
+        [c * reach - s * .012, s * reach + c * .012, .014], 1, .88);
+      mesh.triangle([c * .06 + s * .034, s * .06 - c * .034, .11], [c * .06, s * .06, .015],
+        [c * reach + s * .012, s * reach - c * .012, .014], 1, .78);
+      mesh.triangle([c * .06, s * .06, .015], [c * .06 - s * .034, s * .06 + c * .034, .11],
+        [c * reach - s * .012, s * reach + c * .012, .014], 1, .83);
+    }
+    var crowns = [[.035, .035, .29, .27, .53, .47], [-.22, -.055, .255, .255, .435, .40],
+      [.225, -.04, .25, .25, .45, .41], [-.015, -.205, .225, .18, .525, .39],
+      [-.16, .19, .17, .15, .45, .30], [.16, .205, .165, .14, .48, .31]];
+    var crownRings = [];
+    for (var branch = 0; branch < crowns.length; branch++) {
+      var crown = crowns[branch];
+      gardenBranch(mesh, [.006, -.006, .32 + branch * .025], [crown[0], crown[1], crown[4] + .12], .035, .015, 6, 1, .97);
+      crownRings.push(gardenLobe(mesh, crown[0], crown[1], crown[2], crown[3],
+        [[crown[4], .29], [crown[4] + crown[5] * .20, .87],
+          [crown[4] + crown[5] * .49, 1, .009, -.006], [crown[4] + crown[5] * .81, .72, .015, -.010],
+          [crown[4] + crown[5], .19, .012, -.008]],
+        branch < 4 ? 8 : 6, seed + branch * 17, 0, branch ? .99 : 1.08, true));
+      gardenFoliage(mesh, crownRings[branch], seed + branch * 17, branch ? .99 : 1.06);
+    }
+    // 沿弯曲树干的宽浅树皮沟，不用密集噪点覆盖整个表面。
+    for (var bark = 0; bark < 8; bark++) for (var barkBand = 1; barkBand < 3; barkBand++) {
+      var u = .29 + gardenNoise(bark, seed) * .25, width = bark % 2 ? .08 : .045;
+      mesh.quad(gardenSkinPoint(trunkRings, barkBand, bark, u - width, .08, .0012),
+        gardenSkinPoint(trunkRings, barkBand, bark, u + width, .08, .0012),
+        gardenSkinPoint(trunkRings, barkBand, bark, u + width * .5, .94, .0012),
+        gardenSkinPoint(trunkRings, barkBand, bark, u - width * .5, .94, .0012), 1, bark % 2 ? .73 : 1.15, true);
+    }
+    for (var leaf = 0; leaf < 12; leaf++) {
+      var cluster = leaf % crowns.length, sides = crownRings[cluster][0].length, side = (leaf * 3 + variant) % sides;
+      var skin = gardenSkinPoint(crownRings[cluster], 3, side, .49, .16 + leaf % 3 * .14, .002);
+      gardenLeaf(mesh, skin[0], skin[1], skin[2], (side + .9) * Math.PI * 2 / sides,
+        .063, .025, 9, 1.06 + gardenNoise(leaf, seed + 83) * .18);
+    }
+    // 树皮脱落与根部苔衣附着在下半截树干，打破整齐平行的刻线。
+    for (var scar = 0; scar < 4; scar++) {
+      var face = (scar * 2 + variant) % 8, next = (face + 1) % 8;
+      gardenSurfaceMark(mesh, trunkRings[1][face], trunkRings[2][next], trunkRings[2][face],
+        [[.14, .18], [.35, .12], [.40, .31], [.25, .54], [.13, .45]], 1, 1.19);
+      gardenSurfaceMark(mesh, trunkRings[0][face], trunkRings[0][next], trunkRings[1][next],
+        [[.12, .08], [.61, .10], [.36, .32], [.14, .46]], 3, .83);
+    }
+    return mesh.finish();
+  }
+
+  function buildGardenBush(variant) {
+    var mesh = new GardenMesh(), seed = 83 + variant * 23;
+    var clumps = [[-.20, .015, .26, .33, .10, .77], [.20, -.035, .27, .31, .10, .84],
+      [0, -.10, .30, .28, .25, .74], [-.015, .21, .25, .19, .07, .59]];
+    var clumpRings = [];
+    for (var i = 0; i < clumps.length; i++) {
+      var b = clumps[i];
+      gardenBranch(mesh, [0, 0, .015], [b[0] * .65, b[1], .45], .017, .010, 5, 1, .86);
+      clumpRings.push(gardenLobe(mesh, b[0], b[1], b[2], b[3], [[b[4], .29], [b[4] + b[5] * .22, .88],
+        [b[4] + b[5] * .51, 1], [b[4] + b[5] * .81, .70], [b[4] + b[5], .18]],
+        7, seed + i * 17, 0, i === 2 ? 1.10 : 1, true));
+      gardenFoliage(mesh, clumpRings[i], seed + i * 17, i === 2 ? 1.06 : 1);
+    }
+    for (var leaf = 0; leaf < 10; leaf++) {
+      var side = (leaf * 2 + variant) % 7;
+      var skin = gardenSkinPoint(clumpRings[leaf % 4], 3, side, .49, .10 + leaf % 3 * .17, .003);
+      gardenLeaf(mesh, skin[0], skin[1], skin[2], (side + .9) * Math.PI * 2 / 7,
+        .075, .032, 9, 1.05 + gardenNoise(leaf, seed) * .18);
+    }
+    return mesh.finish();
+  }
+
+  function gardenStoneMarks(mesh, rings, side, seed, tone, damp) {
+    var next = (side + 1) % rings[0].length, low = rings[1], high = rings[rings.length - 2];
+    var a = low[side], b = low[next], c = high[next], d = high[side];
+    var stain = .72 + gardenNoise(side, seed) * .15;
+    gardenSurfaceMark(mesh, a, b, c, [[.06, .04], [.65, .04], [.69, .13], [.42, .22], [.20, .16], [.08, .24]],
+      damp ? 8 : 0, tone * stain);
+    gardenSurfaceMark(mesh, a, c, d, [[.17, .16], [.44, .10], [.45, .21], [.24, .30], [.13, .25]], 0, tone * 1.13);
+    // 偶发细裂缝，避免每块石头都带相同花纹。
+    if (seed % 3 === 0) {
+      gardenSurfaceMark(mesh, a, c, d, [[.32, .31], [.34, .31], [.31, .48], [.29, .48]], 8, .68);
+      gardenSurfaceMark(mesh, a, c, d, [[.29, .48], [.31, .48], [.43, .50], [.42, .52]], 8, .68);
+    }
+  }
+
+  function gardenCoping(mesh, x, y, width, depth, seed) {
+    var tone = 1.05 + gardenNoise(3, seed) * .15;
+    var rings = gardenBox(mesh, x, y, .944, width, depth, .151, .028, .036, 0, tone, true, seed);
+    var top = rings[rings.length - 1], center = [x, y, 1.095];
+    for (var side = 0; side < top.length; side += 2) {
+      var next = (side + 1) % top.length;
+      gardenSurfaceMark(mesh, center, top[side], top[next],
+        [[.11, .10], [.68, .10], [.57, .24], [.16, .56], [.06, .40]], 0, tone * (side % 4 ? .84 : 1.11));
+    }
+    gardenStoneMarks(mesh, rings, y > 0 ? 4 : 0, seed, tone, false);
+  }
+
+  function buildGardenWell() {
+    var mesh = new GardenMesh();
+    gardenBox(mesh, 0, 0, .025, 1.08, 1.08, .09, .055, .02, 8, 1.10, true, 91);
+    // 井底暗水只占空口，不在井沿高度盖上一块实心顶板。
+    mesh.quad([-.34, -.34, .126], [.34, -.34, .126], [.34, .34, .126], [-.34, .34, .126], 7, .92);
+    mesh.quad([-.23, -.18, .127], [.18, -.12, .127], [.23, -.09, .127], [-.19, -.15, .127], 7, 1.20, true);
+    for (var course = 0; course < 3; course++) {
+      var z = .13 + course * .276, height = .257;
+      // 交替错缝砌块。东西两边收进角石，避免四壁重叠闪烁。
+      var cuts = course % 2 ? [-.49, -.32, 0, .32, .49] : [-.49, -.17, .17, .49];
+      for (var side = -1; side <= 1; side += 2) {
+        for (var block = 0; block < cuts.length - 1; block++) {
+          var width = cuts[block + 1] - cuts[block] - .008, x = (cuts[block] + cuts[block + 1]) * .5;
+          var seed = block + course * 19 + side + 53;
+          var tone = .89 + gardenNoise(block + course * 7, side + 71) * .24;
+          var rings = gardenBox(mesh, x, side * .415, z, width, .15, height, .022, .024, 0, tone, false, seed);
+          gardenStoneMarks(mesh, rings, side > 0 ? 2 : 0, seed, tone, course === 0);
+        }
+        var sideCuts = course % 2 ? [-.332, -.12, .12, .332] : [-.332, 0, .332];
+        for (var stone = 0; stone < sideCuts.length - 1; stone++) {
+          var depth = sideCuts[stone + 1] - sideCuts[stone] - .008, y = (sideCuts[stone] + sideCuts[stone + 1]) * .5;
+          var sideSeed = stone + course * 17 + side + 91;
+          var sideTone = .91 + gardenNoise(stone + course * 11, side + 37) * .22;
+          var sideRings = gardenBox(mesh, side * .415, y, z, .15, depth, height, .022, .024, 0, sideTone, false, sideSeed);
+          gardenStoneMarks(mesh, sideRings, side > 0 ? 1 : 3, sideSeed, sideTone, course === 0);
+        }
+      }
+    }
+    // 较暗的内壁与外砌石独立，井口始终有可读的深度。
+    for (var inner = -1; inner <= 1; inner += 2) {
+      var x = inner * .330, y = inner * .330;
+      if (inner > 0) {
+        mesh.quad([-.330, y, .13], [.330, y, .13], [.330, y, .94], [-.330, y, .94], 8, .90);
+        mesh.quad([x, .330, .13], [x, -.330, .13], [x, -.330, .94], [x, .330, .94], 8, .96);
+      } else {
+        mesh.quad([.330, y, .13], [-.330, y, .13], [-.330, y, .94], [.330, y, .94], 8, .90);
+        mesh.quad([x, -.330, .13], [x, .330, .13], [x, .330, .94], [x, -.330, .94], 8, .96);
+      }
+    }
+    for (var edge = -1; edge <= 1; edge += 2) {
+      for (var cap = -1; cap <= 1; cap++) {
+        gardenCoping(mesh, cap * .344, edge * .445, .338, .19, cap + edge * 11 + 47);
+        gardenCoping(mesh, edge * .445, cap * .235, .19, .227, cap + edge * 13 + 79);
+      }
+    }
+    for (var moss = 0; moss < 7; moss++) {
+      var mx = -.38 + moss * .12 + (gardenNoise(moss, 61) - .5) * .032;
+      var my = .496, spread = .025 + gardenNoise(moss, 41) * .029;
+      mesh.quad([mx + spread, my, .14], [mx - spread, my, .14],
+        [mx - spread * .61, my, .20 + moss % 3 * .016], [mx + spread * .38, my, .18], 3, .81, true);
+    }
+    // 井沿上的旧绳圈与一段下垂绳，留出中央空口。
+    for (var coil = 0; coil < 9; coil++) {
+      var a = coil * Math.PI * 2 / 9, b = (coil + 1) * Math.PI * 2 / 9;
+      gardenBranch(mesh, [.28 + Math.cos(a) * .050, .435 + Math.sin(a) * .033, 1.108],
+        [.28 + Math.cos(b) * .050, .435 + Math.sin(b) * .033, 1.108], .008, .008, 4, 6, .94, true);
+    }
+    gardenBranch(mesh, [.265, .402, 1.11], [.252, .325, .93], .009, .009, 5, 6, 1, true);
+    gardenBranch(mesh, [.252, .325, .93], [.233, .298, .19], .009, .007, 5, 6, .79, true);
+    return mesh.finish();
+  }
+
+  // 顺板方向的浅木纹与椭圆年轮，粗细克制；远景只留拼板和倒角。
+  function gardenGrain(mesh, y, z, depth, vertical, seed) {
+    function point(x, v) { return vertical ? [x, y, z + v] : [x, y + v, z]; }
+    for (var line = 0; line < 4; line++) {
+      var offset = (line - 1.5) * depth * .20, start = -.43 + gardenNoise(line, seed) * .10;
+      var end = .28 + gardenNoise(line + 5, seed) * .14, width = .0055 + line % 2 * .003;
+      for (var segment = 0; segment < 3; segment++) {
+        var x0 = start + (end - start) * segment / 3, x1 = start + (end - start) * (segment + 1) / 3;
+        var v0 = offset + Math.sin(x0 * 13 + seed) * depth * .045, v1 = offset + Math.sin(x1 * 13 + seed) * depth * .045;
+        if (vertical) mesh.quad(point(x1, v1 - width), point(x0, v0 - width), point(x0, v0 + width), point(x1, v1 + width), 0, line % 2 ? .88 : 1.12, true);
+        else mesh.quad(point(x0, v0 - width), point(x1, v1 - width), point(x1, v1 + width), point(x0, v0 + width), 0, line % 2 ? .88 : 1.12, true);
+      }
+    }
+    var knotX = -.19 + gardenNoise(11, seed) * .35;
+    for (var ring = 0; ring < 8; ring++) {
+      var a = ring * Math.PI / 4, b = (ring + 1) * Math.PI / 4;
+      var outer0 = point(knotX + Math.cos(a) * .048, Math.sin(a) * depth * .16);
+      var outer1 = point(knotX + Math.cos(b) * .048, Math.sin(b) * depth * .16);
+      var inner0 = point(knotX + Math.cos(a) * .030, Math.sin(a) * depth * .085);
+      var inner1 = point(knotX + Math.cos(b) * .030, Math.sin(b) * depth * .085);
+      if (vertical) mesh.quad(outer1, outer0, inner0, inner1, 0, .81, true);
+      else mesh.quad(outer0, outer1, inner1, inner0, 0, .81, true);
+    }
+  }
+
+  function gardenEndGrain(mesh, x, y, z, depth, height, end) {
+    for (var segment = 0; segment < 8; segment++) {
+      var a = segment * Math.PI / 4, b = (segment + 1) * Math.PI / 4;
+      var p0 = [x, y + Math.cos(a) * depth * .35, z + Math.sin(a) * height * .29];
+      var p1 = [x, y + Math.cos(b) * depth * .35, z + Math.sin(b) * height * .29];
+      var q0 = [x, y + Math.cos(a) * depth * .26, z + Math.sin(a) * height * .19];
+      var q1 = [x, y + Math.cos(b) * depth * .26, z + Math.sin(b) * height * .19];
+      if (end > 0) mesh.quad(p0, p1, q1, q0, 10, .84, true);
+      else mesh.quad(p1, p0, q0, q1, 10, .84, true);
+    }
+  }
+
+  function buildGardenBench() {
+    var mesh = new GardenMesh();
+    for (var x = -1; x <= 1; x += 2) for (var y = -1; y <= 1; y += 2) {
+      var height = y < 0 ? .995 : .487;
+      gardenBox(mesh, x * .38, y * .32, .008, .063, .155, .05, .01, .012, 4, .94);
+      gardenBox(mesh, x * .38, y * .32, .045, .054, .13, height - .045, .01, .018, 4, 1.04);
+      gardenBox(mesh, x * .38, y * .32, .36, .063, .14, .066, .01, .015, 5, .82);
+    }
+    // 座下横梁、两侧榫接框，透空处仍可见四根独立椅腿。
+    gardenBox(mesh, 0, 0, .35, .84, .08, .068, .012, .014, 4, .92);
+    for (var frame = -1; frame <= 1; frame += 2) {
+      gardenBox(mesh, frame * .38, 0, .43, .071, .82, .06, .012, .013, 4, 1.08);
+      gardenBranch(mesh, [frame * .38, -.31, .61], [frame * .38, -.12, .46], .018, .016, 4, 4, .92);
+    }
+    for (var plank = -1; plank <= 1; plank++) {
+      var centerY = plank * .28, tone = 1 + plank * .065;
+      var plankRings = gardenBox(mesh, 0, centerY, .49, 1, .245, .096, .018, .025, 0, tone, true, 59 + plank * 23);
+      gardenGrain(mesh, centerY, .587, .23, false, 59 + plank * 23);
+      var top = plankRings[plankRings.length - 1];
+      gardenSurfaceMark(mesh, [0, centerY, .586], top[0], top[1],
+        [[.10, .07], [.59, .11], [.43, .22], [.09, .42]], 0, tone * 1.15);
+      // 端面保留横截年轮；两端缩入倒角，不覆盖板缝。
+      for (var end = -1; end <= 1; end += 2) {
+        gardenEndGrain(mesh, end * .505, centerY, .539, .23, .067, end);
+      }
+      for (var bolt = -1; bolt <= 1; bolt += 2) {
+        gardenLobe(mesh, bolt * .38, centerY, .010, .024, [[.587, 1], [.598, .75]], 6, 11, 4, 1.30);
+      }
+    }
+    for (var back = 0; back < 2; back++) {
+      var z = .68 + back * .18, backY = -.235 - back * .035;
+      gardenBox(mesh, 0, backY, z, .96, .091, .14, .016, .019, 0, back ? 1.02 : .95, true, 107 + back * 31);
+      gardenGrain(mesh, backY + .048, z + .069, .12, true, 107 + back * 31);
+      for (var rivet = -1; rivet <= 1; rivet += 2) {
+        gardenBranch(mesh, [rivet * .38, backY + .049, z + .069], [rivet * .38, backY + .062, z + .069], .017, .012, 6, 5, 1.34, true);
+      }
+    }
+    return mesh.finish();
+  }
+
+  function drawGardenModel(p, s) {
+    var varied = p.kind === 'tree' || p.kind === 'bush';
+    var variant = varied ? Math.min(3, Math.floor(G.hash2(Math.round(p.x), Math.round(p.y), 1259) * 4)) : 0;
+    var key = p.kind + ':' + variant, mesh = courtyardMeshes[key];
+    if (!mesh) {
+      mesh = p.kind === 'tree' ? buildGardenTree(variant) : p.kind === 'bush' ? buildGardenBush(variant) :
+        p.kind === 'well' ? buildGardenWell() : buildGardenBench();
+      courtyardMeshes[key] = mesh;
+    }
+    if (!(s.sx > 0 && s.sy > 0 && s.h > 0)) return;
+    var palette = [[s.cr, s.cg, s.cb], [101, 86, 63], [68, 89, 58], [82, 105, 66], [72, 80, 74],
+      [125, 98, 66], [146, 126, 86], [37, 59, 62], [89, 107, 97],
+      [s.cr * 1.13, s.cg * 1.13, s.cb * 1.03], [s.cr * .91, s.cg * .87, s.cb * .79]];
+    var yaw = p.rot || 0, c = Math.cos(yaw), sn = Math.sin(yaw), camera = P.camera();
+    var distance = Math.hypot(p.x - camera.x, p.y - camera.y), detail = G.clamp((320 - distance) / 120, 0, 1);
+    var vertices = mesh.vertices, indices = mesh.indices, normals = mesh.normals;
+    for (var i = 0; i < mesh.materials.length; i++) {
+      if (mesh.details[i] && !detail) continue;
+      var n = i * 3, ia = indices[n] * 3, ib = indices[n + 1] * 3, ic = indices[n + 2] * 3;
+      var nx = normals[n] / s.sx, ny = normals[n + 1] / s.sy, nz = normals[n + 2] / s.h;
+      var norm = Math.hypot(nx, ny, nz), wx = (nx * c - ny * sn) / norm, wy = (nx * sn + ny * c) / norm;
+      var color = palette[mesh.materials[i]], tone = mesh.tones[i];
+      if (mesh.details[i]) tone = 1 + (tone - 1) * detail;
+      var ax = vertices[ia] * s.sx, ay = vertices[ia + 1] * s.sy;
+      var bx = vertices[ib] * s.sx, by = vertices[ib + 1] * s.sy;
+      var cx = vertices[ic] * s.sx, cy = vertices[ic + 1] * s.sy;
+      P.tri(wx, wy, nz / norm, color[0] * tone, color[1] * tone, color[2] * tone,
+        p.x + ax * c - ay * sn, p.y + ax * sn + ay * c, vertices[ia + 2] * s.h,
+        p.x + bx * c - by * sn, p.y + bx * sn + by * c, vertices[ib + 2] * s.h,
+        p.x + cx * c - cy * sn, p.y + cx * sn + cy * c, vertices[ic + 2] * s.h);
+    }
+  }
+
   // 场景门的开合只取切场动画进度；solidNow 表示碰撞，不再控制门板是否存在。
   function doorPose(p, s, animated) {
     var yaw = p.rot || 0, opening = p.solidNow === false ? 1 : 0;
@@ -423,6 +874,7 @@
     }
 
     switch (p.kind) {
+      case 'tree': case 'bush': case 'well': case 'bench': drawGardenModel(p, s); break;
       case 'urn': {
         var urnYaw = p.rot || 0, rx = s.sx * .5, ry = s.sy * .5;
         P.octagonal(p.x, p.y, 0, rx, ry, s.h * .55, .60, 1, urnYaw, s.cr, s.cg, s.cb, false);
@@ -684,6 +1136,11 @@
     init: function (prim) { P = prim; if (G.Chests) G.Chests.init(prim); },
     ready: ready,
     propSize: propSize,
+    courtyardModelStats: function () {
+      var keys = Object.keys(courtyardMeshes), triangles = 0;
+      for (var i = 0; i < keys.length; i++) triangles += courtyardMeshes[keys[i]].materials.length;
+      return { models: keys.length, bytes: courtyardMeshBytes, triangles: triangles, maxModels: 10 };
+    },
     doorBounds: doorBounds,
     drawProp: drawProp,
     drawPropDecals: drawPropDecals

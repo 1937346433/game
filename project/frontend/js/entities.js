@@ -37,15 +37,8 @@
     }
   }
 
-  var PLAYER_ATK = {
-    range: 62,
-    arc: 1.15,
-    damage: 19,
-    cd: 0.33,
-    critChance: 0.18,
-    critMul: 1.9,
-    knockback: 130
-  };
+  var PLAYER_ATK = G.PlayerAttack.config;
+  var bladePose = {}, impact = { x:0, y:0, z:0 };
 
   /* ============================================================
      玩家
@@ -65,7 +58,8 @@
     var average = ((before + after) * .5 * changeTime + after * (dt - changeTime)) / dt;
     p.runBlend = after;
     var speed = p.speed * (1 + (config.runMultiplier - 1) * average);
-    if (p.attacking > 0) speed *= .58;
+    var attack = G.PlayerAttack.peek(p);
+    if (attack && attack.active) speed *= G.PlayerAttack.movement((attack.previous + attack.time) * .5);
     moveWithCollision(p, dir.x * speed * dt, dir.y * speed * dt, g.world, g, run ? speed : 0);
     var distance = G.dist(beforeX, beforeY, p.x, p.y);
     p.running = run && distance > .000001;
@@ -111,6 +105,19 @@
   }
 
   function updatePlayer(g, dt) {
+    if (!(dt>0) || !isFinite(dt) || (g.state && g.state!=='playing') || !g.player || g.player.hp<=0) return;
+    dt=Math.min(dt,.05);
+    var p=g.player, input=g.input, pressed=input.pressed('attack'), jump=input.pressed('jump');
+    var state=G.PlayerAttack.peek(p), steps=pressed||state&&(state.active||state.buffer>0)?Math.ceil(dt*120):1;
+    var frame=dt/steps, vx=0,vy=0,landed=false,impact=0;
+    for(var i=0;i<steps;i++) {
+      updatePlayerStep(g,frame,i===0&&pressed,i===0&&jump);
+      vx+=p.vx/steps;vy+=p.vy/steps;landed=landed||p.justLanded;impact=Math.max(impact,p.landImpact);
+    }
+    p.vx=vx;p.vy=vy;p.justLanded=landed;p.landImpact=impact;
+  }
+
+  function updatePlayerStep(g, dt, attackPressed, jumpPressed) {
     var p = g.player;
     var input = g.input;
     if (!(dt > 0) || !isFinite(dt) || (g.state && g.state !== 'playing') || p.hp <= 0) return;
@@ -125,14 +132,35 @@
     p.attackCd = Math.max(0, p.attackCd - dt);
     p.invuln = Math.max(0, p.invuln - dt);
     p.hurtFlash = Math.max(0, p.hurtFlash - dt);
-    p.attacking = Math.max(0, p.attacking - dt);
-
     var ax = input.axis(), dir = G.norm(ax.x, ax.y), isMoving = !!(ax.x || ax.y);
+    var attack = G.PlayerAttack.state(p, g.world), oldZ = p.z || 0;
+    var epoch = input.epoch ? input.epoch() : 0;
+    if (attack.inputEpoch !== epoch) { attack.buffer = 0; attack.inputEpoch = epoch; }
+    attack.buffer = Math.max(0, attack.buffer - dt);
+    if (attackPressed) attack.buffer = PLAYER_ATK.buffer;
+    if (!attack.active && p.attackCd <= 0 && attack.buffer > 0) {
+      attack.active = true; attack.time = 0; attack.pause = 0; attack.contacts.length = 0;
+      attack.confirmed = false; attack.serial++; attack.buffer = 0;
+      attack.aim = isMoving ? Math.atan2(dir.y,dir.x) : p.facing;
+      p.dirX = Math.cos(attack.aim); p.dirY = Math.sin(attack.aim); p.facing = attack.aim;
+      p.attackCd = PLAYER_ATK.cd;
+      G.Audio.blip(300, .06, 'sine', .03, 240);
+    }
+    attack.previous = attack.time;
+    if (attack.active) {
+      var hold = Math.min(dt, attack.pause);
+      attack.pause -= hold;
+      attack.time = Math.min(PLAYER_ATK.duration, attack.time + dt - hold);
+      p.attacking = Math.max(0, PLAYER_ATK.duration - attack.time);
+      p.swing = attack.time;
+    } else p.attacking = 0;
     if (p.stamina < .0000001) { p.stamina = 0; p.runExhausted = true; }
     // 耗尽锁存：恢复到阈值且松开 Shift 才解锁，持续按住不会周期性跑停。
     if (p.runExhausted && !runHeld && p.stamina >= config.resumeStamina) p.runExhausted = false;
     if (isMoving) {
-      p.dirX = dir.x; p.dirY = dir.y; p.facing = Math.atan2(dir.y, dir.x);
+      if (!attack.active || attack.previous >= PLAYER_ATK.activeEnd) {
+        p.dirX = dir.x; p.dirY = dir.y; p.facing = Math.atan2(dir.y, dir.x);
+      }
       var runTime = runHeld && !p.runExhausted ? Math.min(dt, p.stamina / config.drainPerSecond) : 0;
       if (runTime > 0 && dt - runTime < .000000001) runTime = dt;
       if (runTime > 0) movePlayerSegment(g, dir, runTime, true);
@@ -149,7 +177,7 @@
     var distance = G.dist(oldX, oldY, p.x, p.y);
     var moving = distance > 0.01;
     p.movementState = moving ? (p.running ? 'run' : 'walk') : 'idle';
-    if (p.grounded !== false && input.pressed('jump')) {
+    if (p.grounded !== false && jumpPressed) {
       p.grounded = false;
       p.vz = 180;
     }
@@ -172,14 +200,10 @@
     // 外力独立于受控速度、步态与体力；空中也走同一套水平碰撞。
     updatePlayerKnockback(g, dt);
 
-    if (input.pressed('attack') && p.attackCd <= 0) {
-      p.attackCd = PLAYER_ATK.cd;
-      p.attacking = 0.19;
-      p.swing = 0;
-      resolveAttack(g, p);
+    if (attack.active) {
+      resolveAttack(g, p, attack, oldX, oldY, oldZ);
+      if (attack.time >= PLAYER_ATK.duration) { attack.active = false; p.attacking = 0; }
     }
-
-    if (p.attacking > 0) p.swing += dt * 14;
 
     p.anim += dt;
 
@@ -207,40 +231,77 @@
     }
   }
 
-  function resolveAttack(g, p) {
-    var p2 = p;
-    var hitAny = G.Breakables ? G.Breakables.attack(g, PLAYER_ATK) > 0 : false;
-    var aim = p2.facing;
-
-    for (var i = 0; i < g.enemies.length; i++) {
-      var e = g.enemies[i];
-      if (!e.alive) continue;
-      var dx = e.x - p2.x, dy = e.y - p2.y;
-      var d = Math.sqrt(dx * dx + dy * dy);
-      if (d > PLAYER_ATK.range + e.r) continue;
-
-      var ang = Math.atan2(dy, dx);
-      if (Math.abs(G.angleDiff(aim, ang)) > PLAYER_ATK.arc) continue;
-
-      var crit = Math.random() < PLAYER_ATK.critChance;
-      var dmg = Math.round(PLAYER_ATK.damage * (crit ? PLAYER_ATK.critMul : 1) * (0.9 + Math.random() * 0.2));
-      damageEnemy(g, e, dmg, crit, dx, dy, PLAYER_ATK.knockback);
-      hitAny = true;
+  function segmentBox(x0,y0,x1,y1,b,pad) {
+    var enter=0,leave=1;
+    for (var axis=0;axis<2;axis++) {
+      var origin=axis?y0:x0, delta=axis?y1-y0:x1-x0;
+      var lo=(axis?b.y0:b.x0)-pad, hi=(axis?b.y1:b.x1)+pad;
+      if (Math.abs(delta)<1e-9) { if(origin<lo||origin>hi)return false; }
+      else { var a=(lo-origin)/delta,c=(hi-origin)/delta;if(a>c){var swap=a;a=c;c=swap;}
+        enter=Math.max(enter,a);leave=Math.min(leave,c);if(enter>leave)return false; }
     }
-
-    if (hitAny) {
-      G.Camera.kick(5.5);
-      G.Audio.play('hit');
-    } else {
-      G.Audio.blip(300, 0.06, 'sine', 0.03, 240);
+    return true;
+  }
+  function attackPath(world,x0,y0,x1,y1,target) {
+    if (world.isWall) {
+      var minX=Math.floor(Math.min(x0,x1)/T),maxX=Math.floor(Math.max(x0,x1)/T);
+      var minY=Math.floor(Math.min(y0,y1)/T),maxY=Math.floor(Math.max(y0,y1)/T);
+      for(var y=minY;y<=maxY;y++)for(var x=minX;x<=maxX;x++)if(world.isWall(x,y)&&
+        segmentBox(x0,y0,x1,y1,{x0:x*T,y0:y*T,x1:(x+1)*T,y1:(y+1)*T},0))return false;
+    } else if (world.hasLineOfSight && !world.hasLineOfSight(x0,y0,x1,y1)) return false;
+    var blocks=world.blocks||[];
+    for(var i=0;i<blocks.length;i++)if(blocks[i].prop!==target&&segmentBox(x0,y0,x1,y1,blocks[i],0))return false;
+    return true;
+  }
+  function bladeHits(target, box) {
+    var b=bladePose,dx=b.tipX-b.baseX,dy=b.tipY-b.baseY;
+    var t=G.clamp(((target.x-b.baseX)*dx+(target.y-b.baseY)*dy)/(dx*dx+dy*dy||1),0,1);
+    impact.x=b.baseX+dx*t;impact.y=b.baseY+dy*t;impact.z=b.baseZ+(b.tipZ-b.baseZ)*t;
+    var top=box?(target.h||22):target.type==='slime'?24:target.type==='crawler'?18:40;
+    if(impact.z < -PLAYER_ATK.padding || impact.z>top+PLAYER_ATK.padding)return false;
+    return box ? segmentBox(b.baseX,b.baseY,b.tipX,b.tipY,box,PLAYER_ATK.padding) :
+      Math.hypot(target.x-impact.x,target.y-impact.y)<=target.r+PLAYER_ATK.padding;
+  }
+  function resolveAttack(g,p,s,oldX,oldY,oldZ) {
+    var lo=Math.max(s.previous,PLAYER_ATK.windup),hi=Math.min(s.time,PLAYER_ATK.activeEnd);
+    if(hi<=lo||s.time<=s.previous)return;
+    // Subsample the SAME blade path used by the rig; even a 50 ms frame cannot
+    // skip the strike. Contacts survive across frames but never into a new swing.
+    var count=Math.max(1,Math.ceil((hi-lo)*240)),hitAny=false,props=g.world.props||[];
+    for(var step=0;step<=count;step++) {
+      var time=lo+(hi-lo)*step/count,u=(time-s.previous)/(s.time-s.previous);
+      var ox=G.lerp(oldX,p.x,u),oy=G.lerp(oldY,p.y,u),oz=G.lerp(oldZ,p.z||0,u);
+      G.PlayerAttack.pose(p,bladePose,time,ox,oy,oz);
+      for(var i=0;i<g.enemies.length;i++) {
+        var e=g.enemies[i];
+        if(!e.alive||s.contacts.indexOf(e)>=0||Math.hypot(e.x-ox,e.y-oy)>PLAYER_ATK.range+e.r)continue;
+        if(!bladeHits(e,null)||!attackPath(g.world,ox,oy,impact.x,impact.y,e))continue;
+        s.contacts.push(e);
+        var crit=Math.random()<PLAYER_ATK.critChance;
+        var dmg=Math.round(PLAYER_ATK.damage*(crit?PLAYER_ATK.critMul:1)*(.9+Math.random()*.2));
+        damageEnemy(g,e,dmg,crit,e.x-ox,e.y-oy,PLAYER_ATK.knockback);hitAny=true;
+      }
+      if(G.Breakables)for(var j=0;j<props.length;j++) {
+        var prop=props[j];
+        if(prop.kind!=='barrel'||prop.breakable===false||prop.broken||s.contacts.indexOf(prop)>=0||
+          Math.hypot(prop.x-ox,prop.y-oy)>PLAYER_ATK.range+T)continue;
+        var hw=Math.max(2,(prop.tw||1)*T/2-(prop.pad===undefined?1.5:prop.pad));
+        var hh=Math.max(2,(prop.th||1)*T/2-(prop.pad===undefined?1.5:prop.pad));
+        var box={x0:prop.x-hw,x1:prop.x+hw,y0:prop.y-hh,y1:prop.y+hh};
+        if(!bladeHits(prop,box)||!attackPath(g.world,ox,oy,impact.x,impact.y,prop))continue;
+        s.contacts.push(prop);
+        if(G.Breakables.damage(g,prop,PLAYER_ATK.damage,prop.x-ox,prop.y-oy))hitAny=true;
+      }
+      if(hitAny&&!s.confirmed) {
+        s.pause=Math.max(0,PLAYER_ATK.hitPause-(s.time-time));
+        s.time=time;p.attacking=PLAYER_ATK.duration-time;p.swing=time;
+        break;
+      }
     }
-
-    // 挥砍弧光
-    G.FX.burst(
-      p2.x + Math.cos(aim) * 34,
-      p2.y + Math.sin(aim) * 34,
-      4, 'rgba(240, 220, 180, 0.7)', 90, 2
-    );
+    if(hitAny&&!s.confirmed) {
+      s.confirmed=true;
+      G.Camera.kick(5.5);G.Audio.play('hit');
+    }
   }
 
   function damageEnemy(g, e, dmg, crit, dx, dy, knock) {
@@ -410,6 +471,7 @@
 
     if (p.hp <= 0) {
       p.hp = 0;
+      G.PlayerAttack.reset(p);
       p.knockX = p.knockY = 0;
       p.knockHitStrength = 0;
       p.knockHitPending = false;
@@ -466,18 +528,18 @@
     drawShadow(ctx, p.x, p.y + p.r + 1, p.r * 1.05, p.r * 0.42);
 
     // 挥砍弧光
-    if (p.attacking > 0) {
-      var t = 1 - p.attacking / 0.19;
-      var sweep = -PLAYER_ATK.arc + PLAYER_ATK.arc * 2 * t;
-      var a0 = p.facing + sweep - 0.55;
-      var a1 = p.facing + sweep + 0.55;
+    var motion=G.PlayerAttack.pose(p,bladePose);
+    if (p.attacking > 0 && motion.phase === 'strike') {
+      var t = (G.PlayerAttack.elapsed(p)-PLAYER_ATK.windup)/(PLAYER_ATK.activeEnd-PLAYER_ATK.windup);
+      var a0 = motion.angle - 0.35;
+      var a1 = motion.angle + 0.12;
       ctx.save();
       ctx.globalAlpha = 0.55 * (1 - t * 0.7);
       ctx.strokeStyle = '#fff2d2';
       ctx.lineWidth = 5 - t * 3;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(p.x, p.y, PLAYER_ATK.range * 0.82, a0, a1);
+      ctx.arc(p.x, p.y, G.dist(p.x,p.y,motion.tipX,motion.tipY), a0, a1);
       ctx.stroke();
       ctx.globalAlpha = 0.22 * (1 - t);
       ctx.lineWidth = 12;
@@ -529,7 +591,7 @@
     ctx.fill();
 
     // 剑
-    var swordA = p.facing + (p.attacking > 0 ? (1 - p.attacking / 0.19) * 1.9 - 0.95 : 0.5);
+    var swordA = p.attacking > 0 ? motion.angle : p.facing + .5;
     ctx.save();
     ctx.rotate(swordA);
     ctx.strokeStyle = '#f3ecd9';

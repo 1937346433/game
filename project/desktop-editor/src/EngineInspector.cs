@@ -315,6 +315,14 @@ namespace AbyssCode
             {
                 Commit(delegate(Dictionary<string, object> s) { EngineModel.AsObject(s["base"])["light"] = v; });
             }));
+            Row("室外天光", CheckField(EngineModel.AsBool(baseObj, "outdoors"), delegate(bool v)
+            {
+                Commit(delegate(Dictionary<string, object> s) { EngineModel.AsObject(s["base"])["outdoors"] = v; });
+            }));
+            Row("天气", ComboField(new[] { "无", "雨后微风（室外）" }, new[] { "", "after-rain" }, EngineModel.AsString(baseObj, "weather") ?? "", delegate(string v)
+            {
+                Commit(delegate(Dictionary<string, object> s) { EngineModel.AsObject(s["base"])["weather"] = string.IsNullOrEmpty(v) ? null : v; });
+            }));
             Row("楼层", NumberField(EngineModel.Num(baseObj, "floor"), 1, 99, 1, delegate(double v)
             {
                 Commit(delegate(Dictionary<string, object> s) { EngineModel.AsObject(s["base"])["floor"] = (int)v; });

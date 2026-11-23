@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="css/pause.css">
 <link rel="stylesheet" href="css/ui-frames.css">
 <link rel="stylesheet" href="css/scene-title.css">
+<link rel="stylesheet" href="css/item-status.css">
 <link rel="preload" href="assets/ui/pause-frame.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/backgrounds/bg_main.png" as="image" fetchpriority="high">
 <link rel="preload" href="assets/ui/main-menu/branding/logo_emblem.png" as="image">
@@ -63,16 +64,28 @@
             </svg>
           </div>
         </div>
-        <!-- 两组读数口径互斥，由 updateHud 按 world.handmade 切换：
-             程序化地牢要的是"层 / 金币 / 击杀 / 用时"；
-             手工剧情地图上这些都没有意义，该回答的是"我在哪"。 -->
-        <div class="hud-right" id="hud-location">
-          <div class="chip hidden" id="flame-chip" data-ui-frame="hud" role="timer" aria-label="瓶装火焰剩余时间"><span class="k">火焰</span><b id="flame-time">02:00</b></div>
+        <div class="hud-right hud-info">
+        <div class="hud-location" id="hud-location">
+          <div class="item-status hidden" id="item-status" role="group" aria-label="正在生效的道具">
+            <div class="item-status-badge hidden" id="firefly-chip" data-item-flag="ch1_瓶装萤火虫" role="progressbar" aria-live="off" tabindex="0">
+              <div class="item-status-disc" aria-hidden="true"><span class="item-status-base"></span><span class="item-status-fill"></span></div>
+              <span class="item-status-time" id="firefly-time"></span>
+            </div>
+            <div class="item-status-badge hidden" id="flame-chip" data-item-flag="ch1_瓶装火焰" role="progressbar" aria-live="off" tabindex="0">
+              <div class="item-status-disc" aria-hidden="true"><span class="item-status-base"></span><span class="item-status-fill"></span></div>
+              <span class="item-status-time" id="flame-time"></span>
+            </div>
+          </div>
           <div class="chip chip-map hidden" id="map-chip" data-ui-frame="hud"><span class="k">所在</span><b id="map-text"></b></div>
+          <div class="chip chip-endless hidden" id="endless-chip" data-ui-frame="hud"><span class="k">所在</span><b>无尽回廊</b></div>
+        </div>
+        <!-- 地名与道具共用右上角；这组统计仅在程序化地牢显示。 -->
+        <div class="hud-run-stats" id="hud-run">
           <div class="chip chip-run" data-ui-frame="hud"><span class="k">层</span><b id="floor-text">1</b></div>
           <div class="chip chip-run" data-ui-frame="hud"><span class="k">金币</span><b id="coin-text">0</b></div>
           <div class="chip chip-run" data-ui-frame="hud"><span class="k">击杀</span><b id="kill-text">0</b></div>
           <div class="chip chip-run" data-ui-frame="hud"><span class="k">用时</span><b id="time-text">00:00</b></div>
+        </div>
         </div>
       </div>
       <div class="hud-hint hidden" id="hud-hint" aria-hidden="true">WASD 走路 · Shift 按住奔跑 · J 攻击 · L 短跳 · E 交互 · B 背包 · Esc 暂停</div>
@@ -188,6 +201,7 @@
 
   <!-- ============ 随身物证 ============ -->
   <div class="inventory-overlay hidden" id="inventory" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-hidden="true">
+    <span class="inventory-drag-status" id="inventory-drag-status" role="status" aria-live="polite" aria-atomic="true"></span>
     <div class="inventory-frame">
       <img class="inventory-frame-art" src="assets/ui/inventory-frame.png" width="1774" height="887" alt="" aria-hidden="true" draggable="false">
       <header class="inventory-head">
@@ -203,7 +217,7 @@
           <svg class="inventory-panel-art inventory-pack-art" viewBox="126 154 958 610" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
           <div class="inventory-pack-head"></div>
           <div class="inventory-grid" id="inventory-grid" role="group" aria-label="物品格"></div>
-          <div class="inventory-pack-foot"><span id="inventory-space">已占 0 / 50 格</span><span>随身携带</span></div>
+          <div class="inventory-pack-foot"><span id="inventory-space">已占 0 / 50 格</span><button id="inventory-sort" class="inventory-sort" type="button" aria-label="按物品分类整理背包" title="任务物品 → 开锁工具 → 工具 → 消耗品；同类保留当前顺序">整理</button></div>
         </section>
         <aside class="inventory-tip" id="inventory-detail" aria-live="polite" aria-atomic="true" aria-label="物品详情">
           <svg class="inventory-panel-art inventory-detail-art" viewBox="1090 154 556 620" aria-hidden="true" focusable="false"><image href="assets/ui/inventory-frame.png" width="1774" height="887" /></svg>
@@ -281,6 +295,11 @@
           <label>剧情进度 <b id="set-story">0/0</b></label>
           <button class="btn btn-ghost" id="btn-reset-story" type="button" aria-describedby="settings-reset-note">重置剧情进度</button>
           <p class="field-note" id="settings-reset-note">清空剧情进度，重新开始冒险。<br>地牢成绩与设置保留。</p>
+        </div>
+        <div class="field settings-progress">
+          <label>无尽回廊续玩</label>
+          <button class="btn btn-ghost" id="btn-reset-endless" type="button" aria-describedby="settings-endless-note">重置无尽续玩</button>
+          <p class="field-note" id="settings-endless-note">清除当前无尽回廊记录，下一次从第 1 层开始。<br>剧情进度、历史成绩与设置保留。</p>
         </div>
       </div>
       <div class="actions">
@@ -368,7 +387,9 @@
 <script src="js/stamina-ring.js"></script>
 <script src="js/health-bar.js"></script>
 <script src="js/scene-title.js"></script>
+<script src="js/item-status.js"></script>
 <script src="js/ui-frames.js"></script>
+<script src="js/session-save.js"></script>
 <script src="js/game.js"></script>
 <script src="js/editor-model.js"></script>
 <script src="js/editor-runtime.js"></script>

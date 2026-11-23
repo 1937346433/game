@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   var TYPES = ['group', 'prop', 'spawn', 'marker', 'anchor', 'ui'];
-  var KINDS = ['crate', 'chest', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner'];
+  var KINDS = ['crate', 'chest', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner', 'tree', 'bush', 'well', 'bench'];
   var CHEST_STYLES = [
     { value: 'oak', label: 'A · 旧橡木补给箱' }, { value: 'velvet', label: 'B · 绯绒贵族宝匣' },
     { value: 'verdigris', label: 'C · 苔铜炼金匣' }, { value: 'moonstone', label: 'D · 月纹石质遗匣' },
@@ -242,6 +242,13 @@
       delete n.components.Appearance.height;
       n.components.Collision.solid = !['books', 'rug', 'banner'].includes(kind);
       n.components.Collision.pad = kind === 'sack' ? 4.5 : 6;
+    }
+    if (type === 'prop' && ['tree', 'bush', 'well', 'bench'].includes(kind)) {
+      delete n.components.Appearance.height;
+      n.name = { tree: '老树', bush: '灌木', well: '石井', bench: '长椅' }[kind];
+      n.width = kind === 'tree' ? 64 : kind === 'bench' ? 57.6 : kind === 'well' ? 48 : 38.4;
+      n.height = kind === 'bench' ? 25.6 : n.width;
+      n.components.Collision.pad = kind === 'tree' ? 16 : kind === 'bench' ? 3 : 4;
     }
     if (type === 'spawn') n.components.Spawn = clone(COMPONENTS.Spawn.defaults);
     if (type === 'marker') n.data.key = '标记-' + n.id.slice(-8);

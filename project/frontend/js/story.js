@@ -62,10 +62,12 @@
     return isNaN(n) ? 0 : n;
   }
 
-  /* 状态类指令本身只写 flag；物品弹窗是"从无到有"的那一次变才触发。
-     重复调查书桌、读档把 flag 改回 1、编辑器的同步都不该再叮一下。 */
+  /* 剧情指令实际增加持有数量时提示，包括已有道具再次获得。
+     数量已按堆叠上限规整；重复赋值、消耗、读档与外部同步不算获得。 */
   function itemGained(flag, before, after) {
-    if (before || !after) return;
+    var previous = Math.max(0, Math.floor(numOf(before) || 0));
+    var current = Math.max(0, Math.floor(numOf(after) || 0));
+    if (!isFinite(current) || current <= previous) return;
     if (!G.Inventory || !G.Inventory.byFlag || !G.Game || !G.Game.showItemGet) return;
     var item = G.Inventory.byFlag(flag);
     if (item) G.Game.showItemGet(item);
@@ -390,6 +392,9 @@
     text: '',
     shown: 0,
     who: '',
+    portrait: null,
+    portraitDefault: true,
+    inputSpec: null,
     choice: null,      // { options: [], index: 0, clicked: false }
     clickAdvance: false,
     flashA: 0,
@@ -461,6 +466,7 @@
       case 'set': {
         var beforeSet = flags[cmd.flag];
         flags[cmd.flag] = normalizeItemQuantity(cmd.flag, cmd.value);
+        if (G.Inventory && G.Inventory.quantityChanged) G.Inventory.quantityChanged(cmd.flag, beforeSet, flags[cmd.flag]);
         if (flags[cmd.flag] !== beforeSet) flagRevision++;
         itemGained(cmd.flag, beforeSet, flags[cmd.flag]);
         return false;
@@ -468,6 +474,7 @@
       case 'add': {
         var beforeAdd = flags[cmd.flag];
         flags[cmd.flag] = normalizeItemQuantity(cmd.flag, numOf(beforeAdd) + numOf(cmd.value));
+        if (G.Inventory && G.Inventory.quantityChanged) G.Inventory.quantityChanged(cmd.flag, beforeAdd, flags[cmd.flag]);
         if (flags[cmd.flag] !== beforeAdd) flagRevision++;
         itemGained(cmd.flag, beforeAdd, flags[cmd.flag]);
         return false;
@@ -592,7 +599,7 @@
         return !ev.at || !!(anchor && game.player && G.dist(game.player.x, game.player.y, anchor.x, anchor.y) <= (ev.radius || 62) + 1);
       }
       return G.ItemChoice.open(game, {
-        label: ev.label || '当前物件', items: ev.itemChoices, validate: validInteraction,
+        eventId: ev.id, label: ev.label || '当前物件', items: ev.itemChoices, validate: validInteraction,
         onConfirm: function (option, item) {
           var cost = Math.max(0, Math.floor(Number(option.consume) || 0));
           if (!validInteraction() || (cost && (!item.flag || numOf(flags[item.flag]) < cost))) return false;
@@ -934,6 +941,9 @@
     vm.who = who || '';
     vm.text = text === undefined || text === null ? '' : String(text);
     vm.shown = vm.text.length;
+    vm.portrait = portrait === undefined ? null : portrait;
+    vm.portraitDefault = portrait === undefined;
+    vm.inputSpec = null;
 
     var e = ensureDom();
     if (e.inputRow) e.inputRow.classList.add('hidden');
@@ -1020,6 +1030,7 @@
   }
 
   function showInput(spec) {
+    vm.inputSpec = spec;
     var e = ensureDom();
     if (!e.input || !e.inputRow) return;
     e.inputLabel.textContent = spec.label || '输入';
@@ -1033,6 +1044,74 @@
   /* ============================================================
      存档
      ============================================================ */
+  // 指令索引指向下一条尚未执行的命令；恢复对白不重跑奖励、物品消耗或传送。
+  function captureRuntime() {
+    var result = { version: 1, pending: pending.slice(), active: vm.active };
+    if (!vm.active) return result;
+    result.event = vm.event && vm.event.id;
+    result.stack = vm.stack.map(function (frame) { return { cmds: frame.cmds, i: frame.i }; });
+    result.blocked = vm.blocked && vm.blocked.kind;
+    result.waitLeft = vm.waitLeft;
+    result.text = vm.text; result.who = vm.who; result.shown = vm.shown; result.portrait = vm.portrait;
+    result.portraitDefault = vm.portraitDefault;
+    result.boxVisible = !!(el && el.root && !el.root.classList.contains('hidden'));
+    result.choice = vm.choice ? { options: vm.choice.options, index: vm.choice.index } : null;
+    result.input = vm.inputSpec ? Object.assign({}, vm.inputSpec, { value: el && el.input ? el.input.value : '' }) : null;
+    return JSON.parse(JSON.stringify(result));
+  }
+
+  function validRuntime(saved) {
+    function commands(list, depth) {
+      return Array.isArray(list) && list.length <= 20000 && depth <= 32 && list.every(function (cmd) {
+        if (!cmd || typeof cmd !== 'object' || typeof cmd.t !== 'string') return false;
+        if (cmd.t === 'if') return commands(cmd.then || [], depth + 1) && commands(cmd.else || [], depth + 1);
+        if (cmd.t === 'choice') return options(cmd.options || [], depth + 1);
+        return ['say', 'wait', 'set', 'add', 'play', 'shake', 'flash', 'call', 'goto', 'end', 'door', 'tp', 'log'].includes(cmd.t);
+      });
+    }
+    function options(list, depth) {
+      return Array.isArray(list) && list.length <= 256 && list.every(function (option) {
+        return option && typeof option === 'object' && !option.onSelect && commands(option.cmds || [], depth + 1);
+      });
+    }
+    if (!saved || saved.version !== 1 || typeof saved.active !== 'boolean' || !Array.isArray(saved.pending) ||
+        saved.pending.length > 2000 || !saved.pending.every(function (id) { return typeof id === 'string'; })) return false;
+    if (!saved.active) return true;
+    return typeof saved.event === 'string' && !!byId[saved.event] && Array.isArray(saved.stack) && saved.stack.length <= 256 &&
+      saved.stack.every(function (frame) { return frame && commands(frame.cmds, 0) && Number.isInteger(frame.i) && frame.i >= 0 && frame.i <= frame.cmds.length; }) &&
+      [null, 'say', 'choice', 'wait'].includes(saved.blocked) && Number.isFinite(saved.waitLeft) &&
+      typeof saved.text === 'string' && typeof saved.who === 'string' && Number.isFinite(saved.shown) &&
+      typeof saved.boxVisible === 'boolean' && typeof saved.portraitDefault === 'boolean' && (saved.portrait === null || typeof saved.portrait === 'boolean' ||
+        typeof saved.portrait === 'string' || saved.portrait && typeof saved.portrait === 'object') &&
+      (saved.blocked !== 'choice' || saved.choice && options(saved.choice.options, 0) && saved.choice.options.length > 0 &&
+        Number.isInteger(saved.choice.index) && saved.choice.index >= 0 && saved.choice.index < saved.choice.options.length) &&
+      (saved.input === null || saved.input && typeof saved.input === 'object');
+  }
+
+  function suspendRuntime() {
+    // 菜单清理不发 onChange，避免已写入的对白续播位置被空解释器覆盖。
+    vm.active = false; vm.event = null; vm.stack.length = 0; vm.blocked = null; vm.choice = null;
+    vm.clickAdvance = false; vm.flashA = 0; pending.length = 0; hideUI();
+    vm.text = ''; vm.who = ''; vm.shown = 0; vm.portrait = null; vm.portraitDefault = true; vm.inputSpec = null; vm.waitLeft = 0;
+  }
+
+  function restoreRuntime(saved, game) {
+    if (!validRuntime(saved)) return false;
+    suspendRuntime();
+    pending = saved.pending.filter(function (id) { return !!byId[id]; });
+    if (!saved.active) return true;
+    vm.active = true; vm.event = byId[saved.event];
+    vm.stack = saved.stack; vm.blocked = saved.blocked ? { kind: saved.blocked } : null; vm.waitLeft = saved.waitLeft;
+    vm.choice = saved.choice ? { options: saved.choice.options, index: saved.choice.index, clicked: false } : null;
+    game.state = 'story';
+    if (saved.boxVisible || saved.blocked === 'say' || saved.blocked === 'choice') {
+      showBox(saved.who, saved.text, saved.portraitDefault ? undefined : saved.portrait);
+      vm.shown = G.clamp(saved.shown, 0, vm.text.length); renderText();
+      if (vm.choice) { fillChoices(); if (saved.input) showInput(saved.input); }
+    }
+    return true;
+  }
+
   function load(save) {
     if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Fireflies) G.Fireflies.reset();
@@ -1061,12 +1140,14 @@
         }
       }
     }
+    if (G.Inventory && G.Inventory.restoreLayout) G.Inventory.restoreLayout(save && save.story && save.story.inventoryLayout, 'story');
     return { flags: flags, seen: seen, interactions: interactions };
   }
 
   function flush(save) {
     if (!save) return false;
     save.story = { flags: flags, seen: seen, interactions: interactions };
+    if (G.Inventory && G.Inventory.captureLayout) save.story.inventoryLayout = G.Inventory.captureLayout('story');
     return true;
   }
 
@@ -1080,6 +1161,7 @@
     interactions = Object.create(null);
     interactionRevision++;
     pending.length = 0;
+    if (G.Inventory && G.Inventory.restoreLayout) G.Inventory.restoreLayout([], 'story');
     anchorWarned = {};
     if (vm.active) finish(G.Game);
     if (onChange) onChange();
@@ -1118,9 +1200,15 @@
     /* setFlag / addFlag 也要走 onChange：手工地图上"按变量决定挡不挡路"的门，
        靠的就是这个回调重建障碍表。外部（调试、测试、道具系统）直接改变量时，
        如果这里不发通知，门的状态就要等到下一个事件播完才更新。 */
-    setFlag: function (k, v) { flags[k] = normalizeItemQuantity(k, v); if (onChange) onChange(); return flags[k]; },
+    setFlag: function (k, v) {
+      var before = flags[k]; flags[k] = normalizeItemQuantity(k, v);
+      if (G.Inventory && G.Inventory.quantityChanged) G.Inventory.quantityChanged(k, before, flags[k]);
+      if (onChange) onChange(); return flags[k];
+    },
     addFlag: function (k, n) {
+      var before = flags[k];
       flags[k] = normalizeItemQuantity(k, numOf(flags[k]) + numOf(n));
+      if (G.Inventory && G.Inventory.quantityChanged) G.Inventory.quantityChanged(k, before, flags[k]);
       if (onChange) onChange();
       return flags[k];
     },
@@ -1161,6 +1249,10 @@
     load: load,
     flush: flush,
     reset: reset,
+    captureRuntime: captureRuntime,
+    validRuntime: validRuntime,
+    restoreRuntime: restoreRuntime,
+    suspendRuntime: suspendRuntime,
 
     /* --- 错误 --- */
     errors: function () { return errors.slice(); },
@@ -1203,6 +1295,7 @@
       /* 2. 解释器（无头） */
       var keepEvents = events, keepById = byId, keepSeen = seen, keepFlags = flags, keepOnChange = onChange;
       var keepInteractions = interactions, keepRevision = interactionRevision;
+      var keepLayout = G.Inventory && G.Inventory.captureLayout ? G.Inventory.captureLayout('story') : null;
       events = []; byId = {}; seen = {}; flags = {}; interactions = Object.create(null); onChange = null;
 
       var stub = { state: 'playing', floor: 1, time: 0, world: null, player: null };
@@ -1252,6 +1345,7 @@
 
       events = keepEvents; byId = keepById; seen = keepSeen; flags = keepFlags; onChange = keepOnChange;
       interactions = keepInteractions; interactionRevision = keepRevision;
+      if (keepLayout && G.Inventory.restoreLayout) G.Inventory.restoreLayout(keepLayout, 'story');
       if (vm.active) finish(null);
 
       return { total: out.length, pass: countPass(out), cases: out };

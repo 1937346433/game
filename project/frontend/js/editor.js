@@ -271,6 +271,8 @@
     { type: 'prop', kind: 'urn', label: '陶罐', icon: '◒' }, { type: 'prop', kind: 'planter', label: '盆栽', icon: '♣' },
     { type: 'prop', kind: 'sack', label: '麻袋', icon: '◍' }, { type: 'prop', kind: 'books', label: '旧书堆', icon: '▤' },
     { type: 'prop', kind: 'rug', label: '旧地毯', icon: '▱' }, { type: 'prop', kind: 'banner', label: '挂毯', icon: '⚑' },
+    { type: 'prop', kind: 'tree', label: '老树', icon: '♠' }, { type: 'prop', kind: 'bush', label: '灌木', icon: '♣' },
+    { type: 'prop', kind: 'well', label: '石井', icon: '◎' }, { type: 'prop', kind: 'bench', label: '长椅', icon: '▱' },
     { type: 'spawn', label: '敌人', icon: '◈' }, { type: 'marker', label: '标记点', icon: '⌖' },
     { type: 'ui', kind: 'panel', label: 'UI 面板', icon: '▣' }, { type: 'ui', kind: 'text', label: 'UI 文本', icon: 'T' },
     { type: 'ui', kind: 'button', label: 'UI 按钮', icon: '▭' }

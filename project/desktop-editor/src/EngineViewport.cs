@@ -674,6 +674,10 @@ namespace AbyssCode
                 case "books": return Color.FromArgb(117, 83, 66);
                 case "rug": return Color.FromArgb(104, 65, 57);
                 case "banner": return Color.FromArgb(117, 72, 62);
+                case "tree": return Color.FromArgb(87, 112, 75);
+                case "bush": return Color.FromArgb(79, 110, 68);
+                case "well": return Color.FromArgb(143, 151, 133);
+                case "bench": return Color.FromArgb(129, 105, 70);
                 default: return Color.FromArgb(140, 114, 84);
             }
         }
@@ -725,6 +729,20 @@ namespace AbyssCode
                 float inset = Math.Max(2f, rect.Width * 0.16f);
                 switch (kind)
                 {
+                    case "tree":
+                    case "bush":
+                        g.FillEllipse(darkBrush, rect.Left + rect.Width * .10f, rect.Top + rect.Height * .15f, rect.Width * .80f, rect.Height * .75f);
+                        g.FillEllipse(brush, rect.Left + rect.Width * .25f, rect.Top + rect.Height * .10f, rect.Width * .50f, rect.Height * .55f);
+                        g.DrawEllipse(pen, rect.Left + rect.Width * .40f, rect.Top + rect.Height * .43f, rect.Width * .20f, rect.Height * .20f);
+                        break;
+                    case "well":
+                        g.FillEllipse(darkBrush, rect.Left + rect.Width * .17f, rect.Top + rect.Height * .17f, rect.Width * .66f, rect.Height * .66f);
+                        g.DrawEllipse(pen, rect.Left + rect.Width * .10f, rect.Top + rect.Height * .10f, rect.Width * .80f, rect.Height * .80f);
+                        break;
+                    case "bench":
+                        for (int plank = 1; plank <= 3; plank++)
+                            g.DrawLine(pen, rect.Left + 3, rect.Top + rect.Height * plank * .23f, rect.Right - 3, rect.Top + rect.Height * plank * .23f);
+                        break;
                     case "urn":
                     case "sack":
                         g.FillEllipse(darkBrush, rect.Left + rect.Width * .15f, rect.Top + rect.Height * .22f, rect.Width * .7f, rect.Height * .65f);

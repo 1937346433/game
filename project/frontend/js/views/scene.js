@@ -155,6 +155,277 @@
     return levels;
   }
 
+  // 室外自然地面复用地砖采样器；取消砖缝，只有固定的土粒与草色斑块。
+  var groundTextures = [];
+  function groundTexture(variant) {
+    if (groundTextures[variant]) return groundTextures[variant];
+    var pixels = new Uint8Array(32 * 32);
+    for (var y = 0; y < 32; y++) for (var x = 0; x < 32; x++) {
+      var grain = G.hash2(x, y, 1201 + variant * 13);
+      var patch = G.hash2(x >> 2, y >> 2, 1237 + variant * 17);
+      pixels[y * 32 + x] = Math.round(14 + patch * 6 + grain * 3);
+    }
+    var levels = [pixels];
+    for (var level = 0; level < 2; level++) {
+      var side = 32 >> level, half = side >> 1, previous = levels[level];
+      var next = new Uint8Array(half * half);
+      for (var py = 0; py < half; py++) for (var px = 0; px < half; px++) {
+        var at = py * 2 * side + px * 2;
+        next[py * half + px] = Math.round((previous[at] + previous[at + 1] + previous[at + side] + previous[at + side + 1]) / 4);
+      }
+      levels.push(next);
+    }
+    groundTextures[variant] = levels;
+    return levels;
+  }
+
+  // 草地只保留当前一张室外地图的派生数据；不写入地图、碰撞或存档。
+  // 1024 格 / 2048 簇的上限也约束编辑器大地图，超出的区域保留地表材质。
+  var grassCache = null, grassBuilds = 0, grassMeshes = [], grassMeshBytes = 0;
+  var grassPalette = new Float32Array(256 * 3), grassTriangles = 0, grassDrawn = 0, grassBudget = 1200;
+  var GRASS_CELLS = 1024, GRASS_TUFTS = 2048, GRASS_STRIDE = 8;
+  for (var gt = 0; gt < 16; gt++) for (var gc = 0; gc < 16; gc++) {
+    var mix = gc / 15, shade = .72 + gt * .035, gp = (gt * 16 + gc) * 3;
+    grassPalette[gp] = (88 - mix * 16) * shade / 128;
+    grassPalette[gp + 1] = (81 + mix * 17) * shade / 128;
+    grassPalette[gp + 2] = (64 + mix * 2) * shade / 128;
+  }
+
+  function grassCloud(x, y, step, seed) {
+    var gx = Math.floor(x / step), gy = Math.floor(y / step), u = x / step - gx, v = y / step - gy;
+    u *= u * (3 - 2 * u); v *= v * (3 - 2 * v);
+    return (G.hash2(gx, gy, seed) * (1 - u) + G.hash2(gx + 1, gy, seed) * u) * (1 - v) +
+      (G.hash2(gx, gy + 1, seed) * (1 - u) + G.hash2(gx + 1, gy + 1, seed) * u) * v;
+  }
+
+  function grassSurface(world, x, y) {
+    if (x < 0 || y < 0 || x >= world.W || y >= world.H || world.isWall(x, y)) return -1;
+    return world.terrainGrid[y * world.W + x];
+  }
+
+  // 最近的异类地面边界，包含对角格，拐角也有连续的稀疏过渡。
+  function grassEdge(world, x, y, wantGrass) {
+    var T = G.TILE, tx = Math.floor(x / T), ty = Math.floor(y / T), distance = T;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var s = grassSurface(world, tx + dx, ty + dy);
+      if ((s === 1) !== wantGrass) continue;
+      var x0 = (tx + dx) * T, y0 = (ty + dy) * T;
+      var ex = Math.max(x0 - x, 0, x - x0 - T), ey = Math.max(y0 - y, 0, y - y0 - T);
+      distance = Math.min(distance, Math.hypot(ex, ey));
+    }
+    return distance;
+  }
+
+  function grassBlocked(world, x, y) {
+    var T = G.TILE, props = world.props || [], blocks = world.blocks || [], markers = world.markers || {};
+    for (var b = 0; b < blocks.length; b++) {
+      var box = blocks[b];
+      if (x > box.x0 - 2 && x < box.x1 + 2 && y > box.y0 - 2 && y < box.y1 + 2) return true;
+    }
+    for (var i = 0; i < props.length; i++) {
+      var p = props[i], dx = x - p.x, dy = y - p.y;
+      if (p.kind === 'tree') {
+        if (Math.hypot(dx, dy) < Math.min(p.tw, p.th) * T * .27 + 3) return true;
+        continue;
+      }
+      var c = Math.cos(p.rot || 0), s = Math.sin(p.rot || 0);
+      if (Math.abs(dx * c + dy * s) < (p.tw || 1) * T * .5 + 3 &&
+          Math.abs(dy * c - dx * s) < (p.th || 1) * T * .5 + 3) return true;
+    }
+    for (var key in markers) {
+      var m = markers[key];
+      if (Math.hypot(x - m.x, y - m.y) < 18) return true;
+    }
+    var spawn = world.spawn, enter = world.enter;
+    return !!((spawn && Math.hypot(x - spawn.x, y - spawn.y) < 25) ||
+      (enter && Math.hypot(x - enter.x, y - enter.y) < 25));
+  }
+
+  function grassMaterial(world, tx, ty, seed) {
+    var levels = [], T = G.TILE, surface = grassSurface(world, tx, ty);
+    // 边界与根部每格收集一次；低频场每 8 单位采样，再合成 2 单位纹素。
+    // 避免首帧对每个纹素重复查九个地图格和全部道具。
+    var edges = [], roots = [], props = world.props || [];
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var other = grassSurface(world, tx + dx, ty + dy);
+      if ((other === 1) === (surface === 1)) continue;
+      edges.push([(tx + dx) * T, (ty + dy) * T, (tx + dx + 1) * T, (ty + dy + 1) * T]);
+    }
+    for (var pi = 0; pi < props.length; pi++) if (props[pi].kind === 'tree') {
+      var tree = props[pi], radius = Math.min(tree.tw, tree.th) * T * .28;
+      if (Math.abs(tree.x - (tx + .5) * T) < T + radius * 2 && Math.abs(tree.y - (ty + .5) * T) < T + radius * 2)
+        roots.push([tree.x, tree.y, radius]);
+    }
+    var field = new Float32Array(5 * 5 * 2);
+    for (var fy = 0; fy < 5; fy++) for (var fx = 0; fx < 5; fx++) {
+      var wx = tx * T + fx * T / 4, wy = ty * T + fy * T / 4, distance = T;
+      for (var e = 0; e < edges.length; e++) {
+        var rect = edges[e], ex = Math.max(rect[0] - wx, 0, wx - rect[2]), ey = Math.max(rect[1] - wy, 0, wy - rect[3]);
+        distance = Math.min(distance, Math.sqrt(ex * ex + ey * ey));
+      }
+      var noise = grassCloud(wx, wy, 24, seed + 83), coverage;
+      if (surface === 1) coverage = G.clamp((distance - 1 + (noise - .5) * 7) / 12, 0, 1) *
+        (.70 + grassCloud(wx, wy, 66, seed + 91) * .30);
+      else coverage = G.clamp((7 - distance) / 11, 0, .55) * (.55 + noise * .45);
+      for (var root = 0; root < roots.length; root++) {
+        var rr = roots[root], rx = wx - rr[0], ry = wy - rr[1];
+        coverage *= G.clamp((Math.sqrt(rx * rx + ry * ry) - rr[2] * .7) / (rr[2] + 6), .12, 1);
+      }
+      var f = (fy * 5 + fx) * 2;
+      field[f] = coverage;
+      field[f + 1] = (.90 + grassCloud(wx, wy, 72, seed + 61) * .17) * (.88 + noise * .18);
+    }
+    for (var level = 0; level < 3; level++) {
+      var side = 16 >> level, pixels = new Uint8Array(side * side);
+      if (!level) {
+        for (var iy = 0; iy < side; iy++) for (var ix = 0; ix < side; ix++) {
+          var x = (tx + (ix + .5) / side) * T, y = (ty + (iy + .5) / side) * T;
+          var u = ix * .25 + .125, v = iy * .25 + .125, cx = Math.floor(u), cy = Math.floor(v), a = (cy * 5 + cx) * 2;
+          u -= cx; v -= cy;
+          var coverage = (field[a] * (1 - u) + field[a + 2] * u) * (1 - v) + (field[a + 10] * (1 - u) + field[a + 12] * u) * v;
+          var shade = (field[a + 1] * (1 - u) + field[a + 3] * u) * (1 - v) + (field[a + 11] * (1 - u) + field[a + 13] * u) * v;
+          var grain = G.hash2(Math.floor(x / 2), Math.floor(y / 2), seed + 101);
+          shade += grain * .14;
+          var tone = G.clamp(Math.round((shade - .72) / .035), 0, 15);
+          pixels[iy * side + ix] = tone * 16 + Math.round(coverage * 15);
+        }
+      } else {
+        var prev = levels[level - 1], prevSide = side * 2;
+        for (var my = 0; my < side; my++) for (var mx = 0; mx < side; mx++) {
+          var at = my * 2 * prevSide + mx * 2, a = prev[at], b = prev[at + 1], c = prev[at + prevSide], d = prev[at + prevSide + 1];
+          pixels[my * side + mx] = Math.round(((a >> 4) + (b >> 4) + (c >> 4) + (d >> 4)) / 4) * 16 +
+            Math.round(((a & 15) + (b & 15) + (c & 15) + (d & 15)) / 4);
+        }
+      }
+      levels.push(pixels);
+    }
+    levels.palette = grassPalette; return levels;
+  }
+
+  function buildGrass(world) {
+    var started = Date.now();
+    var cells = Math.min(world.W * world.H, GRASS_CELLS), seed = world.seed || world.floor * 77;
+    var cache = { world: world, terrain: world.terrainGrid, props: world.props, cells: cells,
+      materials: new Array(cells), zones: new Uint8Array(cells), counts: new Uint8Array(cells), bytes: grassPalette.byteLength, materialCount: 0 };
+    var records = [];
+    for (var index = 0; index < cells; index++) {
+      var tx = index % world.W, ty = Math.floor(index / world.W), s = grassSurface(world, tx, ty);
+      if (s <= 0) continue;
+      // 最多 384 份 16/8/4 材质；覆盖整个正式庭院，大地图超额格复用基础材质。
+      if (cache.materialCount < 384) { cache.materials[index] = grassMaterial(world, tx, ty, seed); cache.bytes += 336; cache.materialCount++; }
+      if (s !== 1) continue;
+      var cloud = grassCloud((tx + .5) * G.TILE, (ty + .5) * G.TILE, 80, seed + 13);
+      if (world.isWall(tx - 1, ty) || world.isWall(tx + 1, ty) || world.isWall(tx, ty - 1) || world.isWall(tx, ty + 1)) cloud += .10;
+      var zone = cloud < .36 ? 1 : cloud > .61 ? 3 : 2;
+      cache.zones[index] = zone;
+      var pick = G.hash2(tx, ty, seed + 37), count = zone === 1 ? (pick > .35 ? 1 : 0) :
+        zone === 3 ? 3 + Math.floor(pick * 3) : 1 + Math.floor(pick * 3);
+      for (var n = 0; n < count && records.length < GRASS_TUFTS; n++) {
+        var salt = seed + n * 67, cell = (n * 5 + Math.floor(pick * 6)) % 6;
+        var x = tx * G.TILE + 3 + (cell % 3 + G.hash2(tx, ty, salt + 3) * .8) * 8.9;
+        var y = ty * G.TILE + 3 + (Math.floor(cell / 3) + G.hash2(tx, ty, salt + 7) * .8) * 13;
+        var distance = grassEdge(world, x, y, false);
+        if (distance < 2 || grassBlocked(world, x, y)) continue;
+        var heightPick = G.hash2(tx, ty, salt + 11), height = heightPick < .65 ? 2 + heightPick / .65 * 2 :
+          heightPick < .95 ? 4 + (heightPick - .65) / .30 * 3 : 7 + (heightPick - .95) / .05 * 3;
+        height = 2 + (height - 2) * G.clamp(distance / 12, 0, 1);
+        records.push([x, y, height, 1.6 + G.hash2(tx, ty, salt + 19) * 1.3,
+          G.hash2(tx, ty, salt + 23) * Math.PI * 2, .95 + G.hash2(tx, ty, salt + 29) * .16,
+          G.hash2(tx, ty, salt + 31), Math.min(5, Math.floor(G.hash2(tx, ty, salt + 41) * 6))]);
+        cache.counts[index]++;
+      }
+    }
+    // 稳定优先级让降档在整片草地均匀抽稀；不依赖瓦片遍历方向。
+    records.sort(function (a, b) { return a[6] - b[6]; });
+    cache.tufts = new Float32Array(records.length * GRASS_STRIDE);
+    for (var r = 0; r < records.length; r++) cache.tufts.set(records[r], r * GRASS_STRIDE);
+    cache.weights = new Float32Array(records.length);
+    cache.bytes += cache.zones.byteLength + cache.counts.byteLength + cache.tufts.byteLength + cache.weights.byteLength;
+    cache.buildMs = Date.now() - started;
+    grassBuilds++; grassCache = cache; return cache;
+  }
+
+  function grassMesh(variant, detailed) {
+    var key = variant * 2 + (detailed ? 1 : 0);
+    if (grassMeshes[key]) return grassMeshes[key];
+    var vertices = [];
+    function triangle(a, b, c) {
+      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, length = Math.hypot(nx, ny, nz);
+      vertices.push(nx / length, ny / length, nz / length, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      vertices.push(-nx / length, -ny / length, -nz / length, c[0], c[1], c[2], b[0], b[1], b[2], a[0], a[1], a[2]);
+    }
+    for (var blade = 0; blade < 3; blade++) {
+      var angle = blade * 2.4 + variant * .37, c = Math.cos(angle), s = Math.sin(angle);
+      var height = blade ? .62 + G.hash2(blade, variant, 1371) * .27 : 1;
+      var left = [-s * .32, c * .32, 0], right = [s * .32, -c * .32, 0];
+      var tip = [c * .83, s * .83, height], mid = [c * .19 - s * .26, s * .19 + c * .26, height * .62];
+      if (detailed) { triangle(left, right, mid); triangle(right, tip, mid); }
+      else triangle(left, right, tip);
+    }
+    var mesh = new Float32Array(vertices); grassMeshes[key] = mesh; grassMeshBytes += mesh.byteLength; return mesh;
+  }
+
+  function drawGrass(world, ty0, ty1) {
+    grassTriangles = grassDrawn = 0;
+    if (!grassCache || grassCache.world !== world || !P.tri) return;
+    var level = P.qualityLevel ? P.qualityLevel() : 2;
+    grassBudget = [360, 720, 1200][level];
+    var cam = P.camera(), range = [220, 270, 320][level], cache = grassCache, data = cache.tufts, cost = 0;
+    for (var i = 0, tuft = 0; i < data.length; i += GRASS_STRIDE, tuft++) {
+      var x = data[i], y = data[i + 1], tx = Math.floor(x / G.TILE), ty = Math.floor(y / G.TILE);
+      cache.weights[tuft] = 0;
+      if (ty < ty0 || ty > ty1 || tx < bandX0[ty] || tx > bandX1[ty]) continue;
+      var dx = x - cam.x, dy = y - cam.y, d2 = dx * dx + dy * dy;
+      if (d2 >= range * range) continue;
+      var fade = G.clamp((range - Math.sqrt(d2)) / 70, 0, 1);
+      cache.weights[tuft] = fade;
+      if (fade > 0) cost += level === 2 && d2 < 10000 && data[i + 2] >= 4 ? 12 : 6;
+    }
+    // 上限留给异常密集机位；正常密度以较小工作预算取样，优先保留底色层次。
+    var retention = Math.min(1.12, [240, 420, 660][level] / Math.max(1, cost));
+    for (var at = 0, id = 0; at < data.length; at += GRASS_STRIDE, id++) {
+      var factor = cache.weights[id] * G.clamp((retention - data[at + 6]) / .12, 0, 1);
+      if (factor < .025) continue;
+      var px = data[at], py = data[at + 1], ddx = px - cam.x, ddy = py - cam.y;
+      var mesh = grassMesh(data[at + 7], level === 2 && ddx * ddx + ddy * ddy < 10000 && data[at + 2] >= 4), tris = mesh.length / 12;
+      if (grassTriangles + tris > grassBudget) break;
+      var height = data[at + 2] * factor, width = data[at + 3], c = Math.cos(data[at + 4]), s = Math.sin(data[at + 4]);
+      var tone = data[at + 5], dry = data[at + 7] === 5;
+      for (var m = 0; m < mesh.length; m += 12) {
+        var nx = mesh[m] / width, ny = mesh[m + 1] / width, nz = mesh[m + 2] / height, length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        var back = (m / 12) % 2 ? .87 : 1;
+        P.tri((nx * c - ny * s) / length, (nx * s + ny * c) / length, nz / length,
+          (dry ? 100 : 82) * tone * back, (dry ? 111 : 119) * tone * back, (dry ? 70 : 72) * tone * back,
+          px + (mesh[m + 3] * c - mesh[m + 4] * s) * width, py + (mesh[m + 3] * s + mesh[m + 4] * c) * width, .54 + mesh[m + 5] * height,
+          px + (mesh[m + 6] * c - mesh[m + 7] * s) * width, py + (mesh[m + 6] * s + mesh[m + 7] * c) * width, .54 + mesh[m + 8] * height,
+          px + (mesh[m + 9] * c - mesh[m + 10] * s) * width, py + (mesh[m + 9] * s + mesh[m + 10] * c) * width, .54 + mesh[m + 11] * height);
+      }
+      grassTriangles += tris; grassDrawn++;
+    }
+  }
+
+  function outdoorGround(world, tx, ty, surface, seed) {
+    var T = G.TILE, x = tx * T, y = ty * T;
+    var patch = G.hash2(tx >> 1, ty >> 1, seed + 181), grain = G.hash2(tx, ty, seed + 193);
+    var green = surface === 1;
+    var r = green ? 65 + patch * 18 : 91 + patch * 18;
+    var g = green ? 91 + patch * 19 : 83 + patch * 15;
+    var b = green ? 62 + patch * 13 : 65 + patch * 13;
+    var texture = groundTexture(Math.min(7, Math.floor(grain * 8)));
+    var terrain = grassCache && grassCache.world === world && grassCache.materials[ty * world.W + tx];
+    if (P.stoneTile) P.stoneTile(x, y, T, terrain ? 128 : r, terrain ? 128 : g, terrain ? 128 : b, texture, terrain);
+    else P.flatQuad(x, y, x + T, y + T, .5, r, g, b);
+    if (surface === 3) {
+      // 积水只是一层很浅的水面；轮廓不填满瓦片，仍可走过。
+      P.face(0, 0, 1, 73, 104, 111,
+        x + 3, y + 7, .76, x + 24, y + 2, .76, x + 29, y + 25, .76, x + 9, y + 29, .76);
+      P.face(0, 0, 1, 114, 143, 145,
+        x + 8, y + 9, .78, x + 22, y + 6, .78, x + 24, y + 7, .78, x + 10, y + 10, .78);
+    }
+  }
+
   // 墙面笔触和藤叶都落在真实表面，和墙一起受光、遮挡及淡出。
   function wallPatch(nx, ny, ax, ay, bx, by, u0, u1, z0, z1, r, g, b, offset) {
     var dx = bx - ax, dy = by - ay, ox = nx * offset, oy = ny * offset;
@@ -276,6 +547,9 @@
     var T = G.TILE;
     var seed = world.floor * 77;
     P.torch.reset();
+    if (world.outdoors && world.terrainGrid && (!grassCache || grassCache.world !== world ||
+        grassCache.terrain !== world.terrainGrid || grassCache.props !== world.props)) buildGrass(world);
+    grassTriangles = grassDrawn = 0;
 
     /* 本帧的遍历范围 = 可见梯形，不是"地图有多大"。
        收紧之后画面逐像素不变：只是不再构造看不见的东西。 */
@@ -311,6 +585,8 @@
     for (ty = ty0; ty <= ty1; ty++) {
       for (tx = bandX0[ty]; tx <= bandX1[ty]; tx++) {
         if (world.isWall(tx, ty)) continue;
+        var surface = world.outdoors && world.terrainGrid && world.terrainGrid[ty * world.W + tx];
+        if (surface) { outdoorGround(world, tx, ty, surface, seed); continue; }
         var block = G.hash2(tx >> 2, ty >> 2, seed + 5);
         var tile = G.hash2(tx, ty, seed + 7);
         /* 色相每格一个，不逐小砖换：小砖是同一块石板上的切面。 */
@@ -338,6 +614,8 @@
         else if (tile > .52 && world.isWall(tx, ty - 1)) mossPatch(x + T * .62, y + 3, 5 + tone * 5, tile);
       }
     }
+
+    if (world.outdoors && world.terrainGrid) drawGrass(world, ty0, ty1);
 
     // ---- 地面装饰（苔藓 / 裂纹）----
     var cam2 = P.camera();
@@ -500,6 +778,21 @@
     init: function (prim) { P = prim; },
     ready: function () { return !!P; },
     wallMaterialStats: function () { return { variants: wallTextures.filter(Boolean).length, bytes: wallTextureBytes, budget: 393120 }; },
+    grassStats: function () {
+      var textureBytes = groundTextures.reduce(function (sum, levels) {
+        return sum + levels.reduce(function (bytes, pixels) { return bytes + pixels.byteLength; }, 0);
+      }, 0);
+      return { triangles: grassTriangles, triangleBudget: grassBudget, drawn: grassDrawn, variants: 6,
+        tufts: grassCache ? grassCache.tufts.length / GRASS_STRIDE : 0, builds: grassBuilds, buildMs: grassCache ? grassCache.buildMs : 0,
+        bytes: (grassCache ? grassCache.bytes : grassPalette.byteLength) + grassMeshBytes + textureBytes,
+        byteBudget: 262144, cachedWorlds: grassCache ? 1 : 0 };
+    },
+    grassDistribution: function () {
+      if (!grassCache) return null;
+      return { width: grassCache.world.W, height: grassCache.world.H, stride: GRASS_STRIDE,
+        tufts: Array.from(grassCache.tufts), zones: Array.from(grassCache.zones), counts: Array.from(grassCache.counts) };
+    },
+    invalidateGrass: function () { grassCache = null; },
     drawWorld: drawWorld,
     drawFadedWalls: drawFadedWalls,
     drawPortal: drawPortal,

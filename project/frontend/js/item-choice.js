@@ -198,6 +198,19 @@
     root.addEventListener('keyup', function (event) { if (pending) event.stopPropagation(); });
   }
   G.ItemChoice = { init: init, open: open, cancel: cancel, dismiss: dismiss, choose: choose, confirm: confirm,
+    capture: function () {
+      return pending && pending.spec.eventId ? { eventId: pending.spec.eventId, selected: selected } : null;
+    },
+    restore: function (game, saved) {
+      var event = saved && G.Story.find(saved.eventId);
+      if (!event || !Array.isArray(event.itemChoices) || !G.Story.test(event.cond) ||
+          event.once !== false && G.Story.hasSeen(event.id) || event.map && event.map !== game.world.mapId) return false;
+      var at = event.at && G.Story.anchor(event.at, game.world);
+      if (event.at && (!at || Math.hypot(at.x - game.player.x, at.y - game.player.y) > (event.radius || 62) + 1)) return false;
+      if (!G.Story.start(event, game)) return false;
+      if (saved.selected) choose(saved.selected);
+      return true;
+    },
     isOpen: function () { return !!pending; },
     update: function () {
       if (pending && !valid()) { var game = pending.game; dismiss(); game.toast('交互条件已变化，未使用道具。请重新交互。'); }

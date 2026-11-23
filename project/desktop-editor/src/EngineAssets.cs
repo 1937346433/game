@@ -200,6 +200,10 @@ namespace AbyssCode
                 case "books": return "旧书堆";
                 case "rug": return "旧地毯";
                 case "banner": return "挂毯";
+                case "tree": return "老树";
+                case "bush": return "灌木";
+                case "well": return "石井";
+                case "bench": return "长椅";
                 default: return kind;
             }
         }

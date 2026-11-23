@@ -35,6 +35,66 @@
     return d;
   };
 
+  // Sword animation and gameplay share seconds, aim and blade endpoints.
+  // Runtime contacts/buffer are deliberately transient (not part of a save).
+  var attackStates = new WeakMap();
+  var attackConfig = Object.freeze({ duration: .33, windup: .07, activeEnd: .17,
+    settle: .23, buffer: .11, hitPause: .024, range: 62, padding: 4,
+    arc: 1.15, damage: 19, cd: .33, critChance: .18, critMul: 1.9, knockback: 130 });
+  // time, hand x/y/z, blade yaw/pitch, torso twist
+  var swordKeys = [[0,1,-10,14,-.65,.35,0], [.07,4,-10.5,19.5,-1.15,-.26,-.13],
+    [.17,5.8,-5.8,17.8,1.15,.18,.16], [.23,4.4,-6,16.5,1.28,.28,.11],
+    [.33,1,-10,14,-.65,.35,0]];
+  function attackSmooth(t) { t = G.clamp(t,0,1); return t*t*(3-2*t); }
+  G.PlayerAttack = {
+    config: attackConfig,
+    state: function (p, world) {
+      var s = attackStates.get(p);
+      if (!s || s.world !== world) {
+        s = {world:world,active:false,time:0,previous:0,aim:0,buffer:0,pause:0,
+          contacts:[],confirmed:false,serial:0};
+        attackStates.set(p,s);
+        p.attacking = 0; p.swing = 0;
+      }
+      return s;
+    },
+    peek: function (p) { return attackStates.get(p); },
+    clearBuffer: function (p) { var s = p && attackStates.get(p); if (s) s.buffer = 0; },
+    reset: function (p) { if (!p) return; attackStates.delete(p); p.attacking = 0; p.swing = 0; },
+    elapsed: function (p) {
+      var s = attackStates.get(p);
+      return s && s.active ? s.time : G.clamp(attackConfig.duration - (p.attacking || 0),0,attackConfig.duration);
+    },
+    movement: function (time) {
+      var load = time < attackConfig.windup ? attackSmooth(time/attackConfig.windup) :
+        time <= attackConfig.activeEnd ? 1 : 1-attackSmooth((time-attackConfig.activeEnd)/(attackConfig.duration-attackConfig.activeEnd));
+      return 1-.42*load;
+    },
+    pose: function (p, out, time, x, y, z) {
+      var s = attackStates.get(p), t = time === undefined ? this.elapsed(p) : time;
+      var a = swordKeys[0], b = swordKeys[1];
+      for (var i=1;i<swordKeys.length;i++) { b=swordKeys[i]; a=swordKeys[i-1]; if(t<=b[0])break; }
+      var u=attackSmooth((t-a[0])/(b[0]-a[0]));
+      var facing = Number.isFinite(p.facing) ? p.facing : Math.atan2(p.dirY||0,p.dirX===undefined?1:p.dirX);
+      var aim = s && s.active ? s.aim : facing;
+      var release=attackSmooth((t-attackConfig.activeEnd)/(attackConfig.duration-attackConfig.activeEnd));
+      aim += G.angleDiff(aim,facing)*release;
+      var c=Math.cos(aim), sn=Math.sin(aim), hx=G.lerp(a[1],b[1],u), hy=G.lerp(a[2],b[2],u);
+      out.yaw=aim; out.swing=G.lerp(a[4],b[4],u); out.pitch=G.lerp(a[5],b[5],u);
+      out.body=G.lerp(a[6],b[6],u); out.angle=aim+out.swing;
+      out.weight=attackSmooth(t/.035)*(1-attackSmooth((t-attackConfig.settle)/(attackConfig.duration-attackConfig.settle)));
+      out.phase=t<attackConfig.windup?'windup':t<attackConfig.activeEnd?'strike':t<attackConfig.duration?'recover':'idle';
+      out.x=(x===undefined?p.x:x)+hx*c-hy*sn;
+      out.y=(y===undefined?p.y:y)+hx*sn+hy*c;
+      out.z=(z===undefined?(p.z||0):z)+G.lerp(a[3],b[3],u);
+      var ca=Math.cos(out.angle),sa=Math.sin(out.angle),cp=Math.cos(out.pitch),sp=Math.sin(out.pitch);
+      // Hand -> weapon offset [2,0,-.1], then blade [4.8..25] in the mesh.
+      out.baseX=out.x+6.8*ca*cp-.1*ca*sp; out.baseY=out.y+6.8*sa*cp-.1*sa*sp; out.baseZ=out.z-6.8*sp-.1*cp;
+      out.tipX=out.x+27*ca*cp-.1*ca*sp; out.tipY=out.y+27*sa*cp-.1*sa*sp; out.tipZ=out.z-27*sp-.1*cp;
+      return out;
+    }
+  };
+
   // 随身光源只允许出现在玩家可达的一侧；精确线段检测不会跳过薄门板。
   // out 由调用方复用；padding 给有体积的小火球留出安全间隙。
   G.clampLightOffset = function (world, player, dx, dy, out, padding) {
@@ -165,6 +225,7 @@
   var held = Object.create(null);
   var fresh = Object.create(null);
   var physical = Object.create(null);
+  var inputEpoch = 0;
 
   G.Input = {
     init: function () {
@@ -186,6 +247,7 @@
       });
 
       window.addEventListener('blur', function () {
+        inputEpoch++;
         held = Object.create(null);
         fresh = Object.create(null);
         physical = Object.create(null);
@@ -193,12 +255,13 @@
     },
     down: function (a) { return !!held[a]; },
     pressed: function (a) { return !!fresh[a]; },
+    epoch: function () { return inputEpoch; },
     /* 消费一次按下：只清掉"本帧新按下"的边沿。
        held 保持不动 —— 否则键盘自动重复（keydown repeat）会把它重新点亮，
        变成按住不放就连续触发。剧情层用它防止同一次按键被两处逻辑各吃一遍。 */
     consume: function (a) { fresh[a] = false; },
     endFrame: function () { fresh = Object.create(null); },
-    clear: function () { held = Object.create(null); fresh = Object.create(null); physical = Object.create(null); },
+    clear: function () { inputEpoch++; held = Object.create(null); fresh = Object.create(null); physical = Object.create(null); },
     axis: function () {
       return {
         x: (held.right ? 1 : 0) - (held.left ? 1 : 0),
@@ -356,7 +419,7 @@
     reset: function (options) {
       parts.length = 0; floats.length = 0;
       if (G.FootDust) G.FootDust.reset();
-      // 场景粒子清理可保留随身计时效果；新局、读档与显式重置仍全部清除。
+      // 场景粒子清理可保留随身计时效果；读档先清理，再由续玩快照还原剩余寿命。
       if (!(options && options.keepPlayerEffects)) {
         if (G.Fireflies) G.Fireflies.reset();
         if (G.BottledFlame) G.BottledFlame.reset();
@@ -467,8 +530,9 @@
     defaults: function () {
       return {
         best: 0, coins: 0, runs: 0, volume: 0.55, difficulty: 'normal',
-        // 剧情进度：跨局保留。地牢每局重来，故事不会重来。
-        story: { flags: {}, seen: {}, interactions: {} }
+        story: { flags: {}, seen: {}, interactions: {} },
+        // 两种玩法各有一个续玩位置；旧存档没有快照时仍保留原有剧情与设置。
+        sessions: { story: null, endless: null }, resumeSlot: null
       };
     },
 

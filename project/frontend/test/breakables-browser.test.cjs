@@ -99,7 +99,9 @@ async function main() {
 
     await defineAndStart('barrel.browser.attack');
     await evaluate('G.Game.player.facing=0;G.Audio.play=name=>{(window.barrelSounds||(window.barrelSounds=[])).push(name)}');
-    await key('Space', true); await step(); await key('Space', false); await step();
+    await key('Space', true); await step(); await key('Space', false);
+    assert.equal(await evaluate('G.Game.world.props[0].broken'), false, 'windup does not break props');
+    for(let i=0;i<14&&!await evaluate('G.Game.world.props[0].broken');i++)await step();
     assert.equal(await evaluate('G.Game.world.props[0].broken'), true, 'a real attack input breaks the barrel');
     assert.equal(await evaluate('G.Game.world.blocks.length'), 0, 'the broken barrel no longer blocks movement');
     assert.equal(await evaluate('G.Breakables.stats().shards'), 10, 'breakage creates the bounded wood and hoop debris');
@@ -117,7 +119,7 @@ async function main() {
 
     await defineAndStart('barrel.browser.wall', true);
     await evaluate('G.Game.player.facing=0;G.Audio.play=name=>{(window.barrelSounds||(window.barrelSounds=[])).push(name)}');
-    await key('Space', true); await step(); await key('Space', false); await step();
+    await key('Space', true); await step(); await key('Space', false); await step(14);
     assert.equal(await evaluate('G.Game.world.props[0].broken'), false, 'a wall protects a barrel from attacks');
     assert.equal(await evaluate('G.Game.pickups.length'), 0);
 

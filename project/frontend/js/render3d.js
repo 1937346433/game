@@ -697,7 +697,7 @@
   /* 水平石板专用扫描：每格只采样四次光照，纹理按世界位置取样。
      不把 32×32 纹素变成三角形；光照双线性插值，材质仍为最近邻像素。
      深度和普通图元相同，家具、苔痕、接触影均继续使用原深度关系。 */
-  function stoneTile(x, y, size, cr, cg, cb, levels) {
+  function stoneTile(x, y, size, cr, cg, cb, levels, terrain) {
     if (!ready || !levels || Math.abs(rY) > .000001 || rX <= 0 || eyeZ <= .5) {
       flatQuad(x, y, x + size, y + size, .5, cr, cg, cb); return;
     }
@@ -742,11 +742,24 @@
       var mip = step > size / 10 ? 2 : step > size / 22 ? 1 : 0;
       var side = 32 >> mip, texture = levels[mip], texScale = side / size;
       var ty = Math.min(side - 1, Math.floor((worldY - y) * texScale)) * side;
+      // 自然地面的色斑、边缘与细纹理预合成为 16/8/4 索引，复用同一调色板。
+      // 着色仍来自四角的真实光照；普通石板不进入此分支。
+      var tintSide = 16 >> mip, tintRow = Math.min(tintSide - 1, Math.floor((worldY - y) / size * tintSide)) * tintSide;
+      var tintMap = terrain && terrain[mip], palette = terrain && terrain.palette;
       var u = (origin + left * step - x) / size, v = (worldY - y) / size, du = step / size;
       var lr = r00 + (r01 - r00) * v, lg = g00 + (g01 - g00) * v, lb = b00 + (b01 - b00) * v;
       var dr = r10 + (r11 - r10) * v - lr, dg = g10 + (g11 - g10) * v - lg, db = b10 + (b11 - b10) * v - lb;
       var r = lr + dr * u, g = lg + dg * u, b = lb + db * u;
       dr *= du; dg *= du; db *= du;
+      if (tintMap) {
+        for (var px = left, dest = py * SW + left; px <= right; px++, dest++, u += du, r += dr, g += dg, b += db) {
+          if (depth <= zBuf[dest]) continue;
+          var tint = tintMap[tintRow + Math.min(tintSide - 1, Math.max(0, (u * tintSide) | 0))] * 3;
+          pxBuf[dest] = pack(q4(r * palette[tint]), q4(g * palette[tint + 1]), q4(b * palette[tint + 2]));
+          zBuf[dest] = depth;
+        }
+        continue;
+      }
       for (var sx = left, idx = py * SW + left; sx <= right; sx++, idx++, u += du, r += dr, g += dg, b += db) {
         if (depth <= zBuf[idx]) continue;
         var tx = Math.min(side - 1, Math.max(0, (u * side) | 0));
@@ -1126,6 +1139,7 @@
      emitters 用它扫全图给光照烘焙（光是照到视野外的，不能只看可见范围）。
      两处各写一遍哈希盐和一串魔数的话，迟早会漂成"看得见火把，脚下却没有光"。 */
   function torchSpot(world, tx, ty, seed) {
+    if (world.outdoors) return null; // 庭院使用门廊灯与天光，不自动沿围墙挂室内火把。
     if (world.isWall(tx, ty + 1)) return null;   // 下方是墙：这支火把挂不出去
     if (G.hash2(tx, ty, seed + 97) <= 0.89) return null;
     return {
@@ -1497,6 +1511,10 @@
     rubble: { fw: 0.70, fd: 0.70, h: 10, r: 118, g: 130, b: 117, top: 1.08 },
     urn:    { fw: 0.56, fd: 0.56, h: 22, r: 151, g: 106, b: 77, top: 1.06, decorative: true },
     planter:{ fw: 0.72, fd: 0.72, h: 32, r: 152, g: 104, b: 72, top: 1.06, decorative: true, occluderHeight: .43 },
+    tree:   { fw: 0.92, fd: 0.88, h: 68, r: 87, g: 112, b: 75, top: 1.08, decorative: true },
+    bush:   { fw: 0.88, fd: 0.82, h: 16, r: 79, g: 110, b: 68, top: 1.08, decorative: true },
+    well:   { fw: 0.88, fd: 0.88, h: 23, r: 143, g: 151, b: 133, top: 1.08 },
+    bench:  { fw: 0.94, fd: 0.86, h: 25, r: 129, g: 105, b: 70, top: 1.10 },
     sack:   { fw: 0.66, fd: 0.56, h: 15, r: 151, g: 135, b: 98, top: 1.04, decorative: true },
     books:  { fw: 0.68, fd: 0.52, h: 7, r: 117, g: 83, b: 66, top: 1.04, decorative: true },
     rug:    { fw: 0.96, fd: 0.96, h: 1, r: 104, g: 65, b: 57, top: 1, decorative: true, flat: true },
@@ -1515,7 +1533,8 @@
     if (height <= 1) return null;
     return { x: p.x, y: p.y, hw: (p.tw || 1) * T * k.fw * .5,
       hh: (p.th || 1) * T * k.fd * .5, c: Math.cos(p.rot || 0), s: Math.sin(p.rot || 0),
-      bottom: p.kind === 'desk' ? height * .7 : 0, top: p.kind === 'desk' ? height + 3 : height,
+      bottom: p.kind === 'tree' ? height * .46 : p.kind === 'desk' ? height * .7 : 0,
+      top: p.kind === 'desk' ? height + 3 : height,
       owner: p };
   }
 
@@ -1725,6 +1744,9 @@
     if (G.BottledFlame && G.Views && G.Views.effects && G.Views.effects.ready()) {
       G.Views.effects.drawBottledFlame(G.BottledFlame.items(game));
     }
+    if (G.Views && G.Views.effects && G.Views.effects.ready() && G.Views.effects.drawOutdoorWeather) {
+      G.Views.effects.drawOutdoorWeather(game, dt);
+    }
 
     present(game);
 
@@ -1886,6 +1908,7 @@
     planeYSpan: planeYSpan,
     rowXSpan: rowXSpan,
     rowSpan: function () { return { lo: rowSpan.lo, hi: rowSpan.hi }; },
+    qualityLevel: function () { return qualityIndex; },
     torchSpot: torchSpot,
     /* 掩体透视只读端口：视图层据此把正在淡出的墙/道具从主 pass 跳过，
        回绘通道再由渲染器统一设 _coverAlpha。 */

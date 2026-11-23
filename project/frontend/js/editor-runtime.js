@@ -10,6 +10,8 @@
   var targets = ['hud-health', 'hud-location', 'hud-hint'];
   var menuButtons = ['btn-story', 'btn-start', 'btn-settings'];
   var adapter = G.EditorRuntime = {
+    isPreview: preview,
+    canResume: function () { return !preview && (!published || ready); },
     isEditing: function () { return preview && !playing; },
     onMapLoaded: function (id) {
       if (!project) return;
@@ -208,6 +210,7 @@
           project.scenes.forEach(function (s) { G.Map.replace(s.id, M.compileScene(s)); });
           applyMenu(project.menu);
           G.Map.config({ entry: project.entry }); G.Game.syncStoryButton();
+          ready = true;
         } else throw new Error('尚未发布工程，请先在编辑器点击“同步到游戏”');
       }
     } catch (error) {

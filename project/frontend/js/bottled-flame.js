@@ -54,6 +54,12 @@
   function remaining(game) { return items(game).length ? Math.max(0, DURATION - age) : 0; }
   G.BottledFlame = {
     start: start, canUse: canUse, update: update, reset: reset, items: items, remaining: remaining, follow: FOLLOW,
+    restore: function (game, remaining) {
+      reset();
+      if (!valid(game) || !Number.isFinite(remaining) || remaining <= 0 || remaining > DURATION) return;
+      session = game; world = game.world; grid = world.grid; player = game.player; age = DURATION - remaining;
+      list.push(orb); position(0, true);
+    },
     stats: function (game) {
       return { active: items(game).length, remaining: remaining(game), duration: DURATION, fade: FADE,
         offsetX: OFFSET_X, offsetY: OFFSET_Y, height: HEIGHT, lightRadius: LIGHT_RADIUS, maxIntensity: INTENSITY, follow: FOLLOW };

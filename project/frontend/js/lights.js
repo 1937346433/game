@@ -546,13 +546,24 @@
      seed + floor + 尺寸 合起来唯一确定一张程序化地图，而手工地图每次 build
      都是新对象，身份这一关就会先判出来。 */
   function stamp(world) {
-    var value = world.seed + ':' + world.floor + ':' + world.W + 'x' + world.H + ':' + (world.lightingRevision || 0);
+    var value = world.seed + ':' + world.floor + ':' + world.W + 'x' + world.H + ':' + (world.lightingRevision || 0) + ':' + !!world.outdoors;
     var props = world.props || [];
     for (var i = 0; i < props.length; i++) {
       var p = props[i];
       value += '|' + [p.kind, p.x, p.y, p.rot, p.tw, p.th, p.h, p.solidNow, p.lit].join(',');
     }
     return value;
+  }
+
+  function applyEnvironment(world) {
+    var mul = (world && world.light !== null && world.light !== undefined) ? world.light : 1;
+    // 阴天的庭院有广域漫射天光；室内继续使用原来的低照度与灯光探索规则。
+    var sky = world && world.outdoors, ambient = sky ? .32 : AMB;
+    api.ambR = ambient * mul * (sky ? .90 : AMB_R);
+    api.ambG = ambient * mul * (sky ? 1.02 : AMB_G);
+    api.ambB = ambient * mul * (sky ? 1.10 : AMB_B);
+    api.dirK = sky ? .11 : DIR;
+    api.dirR = sky ? .90 : DIR_R; api.dirG = DIR_G; api.dirB = sky ? 1.08 : DIR_B;
   }
 
   function frame(game, camX, camY) {
@@ -569,11 +580,7 @@
     api.enabled = true;      // 只在关卡里为 true；菜单场景走渲染器里那条旧的假光
     curWorld = world;
 
-    var mul = (world.light === null || world.light === undefined) ? 1 : world.light;
-    api.ambR = AMB * mul * AMB_R;
-    api.ambG = AMB * mul * AMB_G;
-    api.ambB = AMB * mul * AMB_B;
-    api.dirK = DIR; api.dirR = DIR_R; api.dirG = DIR_G; api.dirB = DIR_B;
+    applyEnvironment(world);
 
     var time = game.time || 0;
     var i, L, dx, dy;
@@ -596,7 +603,7 @@
     // 无灯处的微光底线跟随玩家脚下；实际灯光在自己的范围内解除黑暗。
     // 有世界但没有玩家时保留场景预览，清除旧的调试投影灯。
     var player = game.player;
-    gloomOn = !!player && isFinite(player.x) && isFinite(player.y);
+    gloomOn = !world.outdoors && !!player && isFinite(player.x) && isFinite(player.y);
     if (gloomOn) { gloomX = player.x; gloomY = player.y; }
     playerLampX = playerLampY = playerLampZ = playerLampR = 0;
 
@@ -741,11 +748,7 @@
         addBlocker(bb.x, bb.y, bb.r, bb.top, bb.owner, bb.max, bb.bottom);
       }
     }
-    var mul = (world && world.light !== null && world.light !== undefined) ? world.light : 1;
-    api.ambR = AMB * mul * AMB_R;
-    api.ambG = AMB * mul * AMB_G;
-    api.ambB = AMB * mul * AMB_B;
-    api.dirK = DIR; api.dirR = DIR_R; api.dirG = DIR_G; api.dirB = DIR_B;
+    applyEnvironment(world);
     activeN = 0;
     var n = world ? world.W * world.H : 1;
     for (var i = 0; i < list.length && activeN < active.length; i++) {

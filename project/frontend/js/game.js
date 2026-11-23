@@ -39,6 +39,11 @@
     portalReady: false,
     currentMap: null,     // 当前手工地图的 id（程序化地牢时是 null）
     sceneStates: Object.create(null), // 本局各手工场景的独立实例，离开时暂停。
+    _activeSession: false,
+    _saveSuppressed: false,
+    _autosaveElapsed: 0,
+    _saveFailed: false,
+    _storyScope: 'story',
     doorTransition: null,
     deathMap: null,       // 死在哪张手工地图上，"再来一局"回到这里
     _hudMapMode: undefined  // HUD 当前是"剧情口径"还是"地牢口径"，见 syncHudMode
@@ -57,11 +62,10 @@
       coinText: $('coin-text'),
       killText: $('kill-text'),
       timeText: $('time-text'),
-      flameChip: $('flame-chip'),
-      flameTime: $('flame-time'),
       // 手工地图专用的那一枚：显示地名，替代地牢那排统计
       mapChip: $('map-chip'),
       mapText: $('map-text'),
+      endlessChip: $('endless-chip'),
       runChips: document.querySelectorAll('.chip-run'),
       toast: $('toast'),
       toastText: $('toast-text'),
@@ -87,7 +91,11 @@
     if (G.StaminaRing) G.StaminaRing.init($('stamina-ring'), $('stamina-fill'));
     if (G.HealthBar) G.HealthBar.init($('hp-bar'), $('hp-fill'));
     if (G.SceneTitle) G.SceneTitle.init();
+    if (G.ItemStatus) G.ItemStatus.init($('item-status'));
     this.save = G.Save.read();
+    if (!this.save.sessions || typeof this.save.sessions !== 'object' || Array.isArray(this.save.sessions)) {
+      this.save.sessions = { story: null, endless: null };
+    }
 
     // 剧情层接管存档：变量、一次性事件与地点交互记录随存档走，跨局保留
     if (G.Story) {
@@ -116,6 +124,16 @@
     if (G.Inventory) G.Inventory.init(this);
     if (G.ItemChoice) G.ItemChoice.init(this);
     if (this.mode) this.mode.init(this);
+    else if (!(G.EditorRuntime && G.EditorRuntime.isPreview)) {
+      this.bindPersistence();
+      // 已发布地图在后续 DOMContentLoaded 回调中注册，等注册完成再恢复。
+      setTimeout(function () {
+        if (Game.state !== 'menu' || Game._activeSession) return;
+        if (G.EditorRuntime && G.EditorRuntime.canResume && !G.EditorRuntime.canResume()) return;
+        var slot = Game.save.resumeSlot;
+        if ((slot === 'story' || slot === 'endless') && Game.save.sessions[slot]) Game.continueSession(slot, false);
+      }, 0);
+    }
     this.lastTs = performance.now();
     requestAnimationFrame(this.frame.bind(this));
   };
@@ -200,13 +218,31 @@
        是很难理解的一次跳转。 */
     $('btn-again').addEventListener('click', function () {
       if (self.deathMap && G.Map && G.Map.has(self.deathMap)) self.startStory(self.deathMap);
-      else self.startRun();
+      else self.startRun(true);
     });
     $('btn-over-menu').addEventListener('click', function () { self.toMenu(); });
     $('btn-reset-story').addEventListener('click', function () {
+      self._saveSuppressed = true;
+      if (self.save.sessions) {
+        self.save.sessions.story = null;
+      }
+      if (self.save.resumeSlot === 'story') self.save.resumeSlot = null;
+      self._activeSession = false;
+      self._storyScope = 'story';
+      if (G.Story.suspendRuntime) G.Story.suspendRuntime();
       G.Story.reset();
+      self._saveSuppressed = false;
+      self.persist();
       self.syncStoryProgress();
+      self.syncStoryButton();
       self.toast('剧情进度已重置');
+    });
+    var resetEndless = $('btn-reset-endless');
+    if (resetEndless) resetEndless.addEventListener('click', function () {
+      self.save.sessions.endless = null;
+      if (self.save.resumeSlot === 'endless') self.save.resumeSlot = null;
+      self.persist(); self.syncStoryButton();
+      self.toast('无尽续玩记录已重置，下次将从第 1 层开始。');
     });
 
     el.volRange.addEventListener('input', function () {
@@ -245,13 +281,122 @@
     box.textContent = String(msg).slice(0, 600);
   }
 
-  /* ---------------- 剧情存档 ---------------- */
-  /* 剧情层只管改自己的状态，落盘时机由这里统一决定：
-     首次接受地点交互、一次事件结束、玩家死亡、开局；不在渲染帧内写盘。 */
+  /* ---------------- 自动存档与续玩 ---------------- */
   Game.persist = function () {
+    if (this._saveSuppressed || !this.save) return true;
     if (this.mode) return this.mode.persist();
-    if (G.Story) G.Story.flush(this.save);
-    return G.Save.write(this.save);
+    if (G.EditorRuntime && G.EditorRuntime.isPreview) return true;
+    var ok = false;
+    try {
+      if (this._activeSession && G.SessionSave && G.SessionSave.states.includes(this.state)) {
+        var snapshot = G.SessionSave.capture(this);
+        if (!snapshot) throw new Error('无法生成完整的游玩快照');
+        this.save.sessions[snapshot.kind] = snapshot;
+        this.save.resumeSlot = snapshot.kind;
+      }
+      // 无尽回廊在自己的快照中保存事件，不覆盖章节的持久进度。
+      if (G.Story && this._storyScope !== 'endless') G.Story.flush(this.save);
+      ok = G.Save.write(this.save);
+    } catch (error) {
+      if (window.console) window.console.warn('[save]', error);
+    }
+    this._autosaveElapsed = 0;
+    if (!ok && !this._saveFailed) this.toast('自动存档未成功，请检查浏览器存储空间；本次进度仍保留在内存中。');
+    this._saveFailed = !ok;
+    return ok;
+  };
+
+  Game.bindPersistence = function () {
+    function saveOnLeave() { Game.persist(); G.Input.clear(); }
+    function unlockAudio() { G.Audio.unlock(); }
+    window.addEventListener('keydown', unlockAudio, { capture: true, once: true });
+    window.addEventListener('pointerdown', unlockAudio, { capture: true, once: true });
+    window.addEventListener('pagehide', saveOnLeave);
+    window.addEventListener('beforeunload', saveOnLeave);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) saveOnLeave();
+      else { G.Input.clear(); Game.lastTs = performance.now(); }
+    });
+    window.addEventListener('pageshow', function () { G.Input.clear(); Game.lastTs = performance.now(); });
+  };
+
+  Game.tickAutosave = function (dt) {
+    if (!this._activeSession || this.mode || this._saveSuppressed || document.hidden ||
+        !G.SessionSave || !G.SessionSave.states.includes(this.state) || G.EditorRuntime && G.EditorRuntime.isPreview) return;
+    this._autosaveElapsed += dt;
+    if (this._autosaveElapsed >= 2) this.persist();
+  };
+
+  Game.continueSession = function (slot, unlockAudio) {
+    if (this._activeSession) this.persist();
+    var snapshot = this.save.sessions && this.save.sessions[slot];
+    if (!snapshot || !G.SessionSave || this.mode || G.EditorRuntime && G.EditorRuntime.isPreview) return false;
+    var prepared;
+    try {
+      if (snapshot.kind !== slot) throw new Error('存档玩法不匹配，原存档已保留。');
+      prepared = G.SessionSave.prepare(snapshot);
+    }
+    catch (error) { this.toast('无法继续：' + error.message); return false; }
+    this._saveSuppressed = true;
+    try {
+      if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
+      if (G.ItemChoice) G.ItemChoice.dismiss();
+      G.Story.suspendRuntime();
+      G.Story.load({ story: prepared.snapshot.story });
+      this._storyScope = slot;
+      G.FX.reset();
+      if (G.Breakables) G.Breakables.reset();
+      var s = prepared.snapshot, current = prepared.current;
+      Object.keys(prepared.scenes).forEach(function (id) { G.Map.refreshBlocks(prepared.scenes[id].world); });
+      G.Map.refreshBlocks(current.world);
+      // 正常读档直接恢复浮点坐标，不再使用门前落点或出生点寻找逻辑。
+      var p = prepared.player, resolved = current.world.resolveCircle(p.x, p.y, p.r);
+      if (Math.hypot(resolved.x - p.x, resolved.y - p.y) > .1) {
+        throw new Error('保存位置与当前碰撞不兼容，原存档已保留。');
+      }
+      this.sceneStates = prepared.scenes;
+      this.world = current.world; this._sceneWorld = this.world.handmade ? this.world : null;
+      this.currentMap = s.currentMap; this.floor = this.world.floor; this.player = p;
+      this.enemies = current.enemies; this.bullets = current.bullets; this.pickups = current.pickups;
+      this.stats = s.stats; this.seedBase = s.seedBase; this.elapsed = s.elapsed; this.time = s.time;
+      this.layerStartHp = s.restart.hp; this.layerStartMovement = s.restart.movement;
+      this.layerStartAt = s.restart.at; this.layerStartFace = s.restart.face;
+      this.carryHp = undefined; this.deathMap = null; this.doorTransition = null;
+      this.portalReady = this.world.gate === false || !this.enemies.some(function (enemy) { return enemy.alive; });
+      if (G.Breakables) G.Breakables.enter(this, current.breakables);
+      if (G.Blood) G.Blood.restore(this, current.blood);
+      if (G.PlayerRig) G.PlayerRig.reset();
+      if (G.Cape) G.Cape.reset();
+      if (G.Render3D && G.Render3D.coverFade) G.Render3D.coverFade.reset();
+      if (G.Portrait && G.Portrait.setScene) G.Portrait.setScene(this.currentMap);
+      if (G.SceneTitle) G.SceneTitle.clear();
+      this.hideItemGet();
+      G.Camera.shake = 0; G.Camera.snapTo(p.x, p.y, this.world); G.Input.clear();
+      el.menu.classList.add('hidden'); el.over.classList.add('hidden'); hidePause(); el.hud.classList.remove('hidden');
+      this.state = 'playing';
+      G.Story.restoreRuntime(s.runtime, this);
+      if (G.Fireflies) G.Fireflies.restore(this, s.effects.fireflies);
+      if (G.BottledFlame) G.BottledFlame.restore(this, s.effects.flame);
+      if (s.state === 'paused' && unlockAudio === false && this.state === 'playing') this.pause();
+      else if (s.state === 'inventory' && this.state === 'playing' && G.Inventory) G.Inventory.open(this);
+      else if (s.state === 'item-choice' && this.state === 'playing' && s.itemChoice) G.ItemChoice.restore(this, s.itemChoice);
+      if (G.EditorRuntime) G.EditorRuntime.onMapLoaded(this.currentMap);
+      this._activeSession = true; this.save.resumeSlot = slot; this._autosaveElapsed = 0;
+      this.syncStoryProgress(); this.syncStoryButton(); this.updateHud();
+      if (G.ItemStatus) G.ItemStatus.render(this);
+      this.lastTs = performance.now();
+      if (unlockAudio !== false) G.Audio.unlock();
+      this.toast('已恢复上次进度 · ' + (this.world.mapName || '第 ' + this.floor + ' 层'));
+      return true;
+    } catch (error) {
+      this._activeSession = false;
+      G.Story.suspendRuntime();
+      G.Story.load(this.save);
+      this._storyScope = 'story';
+      this.toMenu();
+      this.toast('无法恢复进度：' + error.message);
+      return false;
+    } finally { this._saveSuppressed = false; }
   };
 
   Game.syncStoryProgress = function () {
@@ -264,11 +409,14 @@
   /* 主菜单的主按钮指向哪里，由"有没有剧本地图"决定。
      第一章的地图没定义时不能留一个按下去没反应的按钮。 */
   Game.syncStoryButton = function () {
-    if (!el.btnStory) return;
+    if (!el.btnStory || this.mode) return;
     var entry = G.Map ? G.Map.entry() : null;
     var def = entry && G.Map.get(entry);
-    el.btnStory.textContent = def ? (def.label || def.name || entry) : '开始探索';
+    var storySave = this.save.sessions && this.save.sessions.story;
+    el.btnStory.textContent = storySave ? '继续上次探索' : def ? (def.label || def.name || entry) : '开始探索';
     el.btnStory.setAttribute('data-entry', entry || '');
+    var endless = $('btn-start');
+    if (endless && !this.mode) endless.textContent = this.save.sessions && this.save.sessions.endless ? '继续无尽回廊' : '无尽回廊';
   };
 
   /* ---------------- 提示 ---------------- */
@@ -304,6 +452,7 @@
 
   function hideLoot(immediate) {
     clearTimeout(lootTimer);
+    lootTimer = 0;
     if (!el.lootPopup) { lootVisible = false; lootQueue.length = 0; return; }
     if (immediate) {
       lootQueue.length = 0;
@@ -315,21 +464,29 @@
     lootVisible = false;
     el.lootPopup.classList.remove('show');
     lootTimer = setTimeout(function () {
+      lootTimer = 0;
       if (lootQueue.length) presentLoot(lootQueue.shift());
     }, 280);
   }
 
   Game.showItemGet = function (item) {
     if (!item || !el.lootPopup) return;
-    if (lootVisible || lootQueue.length) lootQueue.push(item);
+    // 淡出间隔也占用通知通道，防止旧回调覆盖刚获得的下一件道具。
+    if (lootVisible || lootTimer || lootQueue.length) lootQueue.push(item);
     else presentLoot(item);
   };
 
   Game.hideItemGet = function () { hideLoot(true); };
 
   /* ---------------- 流程 ---------------- */
-  Game.startRun = function () {
+  Game.startRun = function (forceNew) {
     if (this.mode) { this.mode.exit(); return; }
+    if (!forceNew && this.save.sessions && this.save.sessions.endless) { this.continueSession('endless'); return; }
+    if (this._activeSession) this.persist();
+    this._activeSession = false;
+    this._storyScope = 'endless';
+    if (G.Story && G.Story.suspendRuntime) G.Story.suspendRuntime();
+    if (G.Story) G.Story.load({ story: { flags: {}, seen: {}, interactions: {} } });
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     Game.hideItemGet();
     G.Audio.unlock();
@@ -347,13 +504,15 @@
     this.save.runs = (this.save.runs || 0) + 1;
 
     this.loadFloor(1);
-    this.persist();
 
     el.menu.classList.add('hidden');
     el.over.classList.add('hidden');
     hidePause();
     el.hud.classList.remove('hidden');
     this.state = 'playing';
+    this._activeSession = true;
+    this.persist();
+    this.syncStoryButton();
     this.toast('第 1 层 · 清空敌人后进入传送门');
   };
 
@@ -398,6 +557,8 @@
     // 记录本层起始血量，供"重开本层"精确还原
     this.layerStartHp = this.player.hp;
     this.layerStartMovement = G.Movement.capture(this.player);
+    this.layerStartAt = null;
+    this.layerStartFace = null;
 
     this.syncHudMode();
     this.updateHealthHud();
@@ -693,6 +854,12 @@
 
   Game.startStory = function (mapId) {
     if (this.mode) { this.mode.start(); return; }
+    if (!mapId && this.save.sessions && this.save.sessions.story) { this.continueSession('story'); return; }
+    if (this._activeSession) this.persist();
+    this._activeSession = false;
+    this._storyScope = 'story';
+    if (G.Story && G.Story.suspendRuntime) G.Story.suspendRuntime();
+    if (G.Story) G.Story.load(this.save);
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     var id = mapId || (G.Map ? G.Map.entry() : null);
     if (!id) { this.startRun(); return; }   // 没有剧本地图时退回无尽地牢
@@ -710,17 +877,19 @@
     G.FX.reset();
     this.save.runs = (this.save.runs || 0) + 1;
 
-    /* 注意：这里不重置剧情进度。第一章的旗标与"已触发"记录是存档的一部分，
-       重进第一章是"继续"而不是"重开"。要真的从头再来，用设置里的重置按钮。 */
+    /* 只有首次进入、旧格式存档或死亡后重来才走出生点。
+       有可继续快照时已在函数入口还原；真正从头开始由设置中的重置负责。 */
     if (!this.loadMap(id, { fullHp: true })) return;
     this.deathMap = null;
-    this.persist();
 
     el.menu.classList.add('hidden');
     el.over.classList.add('hidden');
     hidePause();
     el.hud.classList.remove('hidden');
     this.state = 'playing';
+    this._activeSession = true;
+    this.persist();
+    this.syncStoryButton();
     this.syncStoryProgress();
   };
 
@@ -731,6 +900,10 @@
     if (G.BottledFlame) G.BottledFlame.reset();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     this.state = 'over';
+    this._activeSession = false;
+    var slot = this.world && this.world.handmade ? 'story' : 'endless';
+    if (this.save.sessions) this.save.sessions[slot] = null;
+    if (this.save.resumeSlot === slot) this.save.resumeSlot = null;
     G.Audio.play('over');
     G.FX.burst(this.player.x, this.player.y, 40, '#ff9a8f', 260, 3.6);
     G.Camera.kick(16);
@@ -769,6 +942,7 @@
       G.FX.reset({ keepPlayerEffects: true });
       if (this.loadMap(w.next, { hp: nextHp, via: 'exit' })) {
         this.carryHp = this.player.hp;
+        this.persist();
       }
       return;
     }
@@ -778,6 +952,7 @@
     G.FX.reset({ keepPlayerEffects: true });
     this.loadFloor(this.floor + 1, hp2, G.Movement.capture(this.player));
     this.carryHp = this.player.hp;
+    this.persist();
   };
 
   Game.restartLayer = function () {
@@ -787,15 +962,18 @@
     if (w && w.handmade) {
       var id = w.mapId;
       if (this.loadMap(id, { at: this.layerStartAt, face: this.layerStartFace, hp: this.layerStartHp, movement: this.layerStartMovement, via: 'restart' })) {
+        this.persist();
         this.toast('重开 ' + (this.world.mapName || id));
       }
       return;
     }
     this.loadFloor(this.floor, this.layerStartHp, this.layerStartMovement);
+    this.persist();
     this.toast('重开第 ' + this.floor + ' 层');
   };
 
   Game.pause = function () {
+    if (G.PlayerAttack) G.PlayerAttack.clearBuffer(this.player);
     if (this.state !== 'playing' || this.doorTransition) return;
     this.state = 'paused';
     $('pause-place').textContent = this.world && this.world.handmade
@@ -807,6 +985,7 @@
     el.pause.classList.remove('hidden');
     G.Input.consume('pause');
     $('btn-resume').focus({ preventScroll: true });
+    this.persist();
   };
 
   function hidePause() {
@@ -818,6 +997,7 @@
 
   Game.resume = function () {
     if (this.state !== 'paused') return;
+    if (G.PlayerAttack) G.PlayerAttack.clearBuffer(this.player);
     this.state = 'playing';
     hidePause();
     G.Input.consume('pause');
@@ -828,21 +1008,31 @@
   };
 
   Game.toMenu = function () {
+    // 先保存仍完整的场景、对白与随身效果，再清理菜单背后的临时对象。
+    this.persist();
+    this._activeSession = false;
     if (G.SceneTitle) G.SceneTitle.clear();
     this.doorTransition = null;
     if (G.ItemChoice) G.ItemChoice.dismiss();
     if (G.Fireflies) G.Fireflies.reset();
     if (G.BottledFlame) G.BottledFlame.reset();
-    if (this.mode) this.mode.persist();
     if (G.Inventory && G.Inventory.isOpen()) G.Inventory.close(this);
     // 剧情必须先收摊：否则解释器还活着，它结束时会把 state 又写回 playing
-    if (G.Story && G.Story.isRunning()) G.Story.stop(null);
+    if (G.Story) {
+      if (!this.mode && G.Story.suspendRuntime) G.Story.suspendRuntime();
+      else if (G.Story.isRunning()) G.Story.stop(null);
+      if (!this.mode && this._storyScope === 'endless') {
+        G.Story.load(this.save);
+        this._storyScope = 'story';
+      }
+    }
     this.state = 'menu';
     hidePause();
     el.over.classList.add('hidden');
     el.hud.classList.add('hidden');
     el.menu.classList.remove('hidden');
     this.syncStoryProgress();
+    this.syncStoryButton();
     G.Input.clear();
   };
 
@@ -873,8 +1063,10 @@
     Game.lastTs = ts;
     if (!isFinite(dt) || dt < 0) dt = 0;
     dt = Math.min(dt, 0.05); // 防止切标签页后瞬移穿墙
+    if (document.hidden) dt = 0;
 
     Game.update(dt);
+    Game.tickAutosave(dt);
     Game.render(dt);
     G.Input.endFrame();
 
@@ -882,7 +1074,10 @@
   };
 
   Game.update = function (dt) {
+    if (G.PlayerAttack && (this.state !== 'playing' || document.hidden || this.doorTransition ||
+        G.ItemChoice && G.ItemChoice.isOpen())) G.PlayerAttack.clearBuffer(this.player);
     if (G.EditorRuntime && G.EditorRuntime.isEditing()) return;
+    if (document.hidden) return; // 后台保持离开时的状态，避免保存后继续移动或被攻击。
     if (this.doorTransition) { this.updateDoorTransition(dt); return; }
     if (G.ItemChoice && G.ItemChoice.isOpen()) {
       G.ItemChoice.update(this);
@@ -1000,19 +1195,6 @@
     if (G.StaminaRing) G.StaminaRing.sync(this.player);
   };
 
-  Game.updateFlameHud = function () {
-    if (!el.flameChip || !el.flameTime) return;
-    var remaining = G.BottledFlame ? G.BottledFlame.remaining(this) : 0;
-    el.flameChip.classList.toggle('hidden', remaining <= 0);
-    if (remaining > 0) {
-      var seconds = Math.ceil(remaining), text = fmtTime(seconds);
-      if (el.flameTime.textContent !== text) {
-        el.flameTime.textContent = text;
-        el.flameChip.setAttribute('aria-label', '瓶装火焰剩余 ' + seconds + ' 秒');
-      }
-    }
-  };
-
   /* 手工地图换成剧情口径。地牢那排（层 / 金币 / 击杀 / 用时）是给"一局一局往下刷"
      设计的，放在剧情房间里既没用又出戏 —— 此时玩家真正需要的只有"我在哪"。
      两组读数互斥，同屏出现两套坐标系只会更乱。
@@ -1028,10 +1210,14 @@
         el.runChips[i].classList.toggle('hidden', handmade);
       }
       if (el.mapChip) el.mapChip.classList.toggle('hidden', !handmade);
+      if (el.endlessChip) el.endlessChip.classList.toggle('hidden', handmade);
     }
     if (handmade && el.mapText) {
       var name = this.world.mapName || this.world.mapId || '';
-      if (el.mapText.textContent !== name) el.mapText.textContent = name;
+      if (el.mapText.textContent !== name) {
+        el.mapText.textContent = name;
+        el.mapChip.title = name;
+      }
     }
   };
 
@@ -1062,7 +1248,7 @@
     // 对白中的治疗和死亡帧也要刷新血量，即使 playing 状态的 updateHud 没有执行。
     this.updateHealthHud();
     if (G.HealthBar) G.HealthBar.render(dt);
-    this.updateFlameHud();
+    if (G.ItemStatus) G.ItemStatus.render(this);
     // 使用本帧已求解的 3D 相机与角色骨架，不能在 updateHud 中投影上一帧的位置。
     if (G.StaminaRing) G.StaminaRing.render(this, dt);
     // 使用最终 UI 状态与本帧交互标记，标题避让对白/弹窗，切场黑幕结束后才开始。

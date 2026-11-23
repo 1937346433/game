@@ -19,6 +19,7 @@
     snapshot.lowLight = lowLight;
     snapshot.completed = completed;
     snapshot.interacted = Object.keys(interacted);
+    snapshot.inventoryLayout = G.Inventory.captureLayout();
     return snapshot;
   }
   function save(message) {
@@ -78,6 +79,7 @@
     game.hideItemGet();
     G.FX.reset();
     state = G.Puzzles.create(definition, snapshot);
+    G.Inventory.restoreLayout(snapshot && snapshot.inventoryLayout);
     interacted = Object.create(null);
     Object.keys(rooms).forEach(function (id) {
       rooms[id].targets.forEach(function (target) {

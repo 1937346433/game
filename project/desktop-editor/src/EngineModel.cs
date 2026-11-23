@@ -21,7 +21,7 @@ namespace AbyssCode
     public static class EngineModel
     {
         public static readonly string[] Types = { "group", "prop", "spawn", "marker", "anchor", "ui" };
-        public static readonly string[] Kinds = { "crate", "chest", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner" };
+        public static readonly string[] Kinds = { "crate", "chest", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner", "tree", "bush", "well", "bench" };
         public static readonly string[] ChestStyles = { "oak", "velvet", "verdigris", "moonstone", "cinder" };
         public static readonly string[] ChestStyleLabels = { "A · 旧橡木补给箱", "B · 绯绒贵族宝匣", "C · 苔铜炼金匣", "D · 月纹石质遗匣", "E · 灰烬封印铁箱" };
         public static readonly string[] Enemies = { "slime", "crawler", "shooter" };
@@ -496,6 +496,15 @@ namespace AbyssCode
                     collision["solid"] = kind != "books" && kind != "rug" && kind != "banner";
                     collision["pad"] = kind == "sack" ? 4.5 : 6.0;
                 }
+                if (Array.IndexOf(new[] { "tree", "bush", "well", "bench" }, kind) >= 0)
+                {
+                    appearance.Remove("height");
+                    n["name"] = KindLabel(kind);
+                    n["width"] = kind == "tree" ? 64.0 : kind == "bench" ? 57.6 : kind == "well" ? 48.0 : 38.4;
+                    n["height"] = kind == "bench" ? 25.6 : (double)n["width"];
+                    var collision = (Dictionary<string, object>)((Dictionary<string, object>)n["components"])["Collision"];
+                    collision["pad"] = kind == "tree" ? 16.0 : kind == "bench" ? 3.0 : 4.0;
+                }
             }
             if (type == "spawn") ((Dictionary<string, object>)n["components"])["Spawn"] = (Dictionary<string, object>)Clone(Components["Spawn"].Defaults);
             if (type == "marker") ((Dictionary<string, object>)n["data"])["key"] = "标记-" + AsString(n, "id").Substring(AsString(n, "id").Length - 8);
@@ -534,6 +543,10 @@ namespace AbyssCode
                 case "books": return "旧书堆";
                 case "rug": return "旧地毯";
                 case "banner": return "挂毯";
+                case "tree": return "老树";
+                case "bush": return "灌木";
+                case "well": return "石井";
+                case "bench": return "长椅";
                 default: return kind;
             }
         }

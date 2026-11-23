@@ -7,7 +7,7 @@
      都是确定的，剧本可以指着"书房那张桌子"说话，而不是"第 3 号房间"。
 
    事件用 map 字段绑图（e.map = 'ch1.hall'），不绑图的事件会在任何地图上触发，
-   所以两张地图上的事件必须各写各的。
+   所以各张地图上的事件必须各写各的。
 
    ------------------------------------------------------------------
    地图数据速查（详见 map.js 顶部注释）
@@ -22,6 +22,8 @@
      gate    true = 清光敌人才放行；默认 false（解谜图不该逼人清怪）
      light   环境光倍率，0.7 左右就明显暗下来了
      tint    [r,g,b] 色调乘子，用来给整张图定冷暖
+     outdoors true = 使用室外漫射天光，weather:'after-rain' = 雨停后的微风落叶
+     legend  自定义地面可写 surface:'grass' / 'soil' / 'puddle'
    ============================================================ */
 
 (function (window) {
@@ -45,7 +47,7 @@
     gate: false,
 
     tiles: [
-      '################################',
+      '################.###############',
       '#..............................#',
       '#..AAAAAAA.....................#',
       '#..AAAAAAA.....................#',
@@ -82,7 +84,9 @@
       萤火虫匣: [5, 13],
       书房立灯: [27, 13],
       地窖门: [26, 17],
-      地窖来向: [26, 15.5]
+      地窖来向: [26, 15.5],
+      庭院门: [16, 0],
+      庭院来向: [16, 1.5]
     },
 
     props: [
@@ -117,7 +121,8 @@
       { kind: 'lamp', at: [20, 14] },
 
       // 实体门嵌入东南墙的缺口；关门挡住移动，按 E 自由切图。
-      { kind: 'door', at: '地窖门', label: '通往地窖', doorway: true, solid: true, pad: 0, rot: Math.PI },
+      { kind: 'door', at: '地窖门', label: '通往地窖', doorway: true, solid: true, pad: 0, rot: 3.141592653589793 },
+      { kind: 'door', at: '庭院门', label: '通往雨后庭院', doorway: true, solid: true, pad: 0 },
 
       // 旧宅陈设：成组靠墙，地毯与书堆可通行，保留门口和调查点的空间。
       { kind: 'rug', at: [5.5, 15.4], tw: 2.6, th: 1.45, solid: false, label: '褪色门厅地毯' },
@@ -252,9 +257,152 @@
   });
 
   /* ============================================================
+     旧宅 · 雨后庭院
+     与室内保持 32×20 格、32 单位瓦片。门廊 → 中央老树 → 西井 / 东侧园具角。
+     草地与浅积水可走，树根、石井和灌木挡路；不设置强制战斗。
+     ============================================================ */
+  G.Map.define('ch1.courtyard', {
+    name: '旧宅 · 雨后庭院',
+    floor: 1,
+    seed: 3061,
+    light: 1.08,
+    tint: [0.91, 1.0, 1.04],
+    outdoors: true,
+    weather: 'after-rain',
+    gate: false,
+    legend: {
+      g: { surface: 'grass', name: '荒草地' },
+      m: { surface: 'soil', name: '潮湿花圃' },
+      w: { surface: 'puddle', name: '雨后浅积水' }
+    },
+    tiles: [
+      '################################',
+      '#gggggggggggggg...ggggggggggggg#',
+      '#gggmmmmmmggggg...ggggggggggggg#',
+      '#gggmmmmmmggggg...ggggggggggggg#',
+      '#gggmmmmmmggggg...ggggggggggggg#',
+      '#gggggggggggggg...ggggggCCCCCgg#',
+      '#gggggggggggAAAAAAAAAgggCCCCCgg#',
+      '#gggBBBBBgggAAAAAAAAAgggCCCCCgg#',
+      '#gggBBBBB...AAAAAAAAA...CCCCCgg#',
+      '#gggBBBBB...AAAAAAAAA........gg#',
+      '#gggBBBBB...AAAAAAAAA........gg#',
+      '#gggBBBBBgggAAAAAAAAAgwwggggggg#',
+      '#gggggggggggAAAAAAAAAgwgggggggg#',
+      '#gggggggggggggg...gggggmmmmmggg#',
+      '#gggggggggwwggg...gggggmmmmmggg#',
+      '#gggggggggwgggg...gggggmmmmmggg#',
+      '#gggggggggggDDDDDDDDDgggggggggg#',
+      '#gggggggggggDDDDDDDDDgggggggggg#',
+      '#gggggggggggDDDDDDDDDgggggggggg#',
+      '################.###############'
+    ],
+    rooms: { A: '老树广场', B: '石井角', C: '园具角', D: '旧宅门廊' },
+    markers: {
+      出生点: [16, 17.5],
+      出口: [16, 19],
+      门厅门: [16, 19],
+      门厅来向: [16, 17.5],
+      老石井: [6, 9],
+      园丁长椅: [13.5, 11.5],
+      园具箱: [26, 6.5],
+      庭院灯: [23, 9.5]
+    },
+    props: [
+      { kind: 'door', at: '门厅门', label: '返回门厅', doorway: true, solid: true, pad: 0, rot: 3.141592653589793 },
+      { kind: 'lamp', at: [13, 17.7], lit: true, label: '门廊旧灯', tw: .75, th: .75, pad: 6 },
+      { kind: 'lamp', at: [19, 17.7], lit: true, label: '门廊旧灯', tw: .75, th: .75, pad: 6 },
+      { kind: 'planter', at: [11.8, 17.8], tw: .8, th: .8, pad: 6 },
+      { kind: 'planter', at: [20.2, 17.8], tw: .8, th: .8, pad: 6 },
+
+      { kind: 'tree', at: [16, 8], tw: 2.2, th: 2.2, h: 72, pad: 16, label: '庭院老树' },
+      { kind: 'tree', at: [3, 4.8], tw: 1.8, th: 1.8, h: 62, pad: 16, rot: .4 },
+      { kind: 'tree', at: [27.5, 3], tw: 1.6, th: 1.6, h: 57, pad: 16, rot: -.35 },
+      { kind: 'tree', at: [28, 16.5], tw: 1.6, th: 1.6, h: 60, pad: 16 },
+      { kind: 'bush', at: [5, 3], tw: 1.2, th: 1.2, h: 13, pad: 4 },
+      { kind: 'bush', at: [7.2, 3.2], tw: 1.4, th: 1, h: 16, pad: 4, rot: .2 },
+      { kind: 'bush', at: [9, 4.3], tw: 1.3, th: 1.2, h: 14, pad: 4 },
+      { kind: 'bush', at: [24, 14], tw: 1.3, th: 1.2, h: 16, pad: 4 },
+      { kind: 'bush', at: [26, 14.6], tw: 1.2, th: 1.1, h: 13, pad: 4 },
+      { kind: 'bush', at: [3, 13.5], tw: 1.4, th: 1.2, h: 15, pad: 4 },
+      { kind: 'bush', at: [8, 16.7], tw: 1.2, th: 1.2, h: 13, pad: 4 },
+
+      { kind: 'well', at: '老石井', label: '老石井', tw: 1.5, th: 1.5, pad: 4 },
+      { kind: 'bench', at: '园丁长椅', label: '园丁长椅', tw: 1.8, th: .8, pad: 3 },
+      { kind: 'bench', at: [20, 5], tw: 1.6, th: .8, pad: 3, rot: 3.141592653589793 },
+      { kind: 'chest', chestStyle: 'oak', at: '园具箱', label: '园具箱', emptyIf: 'ch1_庭院箱已取' },
+      { kind: 'lamp', at: '庭院灯', label: '庭院灯', litIf: 'ch1_庭院灯已点亮', tw: .8, th: .8, pad: 6 },
+      { kind: 'barrel', at: [28.5, 7.5], tw: .8, th: .8, h: 18, label: '园丁旧木桶' },
+      { kind: 'sack', at: [27.5, 5], tw: .8, th: .8, pad: 4, rot: .3 },
+      { kind: 'urn', at: [24.5, 5], tw: .75, th: .75, pad: 5 },
+      { kind: 'rubble', at: [9, 6], tw: 1.2, th: 1.2, h: 7, pad: 6 },
+      { kind: 'rubble', at: [22, 16.8], tw: 1.1, th: 1.1, h: 7, pad: 6 }
+    ],
+    spawns: []
+  });
+
+  /* ============================================================
      第一章的剧本 —— 全部用 map 字段绑在手工地图上
      ============================================================ */
   G.Story.define([
+
+    /* ---- 庭院支路：沿用实体门、独立落点与场景缓存 ---- */
+    {
+      id: 'hall.to-courtyard', map: 'ch1.hall', trigger: 'interact', at: 'marker:庭院门',
+      radius: 58, interactSide: [0, 1], interactWidth: 48, hintZ: 52,
+      label: '雨后庭院', prompt: '按 E 前往', once: false, hintStatus: '可往返',
+      cmds: [{ t: 'door', map: 'ch1.courtyard', from: 'marker:庭院门', entryDoor: 'marker:门厅门',
+        to: 'marker:门厅来向', face: [0, -1] }]
+    },
+    {
+      id: 'courtyard.to-hall', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:门厅门',
+      radius: 58, interactSide: [0, -1], interactWidth: 48, hintZ: 52,
+      label: '门厅', prompt: '按 E 返回', once: false, hintStatus: '可往返',
+      cmds: [{ t: 'door', map: 'ch1.hall', from: 'marker:门厅门', entryDoor: 'marker:庭院门',
+        to: 'marker:庭院来向', face: [0, 1] }]
+    },
+    {
+      id: 'courtyard.well', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:老石井',
+      radius: 60, label: '老石井', prompt: '按 E 调查', once: false, interactedIf: 'ch1_庭院井痕',
+      cmds: [{ t: 'set', flag: 'ch1_庭院井痕', value: 1 },
+        { t: 'say', text: '井沿还带着雨水。绳槽里却有一道新鲜的磨痕。\n井下传来缓慢的滴水声，像是通向旧宅更深的地方。', portrait: false }]
+    },
+    {
+      id: 'courtyard.bench', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:园丁长椅',
+      radius: 55, label: '园丁长椅', prompt: '按 E 查看', once: false, interactedIf: 'ch1_庭院留言',
+      cmds: [{ t: 'set', flag: 'ch1_庭院留言', value: 1 },
+        { t: 'say', text: '椅背内侧刻着一行小字：\n“井水退去后，别独自下楼。备用的微光放在东边园具箱里。”', portrait: false }]
+    },
+    {
+      id: 'courtyard.supplies', map: 'ch1.courtyard', trigger: 'interact', at: { marker: '园具箱', dy: 18 },
+      radius: 38, label: '园具箱', prompt: '按 E 查看', once: false, interactedIf: 'ch1_庭院箱已取',
+      cmds: [{ t: 'if', cond: 'ch1_庭院箱已取',
+        then: [{ t: 'say', text: '箱中只剩潮湿的麻布，备用的微光已被取走。', portrait: false }],
+        else: [{ t: 'if', cond: 'ch1_瓶装萤火虫 >= 9',
+          then: [{ t: 'say', text: '麻布下有一瓶萤火虫。\n同类最多携带九瓶，先用掉一瓶再来拿吧。', portrait: false }],
+          else: [{ t: 'set', flag: 'ch1_庭院箱已取', value: 1 },
+            { t: 'add', flag: 'ch1_瓶装萤火虫', value: 1 }, { t: 'play', sfx: 'pickup' },
+            { t: 'say', text: '你从干燥的麻布下取出一瓶萤火虫。\n细小的绿光在玻璃里缓慢游动。', portrait: false }]
+        }]
+      }]
+    },
+    {
+      id: 'courtyard.lamp', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:庭院灯',
+      radius: 50, label: '庭院灯', once: false, cond: '!ch1_庭院灯已点亮',
+      itemChoices: [
+        { item: 'match', consume: 1, use: '划燃火柴，点亮庭院灯。' },
+        { item: 'flint', use: '用打火石重新点燃灯芯。' },
+        { item: 'fire-charm', consume: 1, use: '用引火符点亮庭院灯。' }
+      ],
+      cmds: [{ t: 'set', flag: 'ch1_庭院灯已点亮', value: 1 }, { t: 'play', sfx: 'pickup' },
+        { t: 'say', text: '灯罩挡住了风，旧灯又亮了。暖光落在湿石路上，标出了返回门廊的方向。', portrait: false }]
+    },
+    {
+      id: 'courtyard.lamp-lit', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:庭院灯',
+      radius: 50, label: '庭院灯', prompt: '按 E 查看', once: false, cond: 'ch1_庭院灯已点亮',
+      interactedIf: 'ch1_庭院灯已点亮', hintStatus: '已点亮',
+      cmds: [{ t: 'say', text: '灯芯安静地烧着。雨已经停了，灯罩上还留着水珠。', portrait: false }]
+    },
 
     /* ---- 门厅：开场 ---- */
     {
@@ -302,7 +450,7 @@
       ]
     },
 
-    /* ---- 双向场景门：独立落点、独立场景状态；E 的边沿只触发一次 ---- */
+    /* ---- 双向场景门：首次确认道具后解锁，之后自由往返 ---- */
     {
       id: 'hall.door_already_open',
       map: 'ch1.hall',
@@ -314,9 +462,37 @@
       label: '地窖',
       prompt: '按 E 前往',
       once: false,
-      hintStatus: '可往返',
+      cond: 'ch1_开门次数',
+      interactedIf: 'ch1_开门次数',
+      hintStatus: '已解锁',
       hintZ: 52,
       cmds: [
+        { t: 'door', map: 'ch1.cellar', from: 'marker:地窖门', entryDoor: 'marker:门厅门', to: 'marker:门厅来向', face: [0, 1] }
+      ]
+    },
+    {
+      id: 'hall.door_open',
+      map: 'ch1.hall',
+      trigger: 'interact',
+      at: 'marker:地窖门',
+      radius: 58,
+      interactSide: [0, -1],
+      interactWidth: 48,
+      label: '地窖门',
+      prompt: '按 E 使用道具',
+      once: false,
+      cond: '!ch1_开门次数',
+      interactedIf: 'ch1_开门次数',
+      hintStatus: '需要开锁',
+      hintZ: 52,
+      itemChoices: [
+        { item: 'rust-key', use: '将钥匙插入锁孔，转动后打开地窖门。钥匙保留。' },
+        { item: 'lockpick', consume: 1, use: '挑开锁舌。开锁器的细齿会折断，消耗一件。' },
+        { item: 'prybar', use: '撬开锈蚀的锁扣。撬棍保留。' }
+      ],
+      cmds: [
+        { t: 'set', flag: 'ch1_开门次数', value: 1 },
+        { t: 'say', text: '锁扣松开了。\n你推开地窖门，下面有风，带着铁锈味。', portrait: false },
         { t: 'door', map: 'ch1.cellar', from: 'marker:地窖门', entryDoor: 'marker:门厅门', to: 'marker:门厅来向', face: [0, 1] }
       ]
     },
@@ -334,6 +510,7 @@
       hintStatus: '可往返',
       hintZ: 52,
       cmds: [
+        // 旧版直接进入地窖的存档也可返回；不因此补写解锁标记。
         { t: 'door', map: 'ch1.hall', from: 'marker:门厅门', entryDoor: 'marker:地窖门', to: 'marker:地窖来向', face: [0, -1] }
       ]
     },
