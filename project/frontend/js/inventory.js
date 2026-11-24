@@ -927,6 +927,10 @@
       itemSource = typeof source === 'function' ? source : null; selectedId = null;
     },
     quantityChanged: quantityChanged, captureLayout: captureLayout, restoreLayout: restoreLayout, move: moveItem, sort: sortItems,
-    byFlag: byFlag, icon: icon, use: useItem, normalizeQuantity: normalizeQuantity,
+    byFlag: byFlag,
+    byId: function (id) { for (var i = 0; i < ITEMS.length; i++) if (ITEMS[i].id === id) return Object.assign({}, ITEMS[i]); return null; },
+    all: function () { return ITEMS.map(function (item) { return Object.assign({}, item); }); },
+    capacity: function () { return CAPACITY; },
+    icon: icon, use: useItem, normalizeQuantity: normalizeQuantity,
     isOpen: function () { return !!root && !root.classList.contains('hidden'); } };
 })(window);

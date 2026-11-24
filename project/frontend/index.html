@@ -13,6 +13,9 @@
 <link rel="stylesheet" href="css/ui-frames.css">
 <link rel="stylesheet" href="css/scene-title.css">
 <link rel="stylesheet" href="css/item-status.css">
+<link rel="stylesheet" href="css/quests.css">
+<link rel="stylesheet" href="css/npc-markers.css">
+<link rel="preload" href="assets/ui/dialogue-frame.png" as="image">
 <link rel="preload" href="assets/ui/pause-frame.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/backgrounds/bg_main.png" as="image" fetchpriority="high">
 <link rel="preload" href="assets/ui/main-menu/branding/logo_emblem.png" as="image">
@@ -29,6 +32,13 @@
 <link rel="preload" href="assets/ui/toast-frame.png" as="image">
 <link rel="preload" href="assets/ui/hud-chip-frame.png" as="image">
 <link rel="preload" href="assets/ui/result-frame.png" as="image">
+<link rel="preload" href="assets/ui/quest-panel-frame.png" as="image">
+<link rel="preload" href="assets/ui/quest-header.png" as="image">
+<link rel="preload" href="assets/ui/quest-tracker-frame.png" as="image">
+<link rel="preload" href="assets/ui/quest-empty-emblem.png" as="image">
+<link rel="preload" href="assets/ui/quest-tab-normal.png" as="image">
+<link rel="preload" href="assets/ui/quest-tab-hover.png" as="image">
+<link rel="preload" href="assets/ui/quest-tab-selected.png" as="image">
 </head>
 <body>
 <div id="app">
@@ -119,7 +129,7 @@
     <div id="scene-arrival-status" class="scene-arrival-status" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="prompt" class="prompt hidden" role="status" aria-live="polite" aria-atomic="true">
       <svg class="prompt-frame-art" viewBox="12 228 1648 444" preserveAspectRatio="none" aria-hidden="true" focusable="false"><image href="assets/ui/interaction-frame.png" width="1672" height="941" /></svg>
-      <kbd id="prompt-key" class="prompt-key">E</kbd>
+      <span id="prompt-npc-icon" class="prompt-npc-icon" aria-hidden="true"></span>
       <span class="prompt-copy">
         <span id="prompt-action" class="prompt-action"></span>
         <span id="prompt-label" class="prompt-label"></span>
@@ -134,7 +144,7 @@
         <img id="portrait-image" class="portrait-image" alt="" draggable="false">
       </div>
       <div id="dialogue" class="dialogue hidden">
-        <div class="dlg-box">
+        <div class="dlg-box" data-ui-frame="dialogue">
           <div class="dlg-who hidden" id="dlg-who"></div>
           <div class="dlg-text" id="dlg-text"></div>
           <label class="dlg-input-row hidden" id="dlg-input-row"><span id="dlg-input-label"></span><input id="dlg-input" type="text" autocomplete="off"></label>
@@ -365,6 +375,7 @@
 <script src="js/views/props.js"></script>
 <script src="js/views/entities.js"></script>
 <script src="js/views/scene.js"></script>
+<script src="js/views/forest-boundary.js"></script>
 <script src="js/views/effects.js"></script>
 <script src="js/render3d.js"></script>
 <script src="js/world.js"></script>
@@ -377,6 +388,12 @@
 <script src="js/story-data.js"></script>
 <script src="js/map-data.js"></script>
 <script src="js/inventory.js"></script>
+<script src="js/quests.js"></script>
+<script src="js/dialogue.js"></script>
+<script src="js/npcs.js"></script>
+<script src="js/npc-markers.js"></script>
+<script src="js/quest-data.js"></script>
+<script src="js/quest-ui.js"></script>
 <script src="js/fireflies.js"></script>
 <script src="js/bottled-flame.js"></script>
 <script src="js/item-choice.js"></script>

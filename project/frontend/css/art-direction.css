@@ -178,7 +178,7 @@ body {
 .segment { background: #12261c80; }
 .segment button.active { color: #263025; background: linear-gradient(#d8d5ac, #b5bd8e); box-shadow: none; }
 
-/* 对话框沿用 style.css 的 dialogue-frame.webp 九宫格资源及原有布局。
+/* 对话框使用 ui-frames.js 的 dialogue-frame.png 原图九宫格及 style.css 布局。
    对话选项保留原来的金色/深蓝配色，不继承场景主题的全局颜色。 */
 .dialogue {
   --line-strong: rgba(160, 195, 240, 0.28);
@@ -198,7 +198,6 @@ body {
 .interaction-marker.is-focused { color: #f2d698; }
 .is-focused .interaction-pin { background: #3b4225f5; border-color: #f2d698; box-shadow: 0 0 0 3px #14251ccc, 0 0 14px #e4cf8d30; }
 .prompt { color: #f4e9ca; }
-.prompt-key { color: #ffebbc; background: #7c77472b; border-color: #d9cc94; }
 .prompt-action { color: #c2c9ad; }
 .prompt-status { color: #b5c6ad; }
 

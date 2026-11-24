@@ -36,8 +36,6 @@
   flex-direction: column;
   gap: clamp(14px, 2.5vh, 22px);
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #aa9462 #17251b;
   padding: 4px;
   text-align: center;
   text-shadow: 0 2px 3px #000a;
@@ -99,7 +97,7 @@
 /* 表单独立滚动，保存按钮始终留在框内；滑块和难度选项沿用金色/深绿配色。 */
 .settings-content { inset: 9% 12% 8%; gap: 14px; overflow: hidden; }
 .settings-content .framed-title { margin: 8px 0 0; font-size: 32px; }
-.settings-fields { flex: 1; min-height: 0; display: grid; align-content: safe center; gap: 14px; padding: 4px; margin: -4px; overflow: auto; scrollbar-width: thin; scrollbar-color: #aa9462 #17251b; text-align: left; }
+.settings-fields { flex: 1; min-height: 0; display: grid; align-content: safe center; gap: 14px; padding: 4px; margin: -4px; overflow: auto; text-align: left; }
 #settings .field { margin: 0; min-width: 0; }
 #settings .field > label { margin-bottom: 8px; color: #d9c599; font-size: 12px; line-height: 1.5; }
 #settings .field > label b { color: #fae9bd; font-weight: 400; font-variant-numeric: tabular-nums; }

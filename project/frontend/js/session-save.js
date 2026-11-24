@@ -3,7 +3,7 @@
   'use strict';
   var G = window.G, signatures = new WeakMap();
   var PROP_STATE = ['open', 'lit', 'solid', 'broken', 'barrelHp', 'breakFlash', 'breakId', 'chestEmpty', 'chestOpen'];
-  var STATES = ['playing', 'paused', 'inventory', 'story', 'item-choice'];
+  var STATES = ['playing', 'paused', 'inventory', 'story', 'item-choice', 'quests'];
 
   function object(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
   function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
@@ -41,17 +41,51 @@
       return typeof defaults[key] === 'number' ? finite(p[key]) : typeof p[key] === typeof defaults[key];
     }) && p.kind === 'player' && p.r > 0 && p.r <= G.TILE && p.speed > 0 && p.z >= 0;
   }
+  function sourceSignature(source) {
+    var text = JSON.stringify(source), hash = 2166136261;
+    for (var i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return text.length + ':' + (hash >>> 0);
+  }
   function signature(id) {
     var def = G.Map.get(id);
     if (!def) return null;
     if (signatures.has(def)) return signatures.get(def);
-    var text = JSON.stringify(G.Map.source(id)), hash = 2166136261;
-    for (var i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
-    var result = text.length + ':' + (hash >>> 0);
+    var result = sourceSignature(G.Map.source(id));
     signatures.set(def, result);
     return result;
   }
   function propKey(p) { return [p.kind, p.x, p.y, p.tw, p.th, p.rot || 0].join(':'); }
+  // 只迁移已知庭院北门版本；反向还原后必须匹配完整旧地图摘要，编辑器改图仍拒绝恢复。
+  function migrateCourtyardNorthGate(entry, world) {
+    var courtyard = entry.id === 'ch1.courtyard', forest = entry.id === 'ch1.forest';
+    if (!courtyard && !forest) return false;
+    var beforeGate = courtyard && entry.definition === '3014:372417378';
+    var woodenSignature = courtyard ? '3131:3015190746' : '8623:4116749194';
+    if (!beforeGate && entry.definition !== woodenSignature) return false;
+    var count = courtyard ? 27 : 76, gateIndex = courtyard ? 26 : 0, row = courtyard ? 0 : 55;
+    if (entry.width !== 32 || entry.height !== (courtyard ? 20 : 56) || world.props.length !== count ||
+        entry.props.length !== count - (beforeGate ? 1 : 0)) return false;
+    var source = copy(G.Map.source(entry.id)), gate = source.props[gateIndex];
+    if (source.tiles[row] !== '###############...##############' || gate.kind !== 'door' ||
+        gate.doorStyle !== 'iron-double' || gate.tw !== 3 || gate.h !== 60 || gate.doorSwing !== (courtyard ? 1 : -1) ||
+        Object.keys(gate).length !== 11) return false;
+    source.tiles[row] = '################.###############';
+    delete gate.doorStyle; delete gate.tw; delete gate.h; delete gate.doorSwing;
+    if (sourceSignature(source) !== woodenSignature) return false;
+    if (beforeGate) {
+      source.tiles[0] = '################################';
+      delete source.markers.森林门; delete source.markers.森林来向; source.props.pop();
+      if (sourceSignature(source) !== entry.definition) return false;
+    }
+    if (!entry.props.every(function (stored, i) {
+      var p = world.props[i];
+      return stored.key === propKey(!beforeGate && i === gateIndex ? Object.assign({}, p, { tw: 1 }) : p);
+    })) return false;
+    if (beforeGate) entry.props.push({ key: propKey(world.props[gateIndex]), state: scalars(world.props[gateIndex], PROP_STATE) });
+    else entry.props[gateIndex].key = propKey(world.props[gateIndex]);
+    entry.definition = signature(entry.id);
+    return true;
+  }
   function sceneSnapshot(state) {
     var w = state.world;
     return {
@@ -130,8 +164,10 @@
     s.scenes.forEach(function (entry) {
       var w;
       if (entry.id !== null) {
-        if (!G.Map.has(entry.id) || signature(entry.id) !== entry.definition) throw new Error('存档场景已被修改或移除，原存档已保留。');
+        if (!G.Map.has(entry.id)) throw new Error('存档场景已被修改或移除，原存档已保留。');
         w = G.Map.build(entry.id);
+        if (signature(entry.id) !== entry.definition && !migrateCourtyardNorthGate(entry, w))
+          throw new Error('存档场景已被修改或移除，原存档已保留。');
       } else {
         w = Object.create(G.World);
         w.W = entry.width; w.H = entry.height;

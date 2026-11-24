@@ -550,8 +550,8 @@
   }
 
   // 场景门的开合只取切场动画进度；solidNow 表示碰撞，不再控制门板是否存在。
-  function doorPose(p, s, animated) {
-    var yaw = p.rot || 0, opening = p.solidNow === false ? 1 : 0;
+  function doorOpening(p, animated) {
+    var opening = p.solidNow === false ? 1 : 0;
     if (p.doorway) {
       opening = 0;
       var transition = G.Game && G.Game.doorTransition;
@@ -560,6 +560,11 @@
         if (active === p) opening = transition.alpha;
       }
     }
+    return Math.max(0, Math.min(1, opening));
+  }
+
+  function doorPose(p, s, animated) {
+    var yaw = p.rot || 0, opening = doorOpening(p, animated);
     var width = Math.max(8, s.sx - 5.2), depth = Math.max(3.4, s.sy * .5);
     var front = p.doorway ? p.th * P.T * .5 - 4 : 0;
     // 合页轴落在门板背侧边缘，向墙厚内的门洞转动，不扫过门前角色或穿入立框。
@@ -571,12 +576,153 @@
   }
 
   function doorBounds(p, animated) {
+    if (p.doorStyle === 'iron-double') {
+      // 兼容需要单个包围盒的静态光照；掩体检测分别使用两扇门的实时位置。
+      var leaves = doorLeafBounds(p, animated), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (var i = 0; i < leaves.length; i++) {
+        var leaf = leaves[i], rx = Math.abs(leaf.c) * leaf.hw + Math.abs(leaf.s) * leaf.hh;
+        var ry = Math.abs(leaf.s) * leaf.hw + Math.abs(leaf.c) * leaf.hh;
+        x0 = Math.min(x0, leaf.x - rx); x1 = Math.max(x1, leaf.x + rx);
+        y0 = Math.min(y0, leaf.y - ry); y1 = Math.max(y1, leaf.y + ry);
+      }
+      return { x: (x0 + x1) * .5, y: (y0 + y1) * .5, hw: (x1 - x0) * .5, hh: (y1 - y0) * .5,
+        c: 1, s: 0, bottom: leaves[0].bottom, top: leaves[0].top, owner: p };
+    }
     var d = doorPose(p, propSize(p), animated);
     return { x: d.x, y: d.y, hw: d.width * .5, hh: d.depth * .5,
       c: Math.cos(d.yaw), s: Math.sin(d.yaw), bottom: d.bottom, top: d.top, owner: p };
   }
 
+  // 铁质双扇对开门：两个真实合页轴，门扇在中央留缝，各自反向转动。
+  // doorSwing 在森林侧取 -1，使同一扇北门始终朝庭院内开启。
+  function ironGatePoses(p, s, animated) {
+    var half = Math.max(8, s.sx * .5 - 3.5), gap = 1.2, width = half - gap * .5;
+    var yaw = p.rot || 0, angle = doorOpening(p, animated) * 1.40 * (p.doorSwing === -1 ? -1 : 1), leaves = [];
+    for (var side = -1; side <= 1; side += 2) {
+      var hinge = P.localToWorld(p.x, p.y, yaw, side * half, 0);
+      var leafYaw = yaw - side * angle;
+      var center = P.localToWorld(hinge.x, hinge.y, leafYaw, -side * width * .5, 0);
+      leaves.push({ x: center.x, y: center.y, hinge: hinge, yaw: leafYaw, side: side,
+        width: width, depth: 3.2, bottom: 2.2, top: s.h - 2 });
+    }
+    return leaves;
+  }
+
+  function doorLeafBounds(p, animated) {
+    if (p.doorStyle !== 'iron-double') return [doorBounds(p, animated)];
+    return ironGatePoses(p, propSize(p), animated).map(function (d) {
+      return { x: d.x, y: d.y, hw: d.width * .5, hh: d.depth * .5,
+        c: Math.cos(d.yaw), s: Math.sin(d.yaw), bottom: d.bottom, top: d.top, owner: p };
+    });
+  }
+
+  function drawIronGate(p, s) {
+    var yaw = p.rot || 0, depth = p.doorway ? p.th * P.T : 14;
+    var half = Math.max(8, s.sx * .5 - 3.5), postX = half + 4, pierX = postX + 5.5;
+    function frame(x, y, z, w, d, h, r, g, b, boost) {
+      P.localBox(p.x, p.y, yaw, x, y, z, w, d, h, r, g, b, boost || 1.08);
+    }
+    // 灰石门柱嵌进旧围墙，铁框通过三层锚板和穿墙螺栓安装，底脚固定在石基上。
+    frame(0, 0, .4, s.sx + 6, depth + 4, 1.5, 120, 132, 118);
+    for (var side = -1; side <= 1; side += 2) {
+      for (var course = 0; course < 5; course++) {
+        var tone = (course + (side > 0 ? 1 : 0)) % 2 ? 6 : 0;
+        frame(side * pierX, 0, course * (s.h + 3) / 5, 10.6, depth + 1,
+          (s.h + 3) / 5 - .5, 127 + tone, 139 + tone, 122 + tone);
+      }
+      frame(side * pierX, 0, s.h + 3, 14, depth + 4, 2.6, 150, 157, 137);
+      frame(side * pierX, 0, 1, 12, depth + 3, 3, 88, 107, 89);
+      frame(side * postX, 0, 1.9, 4.6, 7, s.h + 1, 49, 60, 57, 1.14);
+      frame(side * postX, 0, 1.9, 8, 11, 2, 72, 82, 74);
+      for (var level = 0; level < 3; level++) {
+        var z = 8 + level * (s.h - 17) / 2;
+        for (var face = -1; face <= 1; face += 2) {
+          var faceY = face * (depth * .5 + .8);
+          frame(side * (postX + 3), faceY, z, 11, 1.6, 4.5, 67, 78, 72);
+          for (var bolt = 0; bolt < 2; bolt++) {
+            frame(side * (postX + .5 + bolt * 5), faceY + face * 1.1, z + 1.4,
+              1.5, 1, 1.5, 130, 138, 122);
+          }
+        }
+        // 贯穿墙厚的安装耳板连接到铁立框，圆柱合页轴保持固定。
+        frame(side * postX, 0, z + 1, 4.4, depth + 2, 2.1, 65, 76, 70);
+        var hinge = P.localToWorld(p.x, p.y, yaw, side * half, 0);
+        P.octagonal(hinge.x, hinge.y, z - .6, 2, 2, 6.1, 1, 1, yaw, 89, 100, 89, true);
+        P.octagonal(hinge.x, hinge.y, z + 5.5, 2.2, 2.2, .9, 1, .8, yaw, 128, 136, 119, true);
+      }
+    }
+    // 焊接铁质横框；门槛中央的止挡和落地插销孔使闭合位置可读。
+    frame(0, 0, s.h + .4, postX * 2 + 5, 7.5, 3, 60, 73, 68, 1.18);
+    frame(0, 0, 1.9, 5.2, 6.2, 1.1, 79, 89, 78);
+
+    var leaves = ironGatePoses(p, s, true);
+    for (var index = 0; index < leaves.length; index++) {
+      var d = leaves[index], width = d.width, bottom = d.bottom, panelTop = s.h * .35, railZ = s.h - 10;
+      function leaf(x, y, z, w, thickness, h, r, g, b, boost) {
+        P.localBox(d.hinge.x, d.hinge.y, d.yaw, -d.side * x, y, z, w, thickness, h, r, g, b, boost || 1.12);
+      }
+      // 两扇均为锻铁：厚边框、下部铁板、上部透空竖杆，没有木纹或木芯。
+      leaf(width * .5, 0, bottom + 1.2, width - 3, 2, panelTop - bottom - 1.2, 56, 69, 65);
+      for (var stile = 0; stile < 2; stile++) {
+        leaf(stile ? width - 1.3 : 1.3, 0, bottom, 2.6, d.depth, railZ + 2.2 - bottom, 65, 78, 72);
+      }
+      for (var rail = 0; rail < 3; rail++) {
+        var rz = rail === 0 ? bottom : rail === 1 ? panelTop : railZ;
+        leaf(width * .5, 0, rz, width, 3.7, 2.2, 85, 99, 90, 1.17);
+      }
+      for (var bar = 0; bar < 6; bar++) {
+        var bx = 5.2 + bar * (width - 10.4) / 5;
+        leaf(bx, 0, panelTop + 2.2, 1.5, 1.8, railZ + 3.6 - panelTop - 2.2, 76, 92, 84);
+        var tip = P.localToWorld(d.hinge.x, d.hinge.y, d.yaw, -d.side * bx, 0);
+        P.octagonal(tip.x, tip.y, railZ + 3, 1.65, 1.35, 5, 1, .05, d.yaw, 110, 120, 103, true);
+      }
+      // 双面压边、铆钉、菱形锻铁饰片和拉手都跟随各自门扇转动。
+      for (var face = -1; face <= 1; face += 2) {
+        for (var trim = 0; trim < 2; trim++) {
+          leaf(width * .5, face * 1.3, trim ? panelTop - 3 : bottom + 4,
+            width - 9, .7, 1, 103, 115, 100);
+          leaf(trim ? width - 4.5 : 4.5, face * 1.3, bottom + 4,
+            1, .7, panelTop - bottom - 6, 87, 103, 90);
+        }
+        for (var rivet = 0; rivet < 4; rivet++) {
+          leaf(4.8 + rivet * (width - 9.6) / 3, face * 2.1, panelTop + .55,
+            1.1, .8, 1.1, 134, 140, 119);
+        }
+        var decoX = -d.side * width * .5, decoZ = (panelTop + railZ) * .5 + 2;
+        var diamond = [[decoX - 4, decoZ], [decoX, decoZ - 6], [decoX + 4, decoZ], [decoX, decoZ + 6]];
+        var corners = diamond.map(function (v) {
+          var q = P.localToWorld(d.hinge.x, d.hinge.y, d.yaw, v[0], face * 1.2);
+          return [q.x, q.y, v[1]];
+        });
+        if (face > 0) corners.reverse();
+        P.face(-Math.sin(d.yaw) * face, Math.cos(d.yaw) * face, 0, 92, 108, 94,
+          corners[0][0], corners[0][1], corners[0][2], corners[1][0], corners[1][1], corners[1][2],
+          corners[2][0], corners[2][1], corners[2][2], corners[3][0], corners[3][1], corners[3][2]);
+        leaf(width - 5, face * 2, panelTop - 2, 4.4, 1, 10, 48, 60, 57);
+        leaf(width - 5, face * 3.4, panelTop, 1.5, 1.4, 5, 123, 132, 115);
+        for (var bracket = 0; bracket < 2; bracket++) {
+          leaf(width - 5, face * 2.7, panelTop + bracket * 4, 2.3, 2.2, 1.1, 103, 115, 99);
+        }
+        // 雨后灰绿包浆与少量锈斑集中在下缘、接缝，避开过亮的新金属感。
+        leaf(width * .24, face * 1.45, bottom + 2.4, 4.5, .35, 1, 110, 79, 53, 1);
+        leaf(width * .65, face * 1.45, bottom + 2.8, 6, .35, 1.2, 65, 88, 68, 1);
+        for (var strap = 0; strap < 3; strap++) {
+          leaf(4.5, face * 1.9, 9 + strap * (s.h - 17) / 2, 9, 1.1, 2.2, 77, 91, 79);
+        }
+      }
+      if (d.side > 0) {
+        leaf(width - 2.1, 2.6, 2.2, 1.2, 1.3, 10, 120, 129, 110);
+        leaf(width - 3.2, 2.6, 11, 3.4, 1.3, 1.2, 120, 129, 110);
+      }
+      if (!(P.coverDrawing && P.coverDrawing())) {
+        P.castShadow(d.x, d.y, width * .43, panelTop, .18, p);
+        P.shadowDisc(d.x, d.y, width * .42, .20);
+      }
+    }
+  }
+
   function drawDoor(p, s) {
+    if (p.doorStyle === 'iron-double') { drawIronGate(p, s); return; }
     var yaw = p.rot || 0, depth = p.doorway ? p.th * P.T : s.sy * 1.4;
     var front = p.doorway ? depth * .5 - 2 : 0;
     var postX = s.sx * .5 + .2, postWidth = 4.6;
@@ -1142,6 +1288,7 @@
       return { models: keys.length, bytes: courtyardMeshBytes, triangles: triangles, maxModels: 10 };
     },
     doorBounds: doorBounds,
+    doorLeafBounds: doorLeafBounds,
     drawProp: drawProp,
     drawPropDecals: drawPropDecals
   };

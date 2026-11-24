@@ -1170,6 +1170,8 @@
 
   function propCoverKey(p, index) { return 'p:' + index; }
 
+  function boundaryCoverKey(index) { return 'f:' + index; }
+
   function fadeToAlpha(fade) { return 1 - (1 - coverFloorAlpha) * fade; }
 
   function coverAlpha(key) {
@@ -1243,12 +1245,16 @@
         if (!p || p.broken || p.kind === 'blood' || p.kind === 'sigil' || p.kind === 'rug' || p.kind === 'banner') continue;
         if (p.solidNow === false) continue;       // 开着的门不再是掩体
         if (p.kind === 'door' && G.Views && G.Views.props && G.Views.props.ready()) {
-          var leaf = G.Views.props.doorBounds(p);
-          var leafX = Math.abs(leaf.c) * leaf.hw + Math.abs(leaf.s) * leaf.hh;
-          var leafY = Math.abs(leaf.s) * leaf.hw + Math.abs(leaf.c) * leaf.hh;
-          var doorHit = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
-            leaf.x - leafX, leaf.y - leafY, leaf.bottom, leaf.x + leafX, leaf.y + leafY, leaf.top);
-          if (doorHit >= 0) hits[propCoverKey(p, i)] = doorHit;
+          var leaves = G.Views.props.doorLeafBounds(p);
+          for (var leafIndex = 0; leafIndex < leaves.length; leafIndex++) {
+            var leaf = leaves[leafIndex];
+            var leafX = Math.abs(leaf.c) * leaf.hw + Math.abs(leaf.s) * leaf.hh;
+            var leafY = Math.abs(leaf.s) * leaf.hw + Math.abs(leaf.c) * leaf.hh;
+            var doorHit = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
+              leaf.x - leafX, leaf.y - leafY, leaf.bottom, leaf.x + leafX, leaf.y + leafY, leaf.top);
+            var key = propCoverKey(p, i);
+            if (doorHit >= 0 && (hits[key] === undefined || doorHit < hits[key])) hits[key] = doorHit;
+          }
           continue;
         }
         if (p.kind === 'chest' && G.Chests) {
@@ -1268,6 +1274,17 @@
           p.x - sx, p.y - sy, 0, p.x + sx, p.y + sy, h);
         if (pt >= 0) hits[propCoverKey(p, i)] = pt;
       }
+    }
+    // 林墙是从现有不可通行地形派生的可视网格，不加入物件/存档列表。
+    // 仅检测冠层，树干与贴地根丛始终保持实体外观，避免淡出后露出空气墙。
+    var boundary = G.Views && G.Views.forestBoundary;
+    var trees = boundary && boundary.items ? boundary.items(world) : [];
+    for (var tree = 0; tree < trees.length; tree++) {
+      var crown = trees[tree], extent = Math.max(crown.rx, crown.ry) * 1.08;
+      var crownHit = rayBox(eyeX, eyeY, eyeZ, dx, dy, dz,
+        crown.x - extent, crown.y - extent, crown.z0,
+        crown.x + extent, crown.y + extent, crown.h);
+      if (crownHit >= 0) hits[boundaryCoverKey(crown.index)] = crownHit;
     }
     return hits;
   }
@@ -1527,7 +1544,12 @@
     var k = PROP_KINDS[p.kind];
     if (!k || k.flat || k.mounted || p.kind === 'lamp' || (p.kind === 'door' && p.solidNow === false)) return null;
     // 灯光缓存使用门扇的关门位置；黑幕下短暂开合不触发整图重新烘焙。
-    if (p.kind === 'door' && G.Views && G.Views.props && G.Views.props.ready()) return G.Views.props.doorBounds(p, false);
+    if (p.kind === 'door' && G.Views && G.Views.props && G.Views.props.ready()) {
+      var door = G.Views.props.doorBounds(p, false);
+      // 铁栅上半部透光，只让下部铁板成为连续遮光体。
+      if (p.doorStyle === 'iron-double') door.top = G.Views.props.propSize(p).h * .35 + 2.2;
+      return door;
+    }
     var height = p.h === undefined ? k.h : p.h;
     if (k.occluderHeight) height *= k.occluderHeight;
     if (height <= 1) return null;
@@ -1663,6 +1685,7 @@
 
     if (game.world) {
       drawWorld(game.world);
+      if (G.Views && G.Views.forestBoundary) G.Views.forestBoundary.draw(game.world, false);
 
       // 手工地图的出口通常是门 / 剧情触发点，默认不画那个发光旋涡；
       // 想要的话在地图数据里写 showExit: true
@@ -1685,6 +1708,7 @@
       var drawables = [];
       for (i = 0; i < game.enemies.length; i++) drawables.push(game.enemies[i]);
       if (game.player) drawables.push(game.player);
+      if (G.NPCs) drawables = drawables.concat(G.NPCs.list(game));
       if (game.world.props) {
         for (i = 0; i < game.world.props.length; i++) {
           var pr = game.world.props[i];
@@ -1699,6 +1723,7 @@
         var d = drawables[i];
         if (d.__prop) drawProp(d.__prop, game.time);
         else if (d.kind === 'player') drawPlayer(d, game.time);
+        else if (d.kind === 'npc') G.Views.entities.drawNPC(d, game.time);
         else drawEnemy(d, game.time);
       }
 
@@ -1707,6 +1732,7 @@
       if (G.Views && G.Views.scene && G.Views.scene.ready() && G.Views.scene.drawFadedWalls) {
         G.Views.scene.drawFadedWalls(game.world);
       }
+      if (G.Views && G.Views.forestBoundary) G.Views.forestBoundary.draw(game.world, true);
       if (game.world.props) {
         for (i = 0; i < game.world.props.length; i++) {
           var coverProp = game.world.props[i];
@@ -1881,6 +1907,27 @@
   /* 视图层需要的图元与数据。做成一个显式端口，而不是把内部函数挂到
      G.Render3D 上：端口只有一个方向（渲染器 -> 视图），视图层拿不到
      像素缓冲、z-buffer 和着色函数，也就改不坏它们。 */
+  // 保守 AABB 视锥检查：八角只有全部位于同一裁剪平面外才拒绝。
+  // 不除以深度，跨近平面的冠层仍保留；一个像素的边缘余量避免临界闪动。
+  function boundsVisible(x0, y0, z0, x1, y1, z1) {
+    var outside = 31;
+    for (var i = 0; i < 8; i++) {
+      var dx = (i & 1 ? x1 : x0) - eyeX, dy = (i & 2 ? y1 : y0) - eyeY;
+      var dz = (i & 4 ? z1 : z0) - eyeZ;
+      var depth = dx * fX + dy * fY + dz * fZ;
+      var vx = (dx * rX + dy * rY + dz * rZ) * FSCALE;
+      var vy = (dx * uX + dy * uY + dz * uZ) * FSCALE;
+      var flags = depth < NEAR ? 1 : 0;
+      if (vx < -(HW + 1) * depth) flags |= 2;
+      if (vx > (HW + 1) * depth) flags |= 4;
+      if (vy > (HH + 1) * depth) flags |= 8;
+      if (vy < -(HH + 1) * depth) flags |= 16;
+      outside &= flags;
+      if (!outside) return true;
+    }
+    return false;
+  }
+
   var viewPort = {
     T: T,
     PROP_KINDS: PROP_KINDS,
@@ -1908,12 +1955,14 @@
     planeYSpan: planeYSpan,
     rowXSpan: rowXSpan,
     rowSpan: function () { return { lo: rowSpan.lo, hi: rowSpan.hi }; },
+    boundsVisible: boundsVisible,
     qualityLevel: function () { return qualityIndex; },
     torchSpot: torchSpot,
     /* 掩体透视只读端口：视图层据此把正在淡出的墙/道具从主 pass 跳过，
        回绘通道再由渲染器统一设 _coverAlpha。 */
     wallFade: wallCoverAlpha,
     propFade: propCoverAlpha,
+    boundaryFade: function (index) { return coverAlpha(boundaryCoverKey(index)); },
     coverDrawing: function () { return _coverDrawing; },
     beginCover: function (alpha) { _coverDrawing = true; _coverAlpha = alpha; },
     endCover: function () { _coverDrawing = false; _coverAlpha = 1; },
@@ -1958,6 +2007,7 @@
   if (G.Views && G.Views.props) G.Views.props.init(viewPort);
   if (G.Views && G.Views.entities) G.Views.entities.init(viewPort);
   if (G.Views && G.Views.scene) G.Views.scene.init(viewPort);
+  if (G.Views && G.Views.forestBoundary) G.Views.forestBoundary.init(viewPort);
   if (G.Views && G.Views.effects) G.Views.effects.init(viewPort);
   /* ---------------- 对外 ---------------- */
   G.Render3D = {

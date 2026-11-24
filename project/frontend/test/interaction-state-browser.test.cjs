@@ -70,10 +70,14 @@ async function main(){
     await press('KeyE');assert.equal(await evaluate('G.Story.flag("onceCount")'),1);
     console.log('PASS consumed one-shot location stays dim and cannot be triggered again');
 
-    // Reload actual shipped events for the item-confirmation branch.
+    // startStory loads Game.save, so seed that durable fixture as well as Story's
+    // runtime. Otherwise the key and skipped opening dialogue are discarded.
     await load();await evaluate(`G.Story.load({story:{flags:{ch1_钥匙:1},seen:{'hall.awake':1},interactions:{}}});
+      G.Story.flush(G.Game.save);
       G.Game.startStory('ch1.hall');G.Game.enemies=[];const a=G.Game.world.markers['地窖门'];
       G.Game.player.x=a.x;G.Game.player.y=a.y-42;G.Render3D.snap(a.x,a.y-42);`);await frames(40);
+    assert.equal(await evaluate('G.Story.flag("ch1_钥匙")'),1);
+    assert.equal(await evaluate('G.Game.state'),'playing','the seeded opening dialogue must remain skipped');
     await press('KeyE');assert.equal(await evaluate('G.ItemChoice.isOpen()'),true);
     await press('Escape');await frames(35);
     assert.equal((await hint('hall.door_open')).visited,'false');assert.equal((await hint('hall.door_open')).brightness,1);
@@ -86,7 +90,7 @@ async function main(){
     assert.equal((await hint('hall.door_already_open')).visited,'true');
     console.log('PASS cancelled picker stays bright; confirmed door shares saved history with its open variant');
 
-    await evaluate('G.Story.reset()');await frames(1);assert.deepEqual(await evaluate('G.Save.read().story.interactions'),{});
+    await evaluate('document.getElementById("btn-reset-story").click()');await frames(1);assert.deepEqual(await evaluate('G.Save.read().story.interactions'),{});
     assert.deepEqual(errors,[]);console.log('PASS reset clears interaction history; no browser exceptions');
   }finally{
     if(ws?.readyState===WebSocket.OPEN){await command('Browser.close').catch(()=>{});ws.close();}

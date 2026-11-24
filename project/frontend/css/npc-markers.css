@@ -1,0 +1,54 @@
+/* NPC 专属轮廓独立于 .interaction-marker / .interaction-pin。E 仅是旁置操作键。 */
+.npc-interaction-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 36px;
+  height: 38px;
+  margin-left: -18px;
+  margin-top: -38px;
+  color: #efd08b;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 2px 2px #000b);
+}
+.npc-quest-icon { display: block; width: 100%; height: 100%; }
+.npc-marker-emblem { display: block; width: 36px; height: 38px; }
+.npc-marker-key {
+  position: absolute;
+  right: -15px;
+  bottom: 0;
+  width: 19px;
+  height: 21px;
+  display: none;
+  place-items: center;
+  border: 1px solid #f0d99c;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: #122219;
+  color: #fff0c8;
+  font: 700 12px/1 var(--font);
+}
+.npc-marker-count { position: absolute; right: -4px; top: -3px; padding: 0 3px; min-width: 13px; border: 1px solid #a69670; border-radius: 6px; background: #101e19; color: #eed5a0; font: 10px/13px var(--font); text-align: center; }
+.npc-marker-count[hidden] { display: none; }
+.npc-interaction-marker.is-focused { z-index: 2; }
+.npc-interaction-marker.is-focused .npc-marker-key { display: grid; }
+.npc-interaction-marker.is-focused .npc-marker-emblem { filter: drop-shadow(0 0 3px #d8c08c80); }
+.npc-interaction-marker[data-npc-state="completed"] { opacity: .8; }
+.npc-interaction-marker.scene-title-occluded { visibility: hidden; }
+.prompt-npc-icon { display: none; width: 30px; height: 32px; flex: 0 0 30px; }
+.npc-interaction-prompt .prompt-npc-icon { display: block; }
+.npc-interaction-prompt .prompt-action { color: #e0c593; letter-spacing: .08em; }
+.npc-interaction-prompt .prompt-status { color: #e7d4ad; }
+@container game (max-width: 640px) {
+  .npc-interaction-marker { width: 30px; height: 32px; margin-left: -15px; margin-top: -32px; }
+  .npc-marker-emblem { width: 30px; height: 32px; }
+  .npc-marker-key { right: -13px; width: 17px; height: 19px; font-size: 11px; }
+  .npc-interaction-prompt { gap: 7px; }
+  .prompt-npc-icon { width: 24px; height: 26px; flex-basis: 24px; }
+  .npc-interaction-prompt .prompt-status { font-size: 10px; padding-left: 6px; }
+}
+/* 竖屏中的游戏区域很矮，当前交谈目标优先；日志入口仍可使用。 */
+@container game (max-height: 280px) {
+  .hud.npc-target-focused .quest-tracker { display: none; }
+}

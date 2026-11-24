@@ -15,7 +15,9 @@ function runtime() {
 }
 test('imports all existing scenes and round-trips into real map parser', () => {
   const r = runtime();
-  assert.equal(r.project.scenes.length, 2);
+  assert.deepEqual(Array.from(r.project.scenes, scene => scene.id), Array.from(r.G.Map.ids()));
+  for (const id of ['ch1.hall', 'ch1.cellar', 'ch1.courtyard', 'ch1.forest'])
+    assert.ok(r.project.scenes.some(scene => scene.id === id), id + ': map is editable');
   for (const s of r.project.scenes) {
     const source = r.G.Map.get(s.id), compiled = r.AbyssEditorModel.compileScene(s);
     assert.equal(compiled.props.length, source.props.length);

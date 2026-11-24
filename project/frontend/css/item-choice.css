@@ -83,5 +83,5 @@
   #item-choice-picker .choice-empty strong { font-size: 14px; }
 }
 
-#item-choice-picker .choice-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #9e8657 #13251c; grid-auto-rows: calc((100% - 10px) / 3); }
+#item-choice-picker .choice-list { overflow-y: auto; overscroll-behavior: contain; grid-auto-rows: calc((100% - 10px) / 3); }
 @media (prefers-reduced-motion: reduce) { #item-choice-picker * { transition: none !important; animation: none !important; } }

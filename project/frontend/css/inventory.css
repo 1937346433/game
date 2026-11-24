@@ -322,8 +322,6 @@
   height: 28.2%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #8e6c40 #e6c899;
   pointer-events: auto;
 }
 .inventory-tip-desc,
@@ -388,7 +386,7 @@
   .inventory-close { left: auto; right: 1%; top: 0; width: 42px; height: 42px; }
   .inventory-mobile-close-art { display: block; }
   .inventory-place { display: none; }
-  .inventory-body { inset: 44px 0 25px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #9e8657 #13251c; }
+  .inventory-body { inset: 44px 0 25px; overflow-y: auto; overscroll-behavior: contain; }
   .inventory-pack { position: relative; inset: auto; width: 100%; aspect-ratio: 958 / 610; }
   .inventory-tip { position: relative; inset: auto; width: 100%; aspect-ratio: 556 / 620; margin-top: 8px; }
   .inventory-panel-art { display: block; }

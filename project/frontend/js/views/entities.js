@@ -277,10 +277,26 @@
     P.emissive(false);
   }
 
+  function drawNPC(npc, time) {
+    var x = npc.x, y = npc.y, yaw = npc.yaw, c = npc.robe;
+    var breath = Math.sin(time * 1.7 + x) * .4;
+    P.shadowDisc(x, y, 12, .3);
+    P.localBox(x, y, yaw, -4, 0, 0, 6, 7, 8, 48, 43, 37, 1);
+    P.localBox(x, y, yaw, 4, 0, 0, 6, 7, 8, 48, 43, 37, 1);
+    P.localBox(x, y, yaw, 0, 0, 7, 17, 12, 20, c[0], c[1], c[2], 1);
+    P.localBox(x, y, yaw, 0, 0, 22 + breath, 13, 10, 7, c[0] * .8, c[1] * .8, c[2] * .8, 1);
+    P.localBox(x, y, yaw, 0, 0, 28 + breath, 10, 9, 10, 207, 174, 135, 1);
+    P.localBox(x, y, yaw, 0, -1, 35 + breath, 12, 10, 4, 90, 83, 69, 1);
+    P.localBox(x, y, yaw, -10, 0, 14 + breath, 5, 7, 12, c[0], c[1], c[2], 1);
+    P.localBox(x, y, yaw, 10, 0, 14 + breath, 5, 7, 12, c[0], c[1], c[2], 1);
+    P.localBox(x, y, yaw, 0, 0, 13, 18, 13, 3, 123, 101, 62, 1);
+  }
+
   G.Views.entities = {
     init: function (prim) { P = prim; },
     ready: function () { return !!P; },
     drawPlayer: drawPlayer,
+    drawNPC: drawNPC,
     drawEnemy: drawEnemy,
     drawBullet: drawBullet,
     drawPickup: drawPickup

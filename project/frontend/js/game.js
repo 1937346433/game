@@ -104,6 +104,7 @@
         /* 变量一变，手工地图上的"条件障碍"可能就换态了（钥匙到手 → 门开）。
            重建障碍表比每帧重新求值便宜得多：flag 的变化频率是人类按键级的。 */
         if (Game.world && Game.world.props && G.Map) G.Map.refreshBlocks(Game.world);
+        if (G.Quests) G.Quests.sync(Game);
         if (Game.save) Game.persist();
       });
     }
@@ -123,6 +124,7 @@
     this.bindUI();
     if (G.Inventory) G.Inventory.init(this);
     if (G.ItemChoice) G.ItemChoice.init(this);
+    if (G.QuestUI) G.QuestUI.init(this);
     if (this.mode) this.mode.init(this);
     else if (!(G.EditorRuntime && G.EditorRuntime.isPreview)) {
       this.bindPersistence();
@@ -359,6 +361,7 @@
       this.currentMap = s.currentMap; this.floor = this.world.floor; this.player = p;
       this.enemies = current.enemies; this.bullets = current.bullets; this.pickups = current.pickups;
       this.stats = s.stats; this.seedBase = s.seedBase; this.elapsed = s.elapsed; this.time = s.time;
+      if (G.Quests && G.Quests.seedHistory) G.Quests.seedHistory('kill', '*', this.stats.kills);
       this.layerStartHp = s.restart.hp; this.layerStartMovement = s.restart.movement;
       this.layerStartAt = s.restart.at; this.layerStartFace = s.restart.face;
       this.carryHp = undefined; this.deathMap = null; this.doorTransition = null;
@@ -379,6 +382,7 @@
       if (G.BottledFlame) G.BottledFlame.restore(this, s.effects.flame);
       if (s.state === 'paused' && unlockAudio === false && this.state === 'playing') this.pause();
       else if (s.state === 'inventory' && this.state === 'playing' && G.Inventory) G.Inventory.open(this);
+      else if (s.state === 'quests' && this.state === 'playing' && G.QuestUI) G.QuestUI.open(this);
       else if (s.state === 'item-choice' && this.state === 'playing' && s.itemChoice) G.ItemChoice.restore(this, s.itemChoice);
       if (G.EditorRuntime) G.EditorRuntime.onMapLoaded(this.currentMap);
       this._activeSession = true; this.save.resumeSlot = slot; this._autosaveElapsed = 0;
@@ -1078,6 +1082,8 @@
         G.ItemChoice && G.ItemChoice.isOpen())) G.PlayerAttack.clearBuffer(this.player);
     if (G.EditorRuntime && G.EditorRuntime.isEditing()) return;
     if (document.hidden) return; // 后台保持离开时的状态，避免保存后继续移动或被攻击。
+    if (G.QuestUI) G.QuestUI.update(this);
+    if (this.state === 'quests') return;
     if (this.doorTransition) { this.updateDoorTransition(dt); return; }
     if (G.ItemChoice && G.ItemChoice.isOpen()) {
       G.ItemChoice.update(this);
@@ -1225,6 +1231,7 @@
   /* 3D 像素管线：由 render3d.js 负责美术（低分辨率缓冲 + z-buffer + 平面着色），
      game.js 只保留 HUD / 暗角 / 楼层角标这些屏幕空间叠加层。 */
   Game.render = function (dt) {
+    if (G.QuestUI) G.QuestUI.update(this);
     var ctx = this.ctx;
     if (!ctx) return;
 

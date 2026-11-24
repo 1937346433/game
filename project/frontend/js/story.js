@@ -246,7 +246,7 @@
     if (typeof cond === 'function') {
       try { return !!cond(f); } catch (err) { report('条件函数抛错：' + err.message); return false; }
     }
-    if (typeof cond === 'object') return true;
+    if (typeof cond === 'object') return !!(G.Quests && G.Quests.test && G.Quests.test(cond));
 
     var ast = compile(String(cond));
     if (!ast) return false;
@@ -406,6 +406,10 @@
   var MAX_STEPS = 20000;   // 单帧指令上限：goto 成环时用来兜底，而不是让页面卡死
 
   function step(game) {
+    return transaction(function () { return stepCommands(game); });
+  }
+
+  function stepCommands(game) {
     var guard = 0;
     while (vm.stack.length) {
       if (++guard > MAX_STEPS) {
@@ -423,8 +427,25 @@
   }
 
   function pushFrame(cmds, game) {
+    trimFrames();
     vm.stack.push({ cmds: cmds || [], i: 0 });
     step(game);
+  }
+
+  function trimFrames() {
+    while (vm.stack.length && vm.stack[vm.stack.length - 1].i >= vm.stack[vm.stack.length - 1].cmds.length) vm.stack.pop();
+  }
+
+  function choiceEnabled(option) {
+    return option && option.disabled !== true && testCond(option.enabled, flags);
+  }
+
+  function moveChoice(direction) {
+    var c = vm.choice;
+    for (var n = 1; n <= c.options.length; n++) {
+      var index = (c.index + direction * n + c.options.length * n) % c.options.length;
+      if (choiceEnabled(c.options[index])) { c.index = index; return; }
+    }
   }
 
   function exec(cmd, game) {
@@ -449,6 +470,7 @@
         if (!opts.length) { report('事件 "' + (vm.event ? vm.event.id : '?') + '" 的 choice 没有任何可用分支'); return false; }
         showBox(cmd.who, cmd.text, cmd.portrait);
         vm.choice = { options: opts, index: 0, clicked: false };
+        if (!choiceEnabled(opts[0])) moveChoice(1);
         vm.blocked = { kind: 'choice' };
         if (G.Portrait && G.Portrait.setState) G.Portrait.setState('listening');
         fillChoices();
@@ -461,6 +483,19 @@
         if (vm.waitLeft <= 0) return false;
         vm.blocked = { kind: 'wait' };
         return true;
+
+      // Dialogue trees compile to JSON commands, so session saves can resume a
+      // choice without rerunning acceptance, talk progress, or reward callbacks.
+      case 'dialogue':
+      case 'dialogue-node':
+      case 'dialogue-select':
+      case 'dialogue-end': {
+        if (!G.Dialogue || !G.Dialogue.commands) { report('NPC 对话系统尚未加载'); return false; }
+        var dialogueCommands = G.Dialogue.commands(cmd, game);
+        trimFrames();
+        if (dialogueCommands && dialogueCommands.length) vm.stack.push({ cmds: dialogueCommands, i: 0 });
+        return false;
+      }
 
       /* ---------- 状态类 ---------- */
       case 'set': {
@@ -562,6 +597,19 @@
      ============================================================ */
   var onChange = null;   // 事件结束时回调（game.js 用来落盘）
   var flagRevision = 0;  // 重复调查后终于满足领取条件，也必须在对白出现时保存奖励。
+  var transactionDepth = 0, changePending = false;
+  function changed() {
+    if (transactionDepth) { changePending = true; return; }
+    if (onChange) onChange();
+  }
+  function transaction(fn) {
+    transactionDepth++;
+    try { return fn(); }
+    finally {
+      transactionDepth--;
+      if (!transactionDepth && changePending) { changePending = false; if (onChange) onChange(); }
+    }
+  }
 
   // Stable identity follows a place, not its translated label, list order, or
   // open/closed event variant. Procedural floors also include their map seed.
@@ -635,7 +683,7 @@
     step(game);
     // Save on acceptance, even while dialogue is open. Closing or refreshing
     // that page must not lose the visit; cancelled item pickers never get here.
-    if (vm.active && onChange && (interactionChanged || committedItem || flagRevision !== acceptedRevision)) onChange();
+    if (vm.active && (interactionChanged || committedItem || flagRevision !== acceptedRevision)) changed();
     return true;
   }
 
@@ -648,7 +696,7 @@
     vm.clickAdvance = false;
     hideUI();
     if (game && game.state === 'story') game.state = 'playing';
-    if (onChange) onChange();
+    changed();
   }
 
   function tickVM(dt, game) {
@@ -689,8 +737,10 @@
     if (vm.blocked.kind === 'choice') {
       var c = vm.choice;
       var total = c.options.length;
-      if (G.Input.pressed('up')) { c.index = (c.index - 1 + total) % total; fillChoices(); }
-      if (G.Input.pressed('down')) { c.index = (c.index + 1) % total; fillChoices(); }
+      if (G.Input.pressed('up')) { moveChoice(-1); fillChoices(); }
+      if (G.Input.pressed('down')) { moveChoice(1); fillChoices(); }
+      var availability = c.options.map(choiceEnabled).join(',');
+      if (availability !== c.availability) { c.availability = availability; fillChoices(); }
 
       var take = c.clicked;
       c.clicked = false;
@@ -699,6 +749,12 @@
 
       consumeAdvance();
       var picked = c.options[c.index];
+      // The inventory or quest state may have changed after this choice opened.
+      if (!choiceEnabled(picked) || !testCond(picked.cond, flags)) {
+        fillChoices();
+        if (game && game.toast) game.toast(picked.disabledText || '当前条件不满足。');
+        return;
+      }
       if (typeof picked.onSelect === 'function') {
         var inputValue = el && el.input ? el.input.value : '';
         finish(game);
@@ -842,10 +898,12 @@
       var place = interactionKey(inter[i], game), visited = hasInteracted(inter[i], game);
       if (places[place]) continue;
       places[place] = true;
+      var npc = inter[i].npcId && G.NPCs && G.NPCs.marker ? G.NPCs.marker(inter[i].npcId) : null;
       out.push({ id: inter[i].id, x: a.x, y: a.y, kind: 'interact', label: inter[i].label || '',
+        npcId: inter[i].npcId || null, npcState: npc && npc.state, npcCount: npc && npc.count,
         stateKey: place, interacted: visited, actionable: true,
         near: inInteractRange(inter[i], p, a),
-        focused: promptTarget === inter[i].id, hintZ: inter[i].hintZ, hintStatus: inter[i].hintStatus || (visited ? '已交互' : '') });
+        focused: promptTarget === inter[i].id, hintZ: inter[i].hintZ, hintStatus: npc ? npc.label : inter[i].hintStatus || (visited ? '已交互' : '') });
     }
 
     // Keep a subdued location marker after a one-shot action is consumed.
@@ -878,6 +936,7 @@
   var el = null;
   var lastPrompt = null;
   var promptTarget = null, promptStatus = '';
+  var promptNpcState = '';
 
   function ensureDom() {
     if (el) return el;
@@ -892,10 +951,11 @@
       choices: d.getElementById('dlg-choices'),
       prompt: d.getElementById('prompt')
     };
-    el.promptKey = d.getElementById('prompt-key');
     el.promptAction = d.getElementById('prompt-action');
     el.promptLabel = d.getElementById('prompt-label');
     el.promptStatus = d.getElementById('prompt-status');
+    el.promptNpcIcon = d.getElementById('prompt-npc-icon');
+    el.hud = d.getElementById('hud');
 
     el.inputRow = d.getElementById('dlg-input-row');
     el.inputLabel = d.getElementById('dlg-input-label');
@@ -910,7 +970,7 @@
       el.choices.addEventListener('click', function (ev) {
         var t = ev.target;
         var btn = t && t.closest ? t.closest('button[data-idx]') : null;
-        if (!btn || !vm.choice) return;
+        if (!btn || btn.disabled || !vm.choice) return;
         vm.choice.index = Number(btn.getAttribute('data-idx')) || 0;
         vm.choice.clicked = true;
         fillChoices();
@@ -974,9 +1034,12 @@
     var opts = vm.choice.options;
     var html = '';
     for (var i = 0; i < opts.length; i++) {
+      var enabled = choiceEnabled(opts[i]);
       html += '<button type="button" data-idx="' + i + '"' +
+        (enabled ? '' : ' disabled aria-disabled="true"') +
         (i === vm.choice.index ? ' class="active"' : '') + '>' +
-        escapeHtml(opts[i].label === undefined ? '选项 ' + (i + 1) : opts[i].label) + '</button>';
+        escapeHtml(opts[i].label === undefined ? '选项 ' + (i + 1) : opts[i].label) +
+        (!enabled && opts[i].disabledText ? ' <small>（' + escapeHtml(opts[i].disabledText) + '）</small>' : '') + '</button>';
     }
     e.choices.innerHTML = html;
     e.choices.classList.remove('hidden');
@@ -1007,17 +1070,26 @@
 
   function setPrompt(text, target, game) {
     var id = target && (target.markerId || target.id) || null;
-    var status = target && (target.hintStatus || (target.interacted || target.trigger === 'interact' && hasInteracted(target, game || G.Game) ? '已交互' : '')) || '';
-    if (text === lastPrompt && id === promptTarget && status === promptStatus) return;
+    var npc = target && target.npcId && G.NPCs && G.NPCs.marker ? G.NPCs.marker(target.npcId) : null;
+    var npcState = npc ? npc.state : '';
+    var status = npc ? npc.label : target && (target.hintStatus || (target.interacted || target.trigger === 'interact' && hasInteracted(target, game || G.Game) ? '已交互' : '')) || '';
+    if (text === lastPrompt && id === promptTarget && status === promptStatus && npcState === promptNpcState) return;
     lastPrompt = text;
     promptTarget = id;
     promptStatus = status;
+    promptNpcState = npcState;
     var e = ensureDom();
     if (!e.prompt) return;
-    if (e.promptKey && e.promptAction && e.promptLabel) {
+    e.prompt.classList.toggle('npc-interaction-prompt', !!npc);
+    if (e.hud) e.hud.classList.toggle('npc-target-focused', !!npc && !!text);
+    e.prompt.setAttribute('data-npc-state', npcState);
+    if (e.promptNpcIcon) {
+      e.promptNpcIcon.textContent = '';
+      if (npc && G.NPCMarkers) e.promptNpcIcon.appendChild(G.NPCMarkers.create(npc.state));
+    }
+    if (e.promptAction && e.promptLabel) {
       var parts = /^按\s*([A-Za-z0-9]+)\s*([^：:]*)(?:[：:]\s*(.*))?$/.exec(text);
-      e.promptKey.textContent = parts ? parts[1] : 'E';
-      e.promptAction.textContent = parts && parts[3] ? parts[2].trim() : '交互';
+      e.promptAction.textContent = npc ? npc.state === 'talk' ? 'NPC 交谈' : 'NPC 任务对话' : parts && parts[3] ? parts[2].trim() : '交互';
       e.promptLabel.textContent = parts ? (parts[3] || parts[2].trim()) : text;
       if (e.promptStatus) {
         e.promptStatus.textContent = status;
@@ -1066,6 +1138,8 @@
         if (!cmd || typeof cmd !== 'object' || typeof cmd.t !== 'string') return false;
         if (cmd.t === 'if') return commands(cmd.then || [], depth + 1) && commands(cmd.else || [], depth + 1);
         if (cmd.t === 'choice') return options(cmd.options || [], depth + 1);
+        if (['dialogue', 'dialogue-node', 'dialogue-select', 'dialogue-end'].includes(cmd.t))
+          return !!(G.Dialogue && G.Dialogue.validCommand && G.Dialogue.validCommand(cmd));
         return ['say', 'wait', 'set', 'add', 'play', 'shake', 'flash', 'call', 'goto', 'end', 'door', 'tp', 'log'].includes(cmd.t);
       });
     }
@@ -1141,6 +1215,7 @@
       }
     }
     if (G.Inventory && G.Inventory.restoreLayout) G.Inventory.restoreLayout(save && save.story && save.story.inventoryLayout, 'story');
+    if (G.Quests && G.Quests.loadState) G.Quests.loadState(save && save.story && save.story.quests);
     return { flags: flags, seen: seen, interactions: interactions };
   }
 
@@ -1148,6 +1223,7 @@
     if (!save) return false;
     save.story = { flags: flags, seen: seen, interactions: interactions };
     if (G.Inventory && G.Inventory.captureLayout) save.story.inventoryLayout = G.Inventory.captureLayout('story');
+    if (G.Quests && G.Quests.exportState) save.story.quests = G.Quests.exportState();
     return true;
   }
 
@@ -1162,9 +1238,10 @@
     interactionRevision++;
     pending.length = 0;
     if (G.Inventory && G.Inventory.restoreLayout) G.Inventory.restoreLayout([], 'story');
+    if (G.Quests && G.Quests.reset) G.Quests.reset();
     anchorWarned = {};
     if (vm.active) finish(G.Game);
-    if (onChange) onChange();
+    changed();
   }
 
   function progress() {
@@ -1203,13 +1280,13 @@
     setFlag: function (k, v) {
       var before = flags[k]; flags[k] = normalizeItemQuantity(k, v);
       if (G.Inventory && G.Inventory.quantityChanged) G.Inventory.quantityChanged(k, before, flags[k]);
-      if (onChange) onChange(); return flags[k];
+      changed(); return flags[k];
     },
     addFlag: function (k, n) {
       var before = flags[k];
       flags[k] = normalizeItemQuantity(k, numOf(flags[k]) + numOf(n));
       if (G.Inventory && G.Inventory.quantityChanged) G.Inventory.quantityChanged(k, before, flags[k]);
-      if (onChange) onChange();
+      changed();
       return flags[k];
     },
     hasSeen: function (id) { return !!seen[id]; },
@@ -1241,6 +1318,8 @@
         choiceIndex: vm.choice ? vm.choice.index : -1,
         choiceCount: vm.choice ? vm.choice.options.length : 0,
         labels: vm.choice ? vm.choice.options.map(function (o) { return o.label; }) : [],
+        disabled: vm.choice ? vm.choice.options.map(function (o) { return !choiceEnabled(o); }) : [],
+        enabled: vm.choice ? vm.choice.options.map(choiceEnabled) : [],
         prompt: lastPrompt
       };
     },
@@ -1260,6 +1339,8 @@
 
     /* 事件结束时的回调（game.js 挂落盘） */
     onChange: function (fn) { onChange = fn || null; },
+    transaction: transaction,
+    changed: changed,
 
     /* --- 无窗口自检 --- */
     selfTest: function () {
@@ -1296,6 +1377,7 @@
       var keepEvents = events, keepById = byId, keepSeen = seen, keepFlags = flags, keepOnChange = onChange;
       var keepInteractions = interactions, keepRevision = interactionRevision;
       var keepLayout = G.Inventory && G.Inventory.captureLayout ? G.Inventory.captureLayout('story') : null;
+      var keepQuests = G.Quests && G.Quests.exportState ? G.Quests.exportState() : null;
       events = []; byId = {}; seen = {}; flags = {}; interactions = Object.create(null); onChange = null;
 
       var stub = { state: 'playing', floor: 1, time: 0, world: null, player: null };
@@ -1346,6 +1428,7 @@
       events = keepEvents; byId = keepById; seen = keepSeen; flags = keepFlags; onChange = keepOnChange;
       interactions = keepInteractions; interactionRevision = keepRevision;
       if (keepLayout && G.Inventory.restoreLayout) G.Inventory.restoreLayout(keepLayout, 'story');
+      if (keepQuests && G.Quests.loadState) G.Quests.loadState(keepQuests);
       if (vm.active) finish(null);
 
       return { total: out.length, pass: countPass(out), cases: out };

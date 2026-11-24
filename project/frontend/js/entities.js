@@ -305,6 +305,7 @@
   }
 
   function damageEnemy(g, e, dmg, crit, dx, dy, knock) {
+    if (!e.alive || !(dmg > 0) || !Number.isFinite(dmg)) return;
     e.hp -= dmg;
     if (G.Blood) G.Blood.impact(g, e, dx, dy, dmg);
     e.hurtFlash = 0.16;
@@ -324,6 +325,7 @@
   }
 
   function killEnemy(g, e) {
+    if (!e.alive) return;
     e.alive = false;
     g.stats.kills++;
     G.Audio.play('kill');
@@ -344,6 +346,7 @@
     if (Math.random() < 0.16) {
       g.pickups.push({ type: 'heart', x: e.x, y: e.y, bob: Math.random() * 6.28, life: 20 });
     }
+    if (G.Quests) G.Quests.notify('kill', e.type, 1, g);
   }
 
   /* ============================================================

@@ -116,7 +116,8 @@ namespace AbyssCode.Tests
             Equal(1, EngineModel.Num(project, "schemaVersion"), "schema version");
             Equal("ch1.hall", EngineModel.AsString(project, "entry"), "entry scene");
             var scenes = EngineModel.AsArray(project["scenes"]);
-            Equal(2, scenes.Count, "two scenes imported");
+            foreach (string id in new[] { "ch1.hall", "ch1.cellar", "ch1.courtyard", "ch1.forest" })
+                Check(scenes.Exists(delegate(object entry) { return EngineModel.AsString(EngineModel.AsObject(entry), "id") == id; }), id + " imported");
             var hall = EngineModel.AsObject(scenes[0]);
             Equal("ch1.hall", EngineModel.AsString(hall, "id"), "first scene id");
             Equal("一层 · 门厅", EngineModel.AsString(hall, "name"), "scene name from map data");
@@ -135,9 +136,9 @@ namespace AbyssCode.Tests
                 else if (type == "prop") props++;
                 else if (type == "spawn") spawns++;
             }
-            Equal(9, markers, "hall markers");
+            Check(markers >= 9, "hall markers and scene connections imported");
             Equal(3, anchors, "three anchors");
-            Equal(42, props, "hall props including 19 new decorations");
+            Check(props >= 42, "hall props including decorations and scene doors");
             Equal(3, spawns, "hall spawns");
 
             var desk = EngineModel.Nodes(hall).Find(delegate(Dictionary<string, object> n)
@@ -150,6 +151,17 @@ namespace AbyssCode.Tests
             var scene = EngineModel.AsObject(scenes[1]);
             Equal("ch1.cellar", EngineModel.AsString(scene, "id"), "second scene id");
             Check(EngineModel.AsArray(EngineModel.AsObject(scene["base"])["tiles"]).Count == 20, "cellar rows");
+            var forest = EngineModel.AsObject(scenes.Find(delegate(object entry) { return EngineModel.AsString(EngineModel.AsObject(entry), "id") == "ch1.forest"; }));
+            var forestMap = EngineModel.CompileScene(forest);
+            var forestTiles = EngineModel.AsArray(forestMap["tiles"]);
+            Equal(56, forestTiles.Count, "forest preserves all northward rows");
+            Equal(32, ((string)forestTiles[0]).Length, "forest columns");
+            Equal(true, (bool)forestMap["outdoors"], "forest outdoors retained");
+            Equal("after-rain", EngineModel.AsString(forestMap, "weather"), "forest weather retained");
+            var undergrowth = EngineModel.AsObject(EngineModel.AsObject(forestMap["legend"])["f"]);
+            Equal(true, (bool)undergrowth["solid"], "dense forest blocks movement");
+            Equal(false, (bool)undergrowth["wall"], "forest perimeter is not a stone wall");
+            Equal("grass", EngineModel.AsString(undergrowth, "surface"), "forest surface retained");
         }
 
         private static void Validation()
@@ -209,7 +221,8 @@ namespace AbyssCode.Tests
             Check(markers.ContainsKey("出生点"), "marker compiled");
             Equal(4 * 32 + 16.0, EngineModel.Num(EngineModel.AsObject(markers["出生点"]), "x"), "marker pixel x");
             var props = EngineModel.AsArray(map["props"]);
-            Equal(42, props.Count, "compiled props including decorations");
+            Equal(EngineModel.Nodes(scene).FindAll(delegate(Dictionary<string, object> n) { return EngineModel.AsString(n, "type") == "prop"; }).Count,
+                props.Count, "all imported props compile back");
             var spawn = EngineModel.AsObject(map["spawn"]);
             Equal(4 * 32 + 16.0, EngineModel.Num(spawn, "x"), "spawn anchor compiled");
 
@@ -217,10 +230,11 @@ namespace AbyssCode.Tests
             foreach (var item in props)
             {
                 var prop = EngineModel.AsObject(item);
-                if (EngineModel.AsString(prop, "label") == "地窖门")
+                if (EngineModel.AsString(prop, "label") == "通往地窖")
                 {
                     foundDoor = true;
-                    Equal("!ch1_开门次数", EngineModel.AsString(prop, "solidIf"), "conditional collision preserved");
+                    Equal(true, (bool)prop["doorway"], "scene doorway preserved");
+                    Equal(true, (bool)prop["solid"], "scene door collision preserved");
                 }
             }
             Check(foundDoor, "door prop compiled");
@@ -326,7 +340,7 @@ namespace AbyssCode.Tests
             Check(stamp != null && File.Exists(path), "project written");
 
             var reopened = EngineModel.Parse(DocumentIO.Read(path).Text);
-            Equal(2, EngineModel.AsArray(reopened["scenes"]).Count, "reopened scenes");
+            Equal(EngineModel.AsArray(project["scenes"]).Count, EngineModel.AsArray(reopened["scenes"]).Count, "reopened scenes");
             Equal("ch1.hall", EngineModel.AsString(reopened, "entry"), "entry preserved");
             var after = EngineModel.Serialize(EngineModel.CompileScene(EngineModel.AsObject(EngineModel.AsArray(reopened["scenes"])[0])));
             Equal(before, after, "compiled output identical after round trip");
@@ -385,7 +399,7 @@ namespace AbyssCode.Tests
                 Pump(500);
                 Equal("ch1.hall", form.SceneId, "entry scene selected");
                 Check(form.Store != null, "store available");
-                Equal(2, EngineModel.AsArray(form.Store.Project["scenes"]).Count, "two scenes in editor");
+                Equal(EngineModel.AsArray(project["scenes"]).Count, EngineModel.AsArray(form.Store.Project["scenes"]).Count, "all imported scenes in editor");
 
                 var viewport = form.Viewport;
                 Equal(20, viewport.HitTestGridRows(), "viewport reads tiles");

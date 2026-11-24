@@ -35,6 +35,10 @@
 
 * { box-sizing: border-box; }
 
+/* 游戏界面统一隐藏横向与纵向滚动条，保留滚轮、触摸和键盘滚动。 */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
 html, body {
   height: 100%;
   margin: 0;
@@ -812,8 +816,6 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   justify-content: flex-start;
   max-height: calc(100cqh - 92px);
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--gold-deep) transparent;
   z-index: 1;
 }
 .dialogue-scene .dlg-box, .dialogue-scene .dlg-choices { flex-shrink: 0; }
@@ -842,8 +844,8 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   }
   .portrait { height: 57cqh; }
   .dialogue-scene > .dialogue { max-height: 78cqh; gap: 6px; }
-  .dialogue-scene .dlg-box { border-width: 32px 24px 18px; padding: 6px 6px 20px; }
-  .dialogue-scene .dlg-who { top: -22px; font-size: 11px; }
+  .dialogue-scene .dlg-box { --ui-slice-unit: clamp(.20px, .04cqw, .28px); }
+  .dialogue-scene .dlg-who { font-size: 11px; }
   .dialogue-scene .dlg-text { font-size: clamp(12px, 2.1cqw, 14px); line-height: 1.75; }
   .dialogue-scene .dlg-choices button { font-size: 12px; border-width: 14px 20px; padding: 2px 8px 2px 22px; }
 }
@@ -947,7 +949,8 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   position: absolute;
   left: 50%;
   bottom: 58px;
-  transform: translateX(-50%);
+  transform: translateX(-50%) scale(.8);
+  transform-origin: center bottom;
   display: flex;
   align-items: center;
   gap: 13px;
@@ -978,25 +981,12 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   pointer-events: none;
   user-select: none;
 }
-.prompt-key {
-  flex: 0 0 35px;
-  display: grid;
-  place-items: center;
-  height: 36px;
-  border: 1px solid #f1d39a;
-  border-bottom-width: 3px;
-  border-radius: 4px;
-  color: #fff0d1;
-  background: #493c2980;
-  font: 700 19px/1 var(--font);
-}
 .prompt-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
 .prompt-action { color: #c8bba1; font-size: 10px; letter-spacing: .16em; }
 .prompt-label { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .prompt-status { flex-shrink: 0; color: #b3bcb6; font-size: 11px; padding-left: 10px; border-left: 1px solid #ffffff26; }
 @container game (max-height: 480px) {
   .prompt { bottom: 44px; gap: 10px; min-width: min(224px, calc(100% - 36px)); min-height: 60px; padding: 12px 30px 12px 38px; }
-  .prompt-key { flex-basis: 30px; height: 32px; font-size: 16px; }
   .prompt-label { font-size: 13px; }
   .is-focused .interaction-pin { width: 28px; height: 28px; left: -14px; }
 }
@@ -1022,19 +1012,17 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   z-index: 24;
 }
 
-/* 原图九宫格：固定金属边角，只拉伸边线；中央单独取原图纸面，
-   避开素材自带的静态箭头，让 dlg-next 仍由逐字显示进度控制。 */
+/* 原始 PNG 由 UIFrames 裁去透明留白并绘制九宫格。
+   边角、藤叶与姓名栏保持比例，正文与继续提示放在纸面内。 */
 .dlg-box {
+  --ui-slice-unit: clamp(.20px, .04cqw, .34px);
   position: relative;
+  isolation: isolate;
   width: min(720px, 86%);
-  padding: 8px 6px 24px;
-  border: solid transparent;
-  border-width: 42px 37px 24px;
-  border-image: url("../assets/ui/dialogue-frame.webp") 84 74 48 74 / 1 / 0 stretch;
+  padding: calc(var(--ui-slice-unit) * 154) calc(var(--ui-slice-unit) * 126) calc(var(--ui-slice-unit) * 186);
+  border: 0;
   border-radius: 0;
-  background: #f3dfad url("../assets/ui/dialogue-frame.webp") 50% 62% / 200% 200% no-repeat;
-  background-origin: padding-box;
-  background-clip: padding-box;
+  background: none;
   box-shadow: none;
   pointer-events: auto;
   cursor: pointer;
@@ -1042,25 +1030,29 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
 }
 
 .dlg-box::before { content: none; }
+.dlg-box > .ui-frame-art { filter: drop-shadow(0 5px 8px #0006); }
 
 .dlg-who {
   position: absolute;
-  top: -29px;
-  left: 5px;
-  right: 5px;
+  z-index: 1;
+  top: calc(var(--ui-slice-unit) * 24);
+  left: calc(var(--ui-slice-unit) * 166);
+  right: calc(var(--ui-slice-unit) * 166);
+  height: calc(var(--ui-slice-unit) * 76);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 12px;
-  line-height: 18px;
+  line-height: calc(var(--ui-slice-unit) * 76);
   letter-spacing: 0.16em;
   color: #f0c987;
   text-shadow: 0 1px 1px #05070b;
 }
 
-/* min-height 撑到三行：中文每句长度不一，不预留高度会让对话框
-   在逐字显示时一路长高，读起来一直在跳 */
+/* 预留两行正文空间，避免逐字显示时框体高度反复变化。 */
 .dlg-text {
+  position: relative;
+  z-index: 1;
   white-space: pre-wrap;
   min-height: 3.7em;
   font-size: 15.5px;
@@ -1073,15 +1065,16 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
 
 .dlg-next {
   position: absolute;
-  right: 4px;
-  bottom: 1px;
+  z-index: 1;
+  right: calc(var(--ui-slice-unit) * 226);
+  bottom: calc(var(--ui-slice-unit) * 80);
   font-size: 14px;
   color: #101a30;
   animation: dlgBlink 1.15s steps(1, end) infinite;
 }
 
 /* 机关输入与调查对白共用同一张纸面。 */
-.dlg-input-row { display: flex; align-items: center; gap: 14px; color: #302319; font-size: 14px; }
+.dlg-input-row { position: relative; z-index: 1; display: flex; align-items: center; gap: 14px; color: #302319; font-size: 14px; }
 .dlg-input-row input {
   width: 9em; max-width: 60%; padding: 7px 10px;
   border: 1px solid #927147; border-radius: 4px;
@@ -1190,7 +1183,7 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   .prompt { font-size: 11px; bottom: 40px; }
   /* 小屏下 .hud-hint 被隐藏，不需要给它留位置 */
   .dialogue { padding-bottom: 34px; }
-  .dlg-box { width: 94%; padding: 14px 16px 22px; }
+  .dlg-box { width: 94%; }
   .dlg-text { font-size: 14px; line-height: 1.75; }
   .dlg-choices { width: 88%; }
   .dlg-choices button { font-size: 13px; border-width: 14px 20px; padding: 2px 8px 2px 22px; }

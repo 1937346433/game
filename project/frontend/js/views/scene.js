@@ -203,6 +203,21 @@
     return world.terrainGrid[y * world.W + x];
   }
 
+  // 密林根丛仍用同一套草地材质。九格小核让深草色向可走草肩柔和过渡，
+  // 只识别不可通行的草地，不把庭院虚空、泥土或石墙染成深草。
+  function thicketDensity(world, tx, ty) {
+    if (!world.outdoors || !world.grid || !world.terrainGrid || grassSurface(world, tx, ty) !== 1) return 0;
+    var density = 0;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var x = tx + dx, y = ty + dy;
+      if (x < 0 || y < 0 || x >= world.W || y >= world.H) continue;
+      var at = y * world.W + x;
+      if (world.grid[at] === 2 && world.terrainGrid[at] === 1)
+        density += dx === 0 && dy === 0 ? .25 : dx === 0 || dy === 0 ? .125 : .0625;
+    }
+    return Math.min(1, density);
+  }
+
   // 最近的异类地面边界，包含对角格，拐角也有连续的稀疏过渡。
   function grassEdge(world, x, y, wantGrass) {
     var T = G.TILE, tx = Math.floor(x / T), ty = Math.floor(y / T), distance = T;
@@ -314,7 +329,9 @@
       // 最多 384 份 16/8/4 材质；覆盖整个正式庭院，大地图超额格复用基础材质。
       if (cache.materialCount < 384) { cache.materials[index] = grassMaterial(world, tx, ty, seed); cache.bytes += 336; cache.materialCount++; }
       if (s !== 1) continue;
+      var thicket = thicketDensity(world, tx, ty);
       var cloud = grassCloud((tx + .5) * G.TILE, (ty + .5) * G.TILE, 80, seed + 13);
+      cloud += thicket * .12;
       if (world.isWall(tx - 1, ty) || world.isWall(tx + 1, ty) || world.isWall(tx, ty - 1) || world.isWall(tx, ty + 1)) cloud += .10;
       var zone = cloud < .36 ? 1 : cloud > .61 ? 3 : 2;
       cache.zones[index] = zone;
@@ -329,8 +346,9 @@
         var heightPick = G.hash2(tx, ty, salt + 11), height = heightPick < .65 ? 2 + heightPick / .65 * 2 :
           heightPick < .95 ? 4 + (heightPick - .65) / .30 * 3 : 7 + (heightPick - .95) / .05 * 3;
         height = 2 + (height - 2) * G.clamp(distance / 12, 0, 1);
+        height = Math.min(10, height + thicket * .9);
         records.push([x, y, height, 1.6 + G.hash2(tx, ty, salt + 19) * 1.3,
-          G.hash2(tx, ty, salt + 23) * Math.PI * 2, .95 + G.hash2(tx, ty, salt + 29) * .16,
+          G.hash2(tx, ty, salt + 23) * Math.PI * 2, (.95 + G.hash2(tx, ty, salt + 29) * .16) * (1 - thicket * .11),
           G.hash2(tx, ty, salt + 31), Math.min(5, Math.floor(G.hash2(tx, ty, salt + 41) * 6))]);
         cache.counts[index]++;
       }
@@ -415,8 +433,12 @@
     var b = green ? 62 + patch * 13 : 65 + patch * 13;
     var texture = groundTexture(Math.min(7, Math.floor(grain * 8)));
     var terrain = grassCache && grassCache.world === world && grassCache.materials[ty * world.W + tx];
-    if (P.stoneTile) P.stoneTile(x, y, T, terrain ? 128 : r, terrain ? 128 : g, terrain ? 128 : b, texture, terrain);
-    else P.flatQuad(x, y, x + T, y + T, .5, r, g, b);
+    var thicket = green ? thicketDensity(world, tx, ty) : 0;
+    // 同时覆盖缓存材质与超出材质预算的基础地表；深处约暗 16–20%，
+    // 林缘约暗 12%、相邻草肩约暗 5%，沿用世界空间色斑打散边界。
+    var shade = 1 - thicket * (.16 + patch * .04);
+    if (P.stoneTile) P.stoneTile(x, y, T, (terrain ? 128 : r) * shade, (terrain ? 128 : g) * shade, (terrain ? 128 : b) * shade, texture, terrain);
+    else P.flatQuad(x, y, x + T, y + T, .5, r * shade, g * shade, b * shade);
     if (surface === 3) {
       // 积水只是一层很浅的水面；轮廓不填满瓦片，仍可走过。
       P.face(0, 0, 1, 73, 104, 111,

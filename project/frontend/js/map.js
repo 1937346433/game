@@ -210,6 +210,8 @@
         solid: pr.solid !== false,     // 默认挡路
         solidIf: pr.solidIf || null,   // 条件挡路：复用剧情层的条件表达式
         doorway: pr.kind === 'door' && pr.doorway === true, // 嵌墙场景门：通行由门事件控制
+        doorStyle: pr.kind === 'door' && pr.doorStyle === 'iron-double' ? 'iron-double' : null,
+        doorSwing: pr.doorSwing === -1 ? -1 : 1,
         label: pr.label || null,
         chestStyle: pr.chestStyle || 'oak',
         emptyIf: pr.emptyIf || null,
@@ -420,6 +422,7 @@
       w.props.push({
         kind: p.kind, x: p.x, y: p.y, tw: p.tw, th: p.th, rot: p.rot,
         h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf, doorway: p.doorway,
+        doorStyle: p.doorStyle, doorSwing: p.doorSwing,
         label: p.label, lit: p.lit, litIf: p.litIf, pad: p.pad, breakable: p.breakable,
         chestStyle: p.chestStyle, emptyIf: p.emptyIf, chestEmpty: p.chestEmpty,
         open: p.open

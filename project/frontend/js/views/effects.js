@@ -114,9 +114,12 @@
         if (!entry) continue;
         entry.target = true;
         entry.kind = m.kind;
+        entry.npcId = m.npcId || null;
+        entry.npcState = m.npcState || 'talk';
+        entry.npcCount = m.npcCount || 0;
         entry.id = m.id || entry.key;
         entry.interacted = m.interacted === true;
-        entry.dimTarget = entry.interacted ? 1 : 0;
+        entry.dimTarget = entry.interacted && !entry.npcId ? 1 : 0;
         entry.focused = !!m.focused;
         entry.label = m.label || '交互';
         entry.hintZ = isFinite(m.hintZ) ? m.hintZ : 34;
@@ -141,6 +144,7 @@
         markerEntries.pop();
         continue;
       }
+      if (entry.npcId) continue; // NPC不再使用普通物件的五点微光。
       var phase = entry.phase, time = markerClock;
       var z = 30 + Math.sin(time * 1.35 + phase) * 2.5;
       var count = entry.kind === 'touch' ? 3 : 5;
@@ -213,35 +217,48 @@
       var point = G.Render3D.project(entry.x, entry.y, entry.hintZ);
       var x = point.x / G.Render3D.SW * width, y = point.y / G.Render3D.SH * height;
       // 不贴边追踪离屏目标，也不让标记侵入顶部 HUD 或底部操作卡片。
-      if (point.depth <= 1 || !isFinite(x) || !isFinite(y) || x < 26 || x > width - 26 ||
-          y < 86 || y > height - 100) continue;
+      var npcMarker = !!entry.npcId && !!G.NPCMarkers;
+      var edge = npcMarker ? 42 : 26, top = npcMarker && height < 280 ? 64 : 86, bottom = npcMarker && height < 280 ? 66 : 100;
+      if (point.depth <= 1 || !isFinite(x) || !isFinite(y) || x < edge || x > width - edge ||
+          y < top || y > height - bottom) continue;
       var crowded = false;
       for (var j = 0; j < placed.length; j++) {
-        if (Math.abs(x - placed[j].x) < 38 && Math.abs(y - placed[j].y) < 42) { crowded = true; break; }
+        if (Math.abs(x - placed[j].x) < (npcMarker || placed[j].npc ? 58 : 38) && Math.abs(y - placed[j].y) < 48) { crowded = true; break; }
       }
       if (crowded) continue;
-      placed.push({ x: x, y: y });
+      placed.push({ x: x, y: y, npc: npcMarker });
       alive[entry.key] = true;
       var node = hintNodes[entry.key];
       if (!node) {
         node = doc.createElement('div');
-        node.innerHTML = '<span class="interaction-pin"><span class="interaction-key"></span></span><i class="interaction-stem"></i>';
+        node.innerHTML = npcMarker ? '<span class="npc-marker-emblem"></span><kbd class="npc-marker-key">E</kbd><span class="npc-marker-count" hidden></span>' :
+          '<span class="interaction-pin"><span class="interaction-key"></span></span><i class="interaction-stem"></i>';
         hintRoot.appendChild(node);
         hintNodes[entry.key] = node;
       }
       var focused = entry.focused && entry.target;
       var done = entry.interacted;
-      var className = 'interaction-marker' + (focused ? ' is-focused' : '') + (done ? ' is-complete' : '');
+      var className = (npcMarker ? 'npc-interaction-marker' : 'interaction-marker') + (focused ? ' is-focused' : '') + (!npcMarker && done ? ' is-complete' : '');
       if (node.className !== className) node.className = className;
-      var key = focused ? 'E' : done ? '✓' : '';
-      if (node.firstChild.firstChild.textContent !== key) node.firstChild.firstChild.textContent = key;
+      if (npcMarker) {
+        if (node.getAttribute('data-npc-state') !== entry.npcState) {
+          node.firstChild.textContent = ''; node.firstChild.appendChild(G.NPCMarkers.create(entry.npcState));
+          node.setAttribute('data-npc-state', entry.npcState);
+        }
+        var countNode = node.lastChild;
+        countNode.hidden = entry.npcCount < 2;
+        countNode.textContent = entry.npcCount > 1 ? String(entry.npcCount) : '';
+      } else {
+        var key = focused ? 'E' : done ? '✓' : '';
+        if (node.firstChild.firstChild.textContent !== key) node.firstChild.firstChild.textContent = key;
+      }
       node.setAttribute('data-label', entry.label);
       node.setAttribute('data-marker-id', entry.id);
       node.setAttribute('data-interacted', done ? 'true' : 'false');
-      node.setAttribute('aria-label', entry.label + (done ? '，已交互' : '，未交互'));
+      node.setAttribute('aria-label', entry.label + (npcMarker ? '，' + entry.hintStatus : done ? '，已交互' : '，未交互'));
       node.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
       node.style.opacity = (entry.visibility * (focused ? 1 : .9) * visibility).toFixed(3);
-      node.style.filter = 'brightness(' + (1 - .45 * entry.dim).toFixed(4) + ')';
+      node.style.filter = npcMarker ? '' : 'brightness(' + (1 - .45 * entry.dim).toFixed(4) + ')';
     }
     Object.keys(hintNodes).forEach(function (key) {
       if (!alive[key]) { hintNodes[key].remove(); delete hintNodes[key]; }
