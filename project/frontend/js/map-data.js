@@ -1,10 +1,13 @@
 /* ============================================================
-   map-data.js —— 第一章的手工地图 + 绑定在这些地图上的剧情
+   map-data.js —— 第一章的手工地图 + 这些地图自带的交互（门、箱子、灯）
 
    为什么要和 story-data.js 分开：
      story-data.js 是"无尽回廊"那套随机地牢的示例剧本，用来验证剧情层本身；
      这一份才是正片 —— 地图是画出来的，所以房间名、道具位置、事件触发点
      都是确定的，剧本可以指着"书房那张桌子"说话，而不是"第 3 号房间"。
+
+   第一章《逆灯》的剧情（开场、调查、收灯、回城）写在 chapter1-data.js，
+   白汀城的三张图也在那边；这里只管栖灯庄园的四张图。
 
    事件用 map 字段绑图（e.map = 'ch1.hall'），不绑图的事件会在任何地图上触发，
    所以各张地图上的事件必须各写各的。
@@ -519,7 +522,7 @@
   });
 
   /* ============================================================
-     第一章的剧本 —— 全部用 map 字段绑在手工地图上
+     场景自带的交互 —— 全部用 map 字段绑在手工地图上
      ============================================================ */
   G.Story.define([
 
@@ -542,19 +545,7 @@
       id: 'forest.bench', map: 'ch1.forest', trigger: 'interact', at: 'marker:林间长椅',
       radius: 62, label: '林间旧长椅', prompt: '按 E 查看', once: false, interactedIf: 'ch1_林间留言',
       cmds: [{ t: 'set', flag: 'ch1_林间留言', value: 1 },
-        { t: 'say', text: '长椅的木缝里还存着雨水。扶手下刻着一行浅字：\n“沿土路向北走，别踏进两旁的根丛。回程看见旧灯，就是庭院。”', portrait: false }]
-    },
-    {
-      id: 'forest.traces', map: 'ch1.forest', trigger: 'interact', at: 'marker:林中雨痕',
-      radius: 46, label: '带泥的卵石', prompt: '按 E 调查', once: false, interactedIf: 'ch1_林路雨痕',
-      cmds: [{ t: 'set', flag: 'ch1_林路雨痕', value: 1 },
-        { t: 'say', text: '几块卵石翻出了颜色更深的一面，湿泥上留有新鲜的鞋印。\n脚印沿小路转向北面，在更密的树影下变得模糊。', portrait: false }]
-    },
-    {
-      id: 'forest.north', map: 'ch1.forest', trigger: 'interact', at: 'marker:林路尽头',
-      radius: 50, label: '北面的树影', prompt: '按 E 察看', once: false, interactedIf: 'ch1_北侧密林',
-      cmds: [{ t: 'set', flag: 'ch1_北侧密林', value: 1 },
-        { t: 'say', text: '小路在盘根间收窄，北面的树冠层层叠入暮色。\n眼前的根丛已经连成一片，暂时无法继续穿行。回头仍能循着湿土路找到庭院。', portrait: false }]
+        { t: 'say', dialogueType: 'document', speakerId: null, text: '长椅的木缝里还存着雨水。扶手下刻着一行浅字：\n“沿土路向北走，别踏进两旁的根丛。回程看见旧灯，就是庭院。”', portrait: false }]
     },
 
     /* ---- 庭院支路：沿用实体门、独立落点与场景缓存 ---- */
@@ -573,27 +564,21 @@
         to: 'marker:庭院来向', face: [0, 1] }]
     },
     {
-      id: 'courtyard.well', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:老石井',
-      radius: 60, label: '老石井', prompt: '按 E 调查', once: false, interactedIf: 'ch1_庭院井痕',
-      cmds: [{ t: 'set', flag: 'ch1_庭院井痕', value: 1 },
-        { t: 'say', text: '井沿还带着雨水。绳槽里却有一道新鲜的磨痕。\n井下传来缓慢的滴水声，像是通向旧宅更深的地方。', portrait: false }]
-    },
-    {
       id: 'courtyard.bench', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:园丁长椅',
       radius: 55, label: '园丁长椅', prompt: '按 E 查看', once: false, interactedIf: 'ch1_庭院留言',
       cmds: [{ t: 'set', flag: 'ch1_庭院留言', value: 1 },
-        { t: 'say', text: '椅背内侧刻着一行小字：\n“井水退去后，别独自下楼。备用的微光放在东边园具箱里。”', portrait: false }]
+        { t: 'say', dialogueType: 'document', speakerId: null, text: '椅背内侧刻着一行小字：\n“井水退去后，别独自下楼。备用的微光放在东边园具箱里。”', portrait: false }]
     },
     {
       id: 'courtyard.supplies', map: 'ch1.courtyard', trigger: 'interact', at: { marker: '园具箱', dy: 18 },
       radius: 38, label: '园具箱', prompt: '按 E 查看', once: false, interactedIf: 'ch1_庭院箱已取',
       cmds: [{ t: 'if', cond: 'ch1_庭院箱已取',
-        then: [{ t: 'say', text: '箱中只剩潮湿的麻布，备用的微光已被取走。', portrait: false }],
+        then: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '箱中只剩潮湿的麻布，备用的微光已被取走。', portrait: false }],
         else: [{ t: 'if', cond: 'ch1_瓶装萤火虫 >= 9',
-          then: [{ t: 'say', text: '麻布下有一瓶萤火虫。\n同类最多携带九瓶，先用掉一瓶再来拿吧。', portrait: false }],
+          then: [{ t: 'say', dialogueType: 'system', speakerId: null, text: '麻布下有一瓶萤火虫。\n同类最多携带九瓶，先用掉一瓶再来拿吧。', portrait: false }],
           else: [{ t: 'set', flag: 'ch1_庭院箱已取', value: 1 },
             { t: 'add', flag: 'ch1_瓶装萤火虫', value: 1 }, { t: 'play', sfx: 'pickup' },
-            { t: 'say', text: '你从干燥的麻布下取出一瓶萤火虫。\n细小的绿光在玻璃里缓慢游动。', portrait: false }]
+            { t: 'say', dialogueType: 'narration', speakerId: null, text: '你从干燥的麻布下取出一瓶萤火虫。\n细小的绿光在玻璃里缓慢游动。', portrait: false }]
         }]
       }]
     },
@@ -606,60 +591,18 @@
         { item: 'fire-charm', consume: 1, use: '用引火符点亮庭院灯。' }
       ],
       cmds: [{ t: 'set', flag: 'ch1_庭院灯已点亮', value: 1 }, { t: 'play', sfx: 'pickup' },
-        { t: 'say', text: '灯罩挡住了风，旧灯又亮了。暖光落在湿石路上，标出了返回门廊的方向。', portrait: false }]
+        { t: 'say', dialogueType: 'narration', speakerId: null, text: '灯罩挡住了风，旧灯又亮了。暖光落在湿石路上，标出了返回门廊的方向。', portrait: false }]
     },
     {
       id: 'courtyard.lamp-lit', map: 'ch1.courtyard', trigger: 'interact', at: 'marker:庭院灯',
       radius: 50, label: '庭院灯', prompt: '按 E 查看', once: false, cond: 'ch1_庭院灯已点亮',
       interactedIf: 'ch1_庭院灯已点亮', hintStatus: '已点亮',
-      cmds: [{ t: 'say', text: '灯芯安静地烧着。雨已经停了，灯罩上还留着水珠。', portrait: false }]
+      cmds: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '灯芯安静地烧着。雨已经停了，灯罩上还留着水珠。', portrait: false }]
     },
 
-    /* ---- 门厅：开场 ---- */
-    {
-      id: 'hall.awake',
-      map: 'ch1.hall',
-      trigger: 'auto',
-      cmds: [
-        { t: 'flash', color: '0,0,0', dur: 1.1 },
-        { t: 'log', text: '第一章 · 门厅' },
-        { t: 'say', text: '……地板是凉的。' },
-        { t: 'wait', sec: 0.5 },
-        { t: 'say', text: '你不记得自己是怎么进来的。\n只记得那扇门在身后合上了。' },
-        { t: 'shake', amt: 5 },
-        { t: 'play', sfx: 'thud' },
-        { t: 'say', text: '楼上传来一声闷响，像是什么很重的东西被拖过地板。' },
-        { t: 'say', text: '（WASD 移动，E 交互，J 挥砍）' }
-      ]
-    },
-
-    /* ---- 门厅：书桌上的钥匙 ---- */
-    /* once:false —— 反复调查要有反馈，但第二次不该再给一把钥匙。
-       这就是 if 分支存在的意义，也是"物品即计数 flag"这个约定的用法。 */
-    {
-      id: 'hall.desk',
-      map: 'ch1.hall',
-      trigger: 'interact',
-      at: 'marker:书桌',
-      radius: 58,
-      label: '书桌',
-      interactedIf: 'ch1_钥匙',
-      prompt: '按 E 查看',
-      once: false,
-      cmds: [
-        {
-          t: 'if',
-          cond: 'ch1_钥匙',
-          then: [{ t: 'say', text: '桌上只剩一圈灰印，钥匙已经不在了。' }],
-          else: [
-            { t: 'say', text: '信纸压着一把生锈的钥匙。\n纸上是同一句话，重复了很多遍。' },
-            { t: 'set', flag: 'ch1_钥匙', value: 1 },
-            { t: 'play', sfx: 'pickup' },
-            { t: 'say', text: '（获得：生锈的钥匙）' }
-          ]
-        }
-      ]
-    },
+    /* 开场、书桌上的钥匙、水井、石碑、祭坛、林路北端这些"讲故事"的事件
+       已经搬到 chapter1-data.js（第一章《逆灯》的剧本）。
+       这里只留场景自带的交互：门、箱子、灯，以及两处不随剧情变化的刻字。 */
 
     /* ---- 双向场景门：首次确认道具后解锁，之后自由往返 ---- */
     {
@@ -703,7 +646,7 @@
       ],
       cmds: [
         { t: 'set', flag: 'ch1_开门次数', value: 1 },
-        { t: 'say', text: '锁扣松开了。\n你推开地窖门，下面有风，带着铁锈味。', portrait: false },
+        { t: 'say', dialogueType: 'narration', speakerId: null, text: '锁扣松开了。\n你推开地窖门，下面有风，带着铁锈味。', portrait: false },
         { t: 'door', map: 'ch1.cellar', from: 'marker:地窖门', entryDoor: 'marker:门厅门', to: 'marker:门厅来向', face: [0, 1] }
       ]
     },
@@ -731,13 +674,13 @@
       radius: 50, label: '工具箱', prompt: '按 E 查看', once: false,
       interactedIf: 'ch1_工具箱已取',
       cmds: [{ t: 'if', cond: 'ch1_工具箱已取',
-        then: [{ t: 'say', text: '工具箱已经空了。' }],
+        then: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '工具箱已经空了。' }],
         else: [
           { t: 'set', flag: 'ch1_工具箱已取', value: 1 },
           { t: 'add', flag: 'ch1_开锁器', value: 2 },
           { t: 'add', flag: 'ch1_撬棍', value: 1 },
           { t: 'play', sfx: 'pickup' },
-          { t: 'say', text: '箱子里有两件细齿开锁器和一根旧铜撬棍。\n这些东西也许能对付锈蚀的锁扣。' }
+          { t: 'say', dialogueType: 'narration', speakerId: null, text: '箱子里有两件细齿开锁器和一根旧铜撬棍。\n这些东西也许能对付锈蚀的锁扣。' }
         ]
       }]
     },
@@ -746,14 +689,14 @@
       radius: 50, label: '引火用品箱', prompt: '按 E 查看', once: false,
       interactedIf: 'ch1_引火用品已取',
       cmds: [{ t: 'if', cond: 'ch1_引火用品已取',
-        then: [{ t: 'say', text: '引火用品已经收进了行囊，箱子里没有别的东西。' }],
+        then: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '引火用品已经收进了行囊，箱子里没有别的东西。' }],
         else: [
           { t: 'set', flag: 'ch1_引火用品已取', value: 1 },
           { t: 'add', flag: 'ch1_火柴', value: 2 },
           { t: 'add', flag: 'ch1_打火石', value: 1 },
           { t: 'add', flag: 'ch1_引火符', value: 1 },
           { t: 'play', sfx: 'pickup' },
-          { t: 'say', text: '你收起了火柴、打火石和一张引火符。\n书房里那盏熄灭的灯，也许还能点亮。' }
+          { t: 'say', dialogueType: 'narration', speakerId: null, text: '你收起了火柴、打火石和一张引火符。\n书房里那盏熄灭的灯，也许还能点亮。' }
         ]
       }]
     },
@@ -763,14 +706,14 @@
       radius: 32, label: '萤火虫匣', prompt: '按 E 查看', once: false,
       interactedIf: 'ch1_萤火虫已取',
       cmds: [{ t: 'if', cond: 'ch1_萤火虫已取',
-        then: [{ t: 'say', text: '匣子里只剩几圈玻璃瓶压出的灰印。三瓶萤火虫已经被你取走了。' }],
+        then: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '匣子里只剩几圈玻璃瓶压出的灰印。三瓶萤火虫已经被你取走了。' }],
         else: [{ t: 'if', cond: 'ch1_瓶装萤火虫 > 6',
-          then: [{ t: 'say', text: '匣子里还有三瓶萤火虫。\n同类最多叠放九瓶，请先留出三瓶的容量，再来领取。' }],
+          then: [{ t: 'say', dialogueType: 'system', speakerId: null, text: '匣子里还有三瓶萤火虫。\n同类最多叠放九瓶，请先留出三瓶的容量，再来领取。' }],
           else: [
             { t: 'set', flag: 'ch1_萤火虫已取', value: 1 },
             { t: 'add', flag: 'ch1_瓶装萤火虫', value: 3 },
             { t: 'play', sfx: 'pickup' },
-            { t: 'say', text: '你收起三瓶萤火虫。瓶里的光像轻轻闪动的呼吸。\n在背包中右键瓶子，选择“使用”，每瓶释放五只萤火虫，随身提供六十秒微光。\n同类最多叠放九瓶、占一格；萤火虫还在飞舞时不能重复使用。' }
+            { t: 'say', dialogueType: 'system', speakerId: null, text: '你收起三瓶萤火虫。瓶里的光像轻轻闪动的呼吸。\n在背包中右键瓶子，选择“使用”，每瓶释放五只萤火虫，随身提供六十秒微光。\n同类最多叠放九瓶、占一格；萤火虫还在飞舞时不能重复使用。' }
           ]
         }]
       }]
@@ -786,84 +729,33 @@
       cmds: [
         { t: 'set', flag: 'ch1_书房灯已点亮', value: 1 },
         { t: 'play', sfx: 'pickup' },
-        { t: 'say', text: '灯芯亮了起来。暖光照亮了桌沿，也照见了纸上的灰。' }
+        { t: 'say', dialogueType: 'narration', speakerId: null, text: '灯芯亮了起来。暖光照亮了桌沿，也照见了纸上的灰。' }
       ]
     },
     {
       id: 'hall.lamp_lit', map: 'ch1.hall', trigger: 'interact', at: 'marker:书房立灯',
       radius: 55, label: '书房立灯', once: false, cond: 'ch1_书房灯已点亮', hintStatus: '已点亮',
       interactedIf: 'ch1_书房灯已点亮',
-      cmds: [{ t: 'say', text: '书房立灯正安静地亮着，不需要再使用引火道具。' }]
-    },
-
-    /* ---- 地窖：第一次下来 ---- */
-    {
-      id: 'cellar.enter',
-      map: 'ch1.cellar',
-      trigger: 'auto',
-      cmds: [
-        { t: 'flash', color: '10,16,28', dur: 0.9 },
-        { t: 'say', text: '比楼上冷得多。' },
-        { t: 'say', text: '石壁在渗水，脚步声回来的时候\n总比你以为的慢半拍。' }
-      ]
+      cmds: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '书房立灯正安静地亮着，不需要再使用引火道具。' }]
     },
 
     {
       id: 'cellar.bottled-flame', map: 'ch1.cellar', trigger: 'interact', at: { marker: '封火匣', dy: 18 },
       radius: 36, label: '封火匣', prompt: '按 E 查看', once: false, interactedIf: 'ch1_瓶装火焰已取',
       cmds: [{ t: 'if', cond: 'ch1_瓶装火焰已取',
-        then: [{ t: 'say', text: '封火匣已空，两只琥珀瓶都已被你取走。' }],
+        then: [{ t: 'say', dialogueType: 'narration', speakerId: null, text: '封火匣已空，两只琥珀瓶都已被你取走。' }],
         else: [{ t: 'if', cond: 'ch1_瓶装火焰 > 3',
-          then: [{ t: 'say', text: '匣中还封着两瓶火焰。\n同类最多堆叠五瓶，请先留出两瓶的容量再领取。' }],
+          then: [{ t: 'say', dialogueType: 'system', speakerId: null, text: '匣中还封着两瓶火焰。\n同类最多堆叠五瓶，请先留出两瓶的容量再领取。' }],
           else: [
             { t: 'set', flag: 'ch1_瓶装火焰已取', value: 1 },
             { t: 'add', flag: 'ch1_瓶装火焰', value: 2 },
             { t: 'play', sfx: 'pickup' },
-            { t: 'say', text: '你收起两瓶封存的火焰。\n按 B 打开背包，右键瓶子并选择“使用”，消耗 1 瓶，在右侧唤出随身火球，照明持续 120 秒。\n同类最多五瓶、占一格；火球未熄灭时不能重复使用。' }
+            { t: 'say', dialogueType: 'system', speakerId: null, text: '你收起两瓶封存的火焰。\n按 B 打开背包，右键瓶子并选择“使用”，消耗 1 瓶，在右侧唤出随身火球，照明持续 120 秒。\n同类最多五瓶、占一格；火球未熄灭时不能重复使用。' }
           ]
         }]
       }]
     },
 
-    /* ---- 地窖：石柱。反复读，读数会累积到一个分支 ---- */
-    {
-      id: 'cellar.stele',
-      map: 'ch1.cellar',
-      trigger: 'interact',
-      at: 'marker:石柱',
-      radius: 62,
-      label: '石碑',
-      interactedIf: '读过石碑 > 0',
-      once: false,
-      cmds: [
-        { t: 'add', flag: '读过石碑', value: 1 },
-        {
-          t: 'if',
-          cond: '读过石碑 >= 3',
-          then: [{ t: 'say', text: '再看下去也没有新的字了。\n你已经把它背下来了。' }],
-          else: [
-            { t: 'say', text: '碑面上刻着名字，一行又一行。\n最后一行是空着的。' },
-            { t: 'say', text: '笔画很新。' }
-          ]
-        }
-      ]
-    },
-
-    /* ---- 地窖：祭坛。touch 型 —— 走过去就触发，不需要按键 ---- */
-    {
-      id: 'cellar.altar',
-      map: 'ch1.cellar',
-      trigger: 'touch',
-      at: { room: '祭坛' },
-      radius: 52,
-      cmds: [
-        { t: 'say', text: '祭坛是干的，却有一股很淡的血腥味。' },
-        { t: 'shake', amt: 11 },
-        { t: 'flash', color: '120,20,24', dur: 0.45 },
-        { t: 'say', text: '身后有人叫了你的名字。\n你回头，走廊是空的。' },
-        { t: 'set', flag: 'ch1_祭坛触发', value: 1 }
-      ]
-    }
   ]);
 
   /* 第一章从门厅开始 */

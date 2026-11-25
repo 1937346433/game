@@ -106,19 +106,19 @@
       saved.status === 'unavailable' ? '存储暂不可用，仍可进行本次测试' : '调查便签，再去器材间取钥匙并接通电源');
     updateCheckpoint();
   }
-  function present(who, text, options, input) {
+  function present(who, text, options, input, dialogueType) {
     G.Input.clear();
     G.Story.setPrompt('');
     G.Story.start({ id: 'puzzle.ui', once: false,
       cmds: [{ t: options ? 'choice' : 'say', who: who, text: text, options: options, input: input,
-        portrait: { id: 'wanderer' } }] }, game);
+        dialogueType: dialogueType || 'system', speakerId: null }] }, game);
   }
   function leave() { G.Input.clear(); }
   function showJournal() {
     var ids = state.snapshot().clues;
     if (!ids.length) { present('线索', '还没有记录线索。调查房间里的物件，发现的内容会保存在这里。'); return; }
     present('线索', '选择一条已发现的线索。', ids.map(function (id) {
-      return { label: definition.clues[id].name, onSelect: function () { present(definition.clues[id].name, definition.clues[id].text); } };
+      return { label: definition.clues[id].name, onSelect: function () { present(definition.clues[id].name, definition.clues[id].text, null, null, 'document'); } };
     }).concat([{ label: '返回探索', onSelect: leave }]));
   }
   function showPassword(id, itemId, message, value) {
@@ -165,13 +165,13 @@
     else if (target.type === 'clue') {
       var clue = definition.clues[target.id];
       if (state.discover(target.id)) save('已记录线索：' + clue.name);
-      present(clue.name, clue.text);
+      present(clue.name, clue.text, null, null, 'document');
     } else if (target.type === 'item') {
       if (state.collect(target.id)) {
         syncWorld();
         var gained = item(target.id);
         game.showItemGet(gained); G.Audio.play('pickup'); save(gained.name + '已放入背包。');
-      } else present('木箱', '木箱已经空了。');
+      } else present('木箱', '木箱已经空了。', null, null, 'narration');
     } else if (target.type === 'lock') showLock(target.id, target);
     else if (target.type === 'switch') showSwitch(target.id);
   }

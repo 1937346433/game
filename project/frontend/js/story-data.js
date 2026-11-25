@@ -3,7 +3,7 @@
 
    注意分工：
      这一份绑在程序化地牢上（map: '__procedural'），用来验证剧情层本身；
-     正片的第一章在 map-data.js 里，绑在手工地图上。
+     正片的第一章在 chapter1-data.js 里，绑在手工地图上（地图本身在 map-data.js）。
      两边互不打扰 —— 事件写了 map 就只在那张图上触发。
 
    这个文件是你以后 90% 的时间会待的地方。改剧情不需要碰引擎：
@@ -16,6 +16,7 @@
    │ trigger 'auto'    进入该层时自动播                       │
    │         'touch'   走进半径内自动播（惊吓/旁白常用）      │
    │         'interact' 站在半径内按 E 才播                   │
+   │         'when'    cond 一成立就播，不看位置（清场之后）  │
    │         不写 = 只能被 call / goto 调用（当函数用）       │
    │ once    默认 true；写 false 表示可以反复触发             │
    │ cond    触发条件，不满足就不触发（表达式见 story.js）    │
@@ -43,6 +44,10 @@
    │ {t:'goto', id}                尾跳转（不返回）           │
    │ {t:'tp', to, map}             传送玩家；写了 map 就先换图 │
    │ {t:'door', map, to, face:[x,y]} 门间淡入淡出，保留场景状态 │
+   │ {t:'quest', id, action}       接取/结清委托（accept|complete）│
+   │ {t:'spawn', tag, flag, list}  刷一波敌人，清空时 flag 置 1 │
+   │ {t:'heal', amt} / {full:true} 回血；amt 为负是剧情伤害    │
+   │ {t:'ending', id}              进入结局结算               │
    │ {t:'end'}                     立刻结束本事件             │
    │ {t:'log', text}               控制台输出（调试用）        │
    └─────────────────────────────────────────────────────────┘
@@ -70,19 +75,19 @@
       trigger: 'auto',
       cmds: [
         { t: 'flash', color: '255, 244, 214', dur: 0.55 },
-        { t: 'say', who: '旁白', text: '你在潮湿的石地上醒来。' },
-        { t: 'say', who: '旁白', text: '空气里有铁锈味。\n还有别的什么，比铁锈更近。' },
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '你在潮湿的石地上醒来。' },
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '空气里有铁锈味。\n还有别的什么，比铁锈更近。' },
         { t: 'shake', amt: 9 },
         { t: 'play', sfx: 'over' },
         { t: 'wait', sec: 0.35 },
-        { t: 'say', who: '旁白', text: '——远处有水滴。很近的地方，有呼吸。' },
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '——远处有水滴。很近的地方，有呼吸。' },
 
-        { t: 'choice', who: '你', text: '先做什么？', options: [
+        { t: 'choice', dialogueType: 'thought', speakerId: 'wanderer', who: '你', text: '先做什么？', options: [
           {
             label: '摸黑往前走',
             cmds: [
               { t: 'set', flag: 'ch1_brave', value: 1 },
-              { t: 'say', who: '你', text: '（你握紧手里那截断掉的剑柄。）' }
+              { t: 'say', dialogueType: 'thought', speakerId: 'wanderer', who: '你', text: '（你握紧手里那截断掉的剑柄。）' }
             ]
           },
           {
@@ -91,13 +96,13 @@
               { t: 'set', flag: 'ch1_listen', value: 1 },
               { t: 'play', sfx: 'whisper' },
               { t: 'add', flag: '恐惧', value: 1 },
-              { t: 'say', who: '旁白', text: '石壁在震。像有什么东西，正贴着墙的另一面爬。' }
+              { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '石壁在震。像有什么东西，正贴着墙的另一面爬。' }
             ]
           }
         ]},
 
         { t: 'wait', sec: 0.3 },
-        { t: 'say', who: '旁白', text: '（WASD 移动。发光的符文可以按 E 查看，选择用 ↑↓ 加回车。）' },
+        { t: 'say', dialogueType: 'system', speakerId: null, who: '旁白', text: '（WASD 移动。发光的符文可以按 E 查看，选择用 ↑↓ 加回车。）' },
         { t: 'log', text: '第一章开场播完' }
       ]
     },
@@ -131,23 +136,23 @@
         { t: 'add', flag: '读过石柱', value: 1 },
 
         { t: 'if', cond: '读过石柱 >= 3', then: [
-          { t: 'say', who: '石柱', text: '……你已经读够了。\n（再读下去它也只会重复同一句话。）' },
+          { t: 'say', dialogueType: 'narration', speakerId: null, who: '石柱', text: '……你已经读够了。\n（再读下去它也只会重复同一句话。）' },
           { t: 'end' }        // 提前结束，后面的指令不再执行
         ]},
 
         { t: 'play', sfx: 'coin' },
-        { t: 'say', who: '石柱', text: '「第三层之下，灯已经熄了很久。」' },
+        { t: 'say', dialogueType: 'document', speakerId: null, who: '石柱', text: '「第三层之下，灯已经熄了很久。」' },
 
         // 开场如果选了"蹲下来听"，这里能对上暗号 —— 分支剧情的骨架就在这里
         { t: 'if', cond: 'ch1_listen', then: [
-          { t: 'say', who: '石柱', text: '（你听过那面墙。刻痕的节奏，和墙里的声音一模一样。）' },
+          { t: 'say', dialogueType: 'narration', speakerId: null, who: '石柱', text: '（你听过那面墙。刻痕的节奏，和墙里的声音一模一样。）' },
           { t: 'set', flag: '懂石柱', value: 1 }
         ], else: [
-          { t: 'say', who: '石柱', text: '（后半句是某种更古老的字，你看不懂。）' }
+          { t: 'say', dialogueType: 'narration', speakerId: null, who: '石柱', text: '（后半句是某种更古老的字，你看不懂。）' }
         ]},
 
         { t: 'set', flag: '可读碑文', value: 1 },
-        { t: 'say', who: '旁白', text: '（石柱背面刻着一条通向深处石门的路。）' }
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '（石柱背面刻着一条通向深处石门的路。）' }
       ]
     },
 
@@ -166,7 +171,7 @@
         { t: 'play', sfx: 'hurt' },
         { t: 'flash', color: '178, 38, 34', dur: 0.28 },
         { t: 'shake', amt: 15 },
-        { t: 'say', who: '???', text: '「别回头。」' },
+        { t: 'say', dialogueType: 'speech', speakerId: 'unknown', who: '???', text: '「别回头。」' },
         { t: 'add', flag: '恐惧', value: 1 },
         { t: 'set', flag: '听过低语', value: 1 }
       ]
@@ -188,10 +193,10 @@
       prompt: '按 E 查看',
       cond: '可读碑文',        // 读过石柱才看得到
       cmds: [
-        { t: 'say', who: '旁白', text: '门楣上刻着和石柱一样的话。这次你读得懂。' },
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '门楣上刻着和石柱一样的话。这次你读得懂。' },
         { t: 'set', flag: 'ch1_done', value: 1 },
         { t: 'play', sfx: 'portal' },
-        { t: 'say', who: '旁白', text: '（按 E 进入门。深处还有东西在等。）' }
+        { t: 'say', dialogueType: 'system', speakerId: null, who: '旁白', text: '（按 E 进入门。深处还有东西在等。）' }
       ]
     },
 
@@ -207,8 +212,8 @@
       cond: '!可读碑文',
       once: false,
       cmds: [
-        { t: 'say', who: '旁白', text: '门框上有一排刻痕，但你读不出意思。' },
-        { t: 'say', who: '旁白', text: '这地牢里，也许还有别的东西写着同样的字。' }
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '门框上有一排刻痕，但你读不出意思。' },
+        { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '这地牢里，也许还有别的东西写着同样的字。' }
       ]
     },
 
@@ -223,16 +228,16 @@
       cmds: [
         { t: 'if', cond: '听过低语', then: [
           { t: 'play', sfx: 'hurt' },
-          { t: 'say', who: '???', text: '「你还是回头了。」' }
+          { t: 'say', dialogueType: 'speech', speakerId: 'unknown', who: '???', text: '「你还是回头了。」' }
         ], else: [
-          { t: 'say', who: '旁白', text: '第二层更冷。这里的火把，烧不出暖色。' }
+          { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '第二层更冷。这里的火把，烧不出暖色。' }
         ]},
 
         { t: 'if', cond: '懂石柱', then: [
-          { t: 'say', who: '旁白', text: '（你知道灯是什么了。你希望自己不知道。）' }
+          { t: 'say', dialogueType: 'narration', speakerId: null, who: '旁白', text: '（你知道灯是什么了。你希望自己不知道。）' }
         ]},
 
-        { t: 'say', who: '旁白', text: '（第一章示例到此为止。往下的房间，归你写。）' }
+        { t: 'say', dialogueType: 'system', speakerId: null, who: '旁白', text: '（第一章示例到此为止。往下的房间，归你写。）' }
       ]
     }
 

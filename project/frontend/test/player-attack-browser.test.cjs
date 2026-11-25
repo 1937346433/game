@@ -53,7 +53,7 @@ async function main() {
       await command('Input.dispatchKeyEvent',{type:down?'rawKeyDown':'keyUp',key:pair[0],code,windowsVirtualKeyCode:pair[1],autoRepeat:repeat});}
     const reset=()=>evaluate("G.Game.startStory('attack.browser');G.Game.enemies=[];G.Game.player.x=240;G.Game.player.y=240;G.Game.player.facing=0;G.Game.player.dirX=1;G.Game.player.dirY=0;G.Input.clear();G.Game.canvas.focus();G.Render3D.snap(240,240);");
     assert.equal(await evaluate('G.PlayerRig.stats().triangles'),1800);
-    assert.equal(await evaluate('G.PlayerRig.stats().vertices'),1100);
+    assert.equal(await evaluate('G.PlayerRig.stats().vertices'),1130);
     assert.equal(await evaluate('!!(G.TestVisuals||G.RenderStudyLights||G.RenderStudyRig)'),false,'production loads no candidate lighting');
     assert.equal(await evaluate('G.Lights.shadowStats().step'),16,'production keeps existing shadow sampling');
     await reset();

@@ -40,6 +40,7 @@
     if (goal.label) return goal.label;
     if (goal.type === 'collect') return '收集' + itemName(goal.target);
     if (goal.type === 'kill') return '击败' + goal.target;
+    if (goal.type === 'flag') return goal.target;
     return '与' + goal.target + '交谈';
   }
   function conditionText(condition) {
@@ -58,7 +59,10 @@
   }
   function value(quest, goal) { return Math.min(goal.count, Math.max(0, Number(quest.progress[goal.id]) || 0)); }
   function message(text) { if (statusLine) statusLine.textContent = text; }
+  function scripted(quest) { return !!(quest && quest.definition && quest.definition.scripted); }
   function matches(quest) {
+    // 剧情委托由剧情交到玩家手上：接到之前不进任何列表，免得标题先把后面的事说破。
+    if (scripted(quest) && !active(quest) && quest.status !== 'completed') return false;
     if (filter === 'active') return active(quest);
     if (filter === 'available') return ['available', 'locked', 'abandoned'].indexOf(quest.status) !== -1;
     if (filter === 'completed') return quest.status === 'completed';
@@ -150,7 +154,7 @@
     }
     if (def.condition) detail.appendChild(node('p', 'quest-requirements', '接取条件：' + conditionText(def.condition)));
     if (def.completionCondition) detail.appendChild(node('p', 'quest-requirements', '提交条件：' + conditionText(def.completionCondition)));
-    if (quest.status === 'ready') detail.appendChild(node('p', 'quest-return-note', '目标已达成。返回委托人处对话，提交并领取奖励。'));
+    if (quest.status === 'ready') detail.appendChild(node('p', 'quest-return-note', scripted(quest) ? '目标已达成，随剧情推进自动结清。' : '目标已达成。返回委托人处对话，提交并领取奖励。'));
     else if (quest.status === 'available' || quest.status === 'abandoned') detail.appendChild(node('p', 'quest-return-note', quest.canAccept === false ? '接取条件尚未满足。完成前置委托或提升声望后再来。' : '与委托人交谈即可接取。'));
     else if (quest.status === 'locked') detail.appendChild(node('p', 'quest-return-note', '接取条件尚未满足。完成前置委托或提升声望后再来。'));
     else if (quest.status === 'completed') detail.appendChild(node('p', 'quest-return-note', '委托已完成，奖励已领取。'));
@@ -163,6 +167,8 @@
       }, 'track:' + quest.id);
       trackButton.setAttribute('aria-pressed', String(following));
       trackButton.id = 'quest-track'; actions.appendChild(trackButton);
+      // 剧情委托不能放弃：它由剧情指令结清，丢了就再也接不回来。
+      if (scripted(quest)) { detail.appendChild(actions); return; }
       var abandon = button('放弃任务', 'quest-button quest-button-quiet', function () {
         confirmAbandon = quest.id; render();
         var cancel = document.getElementById('quest-abandon-cancel'); if (cancel) cancel.focus();
@@ -193,7 +199,7 @@
       var card = button('', 'quest-tracker-card', function () { selected = quest.id; filter = 'active'; open(game); }, '');
       card.setAttribute('aria-label', '查看任务：' + title(quest));
       card.appendChild(node('span', 'quest-tracker-title', (quest.status === 'ready' ? '✓ ' : '◇ ') + title(quest)));
-      if (quest.status === 'ready') card.appendChild(node('span', 'quest-tracker-goal is-ready', '返回委托人处提交'));
+      if (quest.status === 'ready') card.appendChild(node('span', 'quest-tracker-goal is-ready', scripted(quest) ? '目标已达成' : '返回委托人处提交'));
       else {
         var goals = quest.definition.objectives.filter(function (goal) { return value(quest, goal) < goal.count; });
         goals.slice(0, 2).forEach(function (goal) { card.appendChild(node('span', 'quest-tracker-goal', goalLabel(goal) + '  ' + value(quest, goal) + '/' + goal.count)); });
@@ -331,13 +337,15 @@
     if (dirty) render();
   }
 
-  function syncDialogue() {
-    var eventId = G.Story && G.Story.currentId ? G.Story.currentId() : '';
-    var npc = game.state === 'story' && typeof eventId === 'string' && /^(npc\.|npc-dialogue:)/.test(eventId);
+  function syncDialogue(currentGame) {
+    game = currentGame || game;
+    if (!game) return;
+    var ui = G.Story && G.Story.ui ? G.Story.ui() : null;
+    var npc = game.state === 'story' && G.Story && G.Story.isRunning() && ui && ui.sessionType === 'npc';
     document.body.classList.toggle('npc-dialogue-open', npc);
     if (!dialogueScene) dialogueScene = document.getElementById('dialogue-scene');
     if (!dialogueScene) return;
-    var mobile = npc && window.innerWidth <= 700;
+    var mobile = !!(npc && G.PortraitRules && G.PortraitRules.layoutFor(ui, window.innerWidth) === 'npc-fullscreen');
     if (mobile === mobileDialogue) return;
     mobileDialogue = mobile;
     dialogueScene.classList.toggle('npc-dialogue-mobile', mobile);
@@ -351,9 +359,11 @@
       else dialogueParent.appendChild(dialogueScene);
       dialogueParent = null; dialogueNext = null;
     }
+    if (G.Portrait && G.Portrait.refresh) G.Portrait.refresh();
   }
 
   function toggle(currentGame) { return root && !root.hidden ? close(currentGame) : open(currentGame); }
-  G.QuestUI = { init: init, update: update, open: open, close: close, toggle: toggle,
+  if (window.addEventListener) window.addEventListener('resize', function () { syncDialogue(); });
+  G.QuestUI = { init: init, update: update, open: open, close: close, toggle: toggle, syncDialogue: syncDialogue,
     isOpen: function () { return !!root && !root.hidden; }, refresh: function () { dirty = true; } };
 })(window);

@@ -96,6 +96,21 @@
      每帧几千次，返回对象就是每帧几千次分配。 */
   var outR = 0, outG = 0, outB = 0;
 
+  /* 逐面表面状态（由 Render3D 的 surfaceBegin / surface / surfaceEnd 转交，目前只有玩家模型会设）。
+     selfTable 是烘焙好的方向遮蔽表，selfAt 是当前面在表里的起点（-1 = 不查表）。
+     每盏灯按“模型原点 → 灯”的方向在表里定位一次（结果记在灯上，selfStamp 区分是哪一次绘制），
+     之后每个面只做四次查表：被身体其他部位挡住的面不受这盏灯的光。
+     selfGloss > 0 时再按视线方向累计一份 Blinn-Phong 高光到 spec*。
+     表的布局：4 个仰角环 × 8 个方位，之后是天顶和地底（与 player-rig.js 的烘焙一致）。 */
+  var selfTable = null, selfAt = -1, selfCos = 1, selfSin = 0, selfX = 0, selfY = 0, selfZ = 0, selfStamp = 0;
+  var selfGloss = 0, selfShine = 1, viewX = 0, viewY = 0, viewZ = 1;
+  var specR = 0, specG = 0, specB = 0;
+  var OCC_AZIMUTHS = 8, OCC_RINGS = [-35, 10, 40, 70], OCC_STRIDE = 34;
+  var OCC_RAD = OCC_RINGS.map(function (degrees) { return degrees * Math.PI / 180; });
+  /* 随身光源离身体太近时，灯可能就夹在面和“遮挡体”之间，表里的平行光假设不成立：
+     离模型原点 10 单位内不做自阴影，到 24 单位线性恢复。 */
+  var SELF_NEAR = 10, SELF_FAR = 24;
+
   /* 会挡光的实体（玩家 / 敌人）。每帧从 game 里重新收集，
      不写进 world.grid，也不碰静态光的可见性表 —— 实体一走动，
      写进表就要把附近所有光源重烘焙；按面做线段测试没有这个问题。 */
@@ -273,7 +288,9 @@
       ph: e.ph || 0, dyn: !!e.dyn, vis: null, fine: null,
       size: e.size === undefined ? 4 : e.size,
       /* 显式光源可指定主人，避免被所属实体的圆柱完全遮住。 */
-      owner: e.owner || null
+      owner: e.owner || null,
+      /* 角色自阴影在这盏灯方向上的查表位置（见 sampleLight），按绘制批次缓存。 */
+      selfStamp: 0, selfWeights: null
     };
   }
 
@@ -484,11 +501,43 @@
     return result;
   }
 
+  /* 方向遮蔽表的查表位置：把模型空间的方向换成 4 个表内偏移（out[0..3]）和
+     4 个权重（out[4..7]）。方位、仰角各做一次线性插值，所以灯或角色移动时
+     自阴影是连续变化的，不会一格一格地跳。 */
+  function occlusionWeights(mx, my, mz, out) {
+    var length = Math.sqrt(mx * mx + my * my + mz * mz) || 1;
+    var turn = Math.atan2(my, mx) * OCC_AZIMUTHS / (Math.PI * 2);
+    if (turn < 0) turn += OCC_AZIMUTHS;
+    var a0 = Math.floor(turn), fa = turn - a0;
+    if (a0 >= OCC_AZIMUTHS) { a0 = 0; fa = 0; }
+    var a1 = a0 + 1 === OCC_AZIMUTHS ? 0 : a0 + 1;
+    var sine = mz / length, elevation = Math.asin(sine < -1 ? -1 : sine > 1 ? 1 : sine);
+    var last = OCC_RAD.length - 1, t;
+    if (elevation >= OCC_RAD[last]) {             // 最高一环与天顶之间
+      t = (elevation - OCC_RAD[last]) / (Math.PI / 2 - OCC_RAD[last]);
+      out[0] = last * OCC_AZIMUTHS + a0; out[1] = last * OCC_AZIMUTHS + a1; out[2] = out[3] = OCC_STRIDE - 2;
+      out[4] = (1 - t) * (1 - fa); out[5] = (1 - t) * fa; out[6] = t; out[7] = 0;
+    } else if (elevation <= OCC_RAD[0]) {         // 最低一环与地底之间
+      t = (OCC_RAD[0] - elevation) / (OCC_RAD[0] + Math.PI / 2);
+      out[0] = a0; out[1] = a1; out[2] = out[3] = OCC_STRIDE - 1;
+      out[4] = (1 - t) * (1 - fa); out[5] = (1 - t) * fa; out[6] = t; out[7] = 0;
+    } else {
+      var ring = 0;
+      while (elevation >= OCC_RAD[ring + 1]) ring++;
+      t = (elevation - OCC_RAD[ring]) / (OCC_RAD[ring + 1] - OCC_RAD[ring]);
+      out[0] = ring * OCC_AZIMUTHS + a0; out[1] = ring * OCC_AZIMUTHS + a1;
+      out[2] = out[0] + OCC_AZIMUTHS; out[3] = out[1] + OCC_AZIMUTHS;
+      out[4] = (1 - t) * (1 - fa); out[5] = (1 - t) * fa; out[6] = t * (1 - fa); out[7] = t * fa;
+    }
+    return out;
+  }
+
   /* ------------------------------------------------------------
      逐面累加
      ------------------------------------------------------------ */
   function sampleLight(wx, wy, wz, nx, ny, nz, point) {
     outR = 0; outG = 0; outB = 0;
+    specR = 0; specG = 0; specB = 0;
     if (!activeN || !curWorld) return;
 
     // 沿法线挪出去再落格：墙面正好压在两格的缝上（见文件头第 4 条）
@@ -523,6 +572,34 @@
       visible *= blockerVisibility(L, wx, wy, wz);
       visible *= cachedFloor ? shapeVisibility(L, wx, wy, wz, chestBlockers) : propVisibility(L, wx, wy, wz);
       if (visible <= .001) continue;
+
+      if ((selfAt >= 0 || selfGloss > 0) && !point) {
+        if (selfAt >= 0) {
+          // 角色自阴影：这盏灯的方向上，身体其他部位留下多少光。
+          var w = L.selfWeights;
+          if (L.selfStamp !== selfStamp) {
+            if (!w) w = L.selfWeights = new Float64Array(9);
+            var ox = L.x - selfX, oy = L.y - selfY, oz = L.z - selfZ, reach = Math.sqrt(ox * ox + oy * oy + oz * oz);
+            occlusionWeights(ox * selfCos + oy * selfSin, oy * selfCos - ox * selfSin, oz, w);
+            w[8] = reach <= SELF_NEAR ? 0 : reach >= SELF_FAR ? 1 : (reach - SELF_NEAR) / (SELF_FAR - SELF_NEAR);
+            L.selfStamp = selfStamp;
+          }
+          var open = selfTable[selfAt + w[0]] * w[4] + selfTable[selfAt + w[1]] * w[5] +
+            selfTable[selfAt + w[2]] * w[6] + selfTable[selfAt + w[3]] * w[7];
+          visible *= 1 - (1 - open) * w[8];
+          if (visible <= .001) continue;
+        }
+        if (selfGloss > 0) {
+          // 高光：半程向量与法线越接近越亮；与漫反射共用衰减、墙影和自阴影。
+          var range = Math.sqrt(Math.max(1, d2));
+          var hx = dx / range + viewX, hy = dy / range + viewY, hz = dz / range + viewZ;
+          var facing = (nx * hx + ny * hy + nz * hz) / (Math.sqrt(hx * hx + hy * hy + hz * hz) || 1);
+          if (facing > 0) {
+            var glint = L.kf * att * visible * selfGloss * Math.pow(facing, selfShine);
+            specR += L.r * glint; specG += L.g * glint; specB += L.b * glint;
+          }
+        }
+      }
 
       /* 衰减：(1-q²)²。q=0.5 时还剩 0.56、q=0.8 时剩 0.13。
          不用 1/d²：那是一条近处过曝、中段陡掉、远处几乎不动的高曲线，
@@ -765,6 +842,7 @@
   function reset() {
     api.enabled = false;
     api.visibility = 1;
+    selfTable = null; selfAt = -1; selfGloss = 0;
     activeN = 0;
     curWorld = null;
     builtStamp = null;
@@ -784,6 +862,22 @@
     ambR: AMB_R, ambG: AMB_G, ambB: AMB_B,
     dirK: DIR, dirR: DIR_R, dirG: DIR_G, dirB: DIR_B,
     r: 0, g: 0, b: 0, visibility: 1,
+    /* 高光累加量：只有声明了 gloss 的表面（见 surface）才会非零。 */
+    specR: 0, specG: 0, specB: 0,
+
+    /* 逐面表面状态，三段式：一个模型开画前 surfaceBegin，每个面 accum 之前 surfaceFace
+       （渲染器在 accum 之后立刻改回 -1/0），画完 surfaceEnd。其他几何体看到的永远是关闭状态。 */
+    surfaceBegin: function (table, x, y, z, cos, sin, vx, vy, vz) {
+      selfTable = table || null; selfX = x; selfY = y; selfZ = z; selfCos = cos; selfSin = sin;
+      viewX = vx; viewY = vy; viewZ = vz;
+      selfAt = -1; selfGloss = 0; selfStamp++;
+    },
+    surfaceFace: function (at, gloss, shine) {
+      selfAt = selfTable ? at : -1; selfGloss = gloss; selfShine = shine;
+    },
+    surfaceEnd: function () { selfTable = null; selfAt = -1; selfGloss = 0; },
+    occlusionWeights: occlusionWeights,
+    occlusionLayout: function () { return { azimuths: OCC_AZIMUTHS, rings: OCC_RINGS.slice(), stride: OCC_STRIDE }; },
 
     frame: frame,
     build: build,
@@ -822,6 +916,7 @@
     accum: function (wx, wy, wz, nx, ny, nz) {
       accum(wx, wy, wz, nx, ny, nz);
       api.r = outR; api.g = outG; api.b = outB;
+      api.specR = specR; api.specG = specG; api.specB = specB;
       api.visibility = litVisibility(wx, wy);
     },
 

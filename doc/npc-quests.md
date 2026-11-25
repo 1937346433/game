@@ -40,7 +40,8 @@
 | `project/frontend/js/quests.js` | 任务定义校验、条件求值、生命周期、目标进度、奖励事务与事件 |
 | `project/frontend/js/dialogue.js` | 对话树定义、条件入口、选项动作、事件回调，生成 Story 数据指令 |
 | `project/frontend/js/npcs.js` | NPC 定义、可见场景角色与地图交互绑定 |
-| `project/frontend/js/quest-data.js` | 第一章示例 NPC、委托与分支对话数据 |
+| `project/frontend/js/quest-data.js` | 栖灯庄园两位 NPC（阿衡、青禾）、阿衡的三件委托与分支对话数据 |
+| `project/frontend/js/chapter1-data.js` | 第一章的剧情事件、剧情委托与白汀城的四位 NPC，见 [chapter1.md](chapter1.md) |
 | `project/frontend/js/story.js` | 继续承担文本、选项、世界交互和暂停中的指令运行时 |
 | `project/frontend/js/quest-ui.js` | 日志、筛选、追踪 HUD、放弃确认与键盘焦点管理 |
 | `project/frontend/css/quests.css` | 日志与 HUD 的响应式布局 |
@@ -77,7 +78,11 @@ G.Quests.define([{
 }]);
 ```
 
-`id`、每个目标的 `id` 必须唯一。前置任务必须存在，不能形成循环。类型为 `collect / kill / talk`，数量必须为正整数。任务可附加 `completionCondition` 限制提交条件；普通 `condition` 只限制接取。
+`id`、每个目标的 `id` 必须唯一。前置任务必须存在，不能形成循环。类型为 `collect / kill / talk / flag`，数量必须为正整数。任务可附加 `completionCondition` 限制提交条件；普通 `condition` 只限制接取。
+
+`flag` 目标的 `target` 是剧情变量名，进度实时读取该变量（布尔真与非数字文字按 1，数字取整），与 `collect` 读库存同理，变量回退时进度也回退。
+
+**剧情委托**：定义里写 `scripted: true` 的委托由剧情指令 `{ t: 'quest', id, action: 'accept' | 'complete' }` 接取与结清，不经过 NPC 的接取 / 交付选项。它们不能放弃；接到之前不出现在任务日志的任何分类里；目标达成后日志显示"随剧情推进自动结清"。第一章的五段主线和两件支线用的就是这种委托，见 [chapter1.md](chapter1.md)。
 
 状态流转：
 
@@ -149,8 +154,9 @@ G.Dialogue.define([{
 | `item` | `item`, `amount` | 增减库存物品 |
 | `reputation` | `amount` | 增减 `npc_reputation` |
 | `emit` | `event`, `payload` | 派发注册的回调事件 |
+| `call` | `event` | 结束对话，接着播放指定 id 的剧情事件 |
 
-每个选项最多一个状态修改动作，可附加多个 `emit`。需要多个修改步骤时拆成独立节点，或把统一的交付与奖励放入任务定义。选项提交时会再次检查条件，避免选项显示后库存/声望变化导致错误执行。
+每个选项最多一个状态修改动作，可附加多个 `emit`，并可用一个 `call`（或一个 `ending`）收尾。需要多个修改步骤时拆成独立节点，把统一的交付与奖励放入任务定义，或用 `call` 把这场戏交给剧情事件去写。选项提交时会再次检查条件，避免选项显示后库存/声望变化导致错误执行。
 
 地图交互点仍用 Story 事件定义，命令中加入 `{ t: 'dialogue', id: 'watcher.chat' }`。也可在处于 `playing` 时调用 `G.Dialogue.start('watcher.chat', G.Game)`。一次交谈开始只发送一次 `talk` 目标事件，不按节点重复计数。
 

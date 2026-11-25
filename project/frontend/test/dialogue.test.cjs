@@ -9,7 +9,7 @@ function runtime() {
   const context = vm.createContext({ console: { log(){}, warn(){} }, performance, setTimeout, clearTimeout,
     document: { getElementById: () => null }, localStorage: { getItem: () => null, setItem(){} } });
   vm.runInContext('var window=globalThis; window.addEventListener=function(){};', context);
-  for (const file of ['core', 'story']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/' + file + '.js'), 'utf8'), context);
+  for (const file of ['core', 'portrait-rules', 'story']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/' + file + '.js'), 'utf8'), context);
   const G = context.G, keys = new Set(), calls = [], saves = [];
   const states = Object.create(null);
   G.Input.pressed = key => keys.has(key); G.Input.consume = key => keys.delete(key);

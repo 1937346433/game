@@ -47,6 +47,11 @@
     if (['accept', 'abandon', 'complete'].indexOf(action.type) >= 0) return idOK(action.quest);
     if (action.type === 'reputation') return Number.isSafeInteger(action.amount) && Math.abs(action.amount) <= 1000000;
     if (action.type === 'item') return idOK(action.item) && Number.isSafeInteger(action.amount) && action.amount !== 0 && Math.abs(action.amount) <= 1000000;
+    if (action.type === 'flag') return idOK(action.flag) && (action.value === undefined || typeof action.value === 'boolean' || typeof action.value === 'string' || (typeof action.value === 'number' && Number.isFinite(action.value)));
+    if (action.type === 'ending') return idOK(action.ending);
+    // Closes the conversation, then runs a Story event: a scene that needs several
+    // state changes lives in the event interpreter instead of one-action options.
+    if (action.type === 'call') return idOK(action.event);
     if (action.type === 'emit') return idOK(action.event);
     return false;
   }
@@ -55,6 +60,9 @@
         !tree.nodes || typeof tree.nodes !== 'object' || Array.isArray(tree.nodes) || !idOK(tree.start) || !own(tree.nodes, tree.start)) return '对话树缺少合法的 id / npc / name / start / nodes。';
     var keys = Object.keys(tree.nodes);
     if (!validCondition(tree.condition)) return '对话树条件配置无效。';
+    if (G.PortraitRules && (!G.PortraitRules.validNode(tree, { npcId: tree.npc, name: tree.name, sessionType: 'npc' }) ||
+        tree.portrait && typeof tree.portrait === 'object' && !validCondition(tree.portrait.visibleWhen)))
+      return '对话树的文本类型、人物身份或立绘配置无效。';
     if (!keys.length || keys.length > 256) return '每棵对话树应包含 1 至 256 个节点。';
     if (tree.entries && (!Array.isArray(tree.entries) || tree.entries.length > 128 || !tree.entries.every(function (entry) {
       return entry && typeof entry === 'object' && own(tree.nodes, entry.node) && validCondition(entry.condition);
@@ -62,7 +70,11 @@
     for (var n = 0; n < keys.length; n++) {
       var node = tree.nodes[keys[n]];
       if (!idOK(keys[n]) || !node || typeof node.text !== 'string' || node.text.length > 10000) return '对话节点必须有合法的 id 和 text。';
+      if (G.PortraitRules && (!G.PortraitRules.validNode(node, { npcId: tree.npc, name: tree.name, portrait: tree.portrait, sessionType: 'npc' }) ||
+          node.portrait && typeof node.portrait === 'object' && !validCondition(node.portrait.visibleWhen)))
+        return '对话节点的文本类型、人物身份或立绘配置无效。';
       if (node.next && !own(tree.nodes, node.next)) return '节点 next 指向了不存在的节点。';
+      if (node.ending !== undefined && !idOK(node.ending)) return '节点 ending 指向了非法的结局 id。';
       if (node.choices !== undefined && (!Array.isArray(node.choices) || node.choices.length > 64)) return '每个节点最多配置 64 个选项。';
       var choices = node.choices || [];
       for (var i = 0; i < choices.length; i++) {
@@ -70,10 +82,12 @@
         if (!option || typeof option.label !== 'string' || !option.label || option.label.length > 400 ||
             (option.next && !own(tree.nodes, option.next))) return '选项缺少 label，或 next 指向了不存在的节点。';
         if (!validCondition(option.condition)) return '选项条件配置无效。';
+        if (!validCondition(option.clueCond)) return '选项线索条件配置无效。';
         if (option.actions !== undefined && (!Array.isArray(option.actions) || option.actions.length > 32 || !option.actions.every(validAction))) return '选项包含非法的动作配置。';
-        // A choice has one state-changing operation; callbacks may follow it.
+        // A choice has one state-changing operation; callbacks and terminal ending transition may follow it.
         // This prevents an unsuccessful quest turn-in from consuming a second cost.
-        if ((option.actions || []).filter(function (a) { return a.type !== 'emit'; }).length > 1) return '每个选项最多配置一个状态动作；后续步骤请使用独立节点。';
+        if ((option.actions || []).filter(function (a) { return a.type !== 'emit' && a.type !== 'ending' && a.type !== 'call'; }).length > 1) return '每个选项最多配置一个状态动作；后续步骤请使用独立节点。';
+        if ((option.actions || []).filter(function (a) { return a.type === 'ending' || a.type === 'call'; }).length > 1) return '每个选项只能以一个结局或一段剧情事件收尾。';
       }
     }
     return '';
@@ -90,7 +104,12 @@
     }
     staged.forEach(function (tree) {
       trees[tree.id] = tree;
-      G.Story.define([{ id: 'npc-dialogue:' + tree.id, once: false, cmds: [{ t: 'dialogue', id: tree.id }] }]);
+      if (G.PortraitRules) {
+        var aliases = {}; aliases[tree.name] = tree.npc;
+        G.PortraitRules.defineSpeakers(aliases);
+      }
+      G.Story.define([{ id: 'npc-dialogue:' + tree.id, once: false, sessionType: 'npc', npcId: tree.npc,
+        name: tree.name, portrait: tree.portrait, cmds: [{ t: 'dialogue', id: tree.id }] }]);
     });
     return true;
   }
@@ -101,23 +120,51 @@
     var node = tree.nodes[key];
     if (!node) return [{ t: 'dialogue-end', id: tree.id }];
     emit('node', { dialogue: tree.id, npc: tree.npc, node: key }, game);
-    var portrait = node.portrait === undefined ? (tree.portrait === undefined ? false : tree.portrait) : node.portrait;
-    if (!node.choices || !node.choices.length) return [
-      { t: 'say', who: node.who || tree.name, text: node.text, portrait: portrait }, nextCommand(tree, node.next)
-    ];
+    var portrait = node.portrait === undefined ? tree.portrait : node.portrait;
+    var display = G.PortraitRules ? G.PortraitRules.normalizeNode(Object.assign({}, node, {
+      t: node.choices && node.choices.length ? 'choice' : 'say'
+    }), { npcId: tree.npc, name: tree.name, portrait: portrait, sessionType: 'npc' }) : {
+      t: node.choices && node.choices.length ? 'choice' : 'say',
+      who: node.who === undefined ? tree.name : node.who, text: node.text,
+      dialogueType: node.dialogueType, speakerId: node.speakerId, sessionType: 'npc'
+    };
+    // Keep undefined until Story resolves the current event's default. A node
+    // overrides the whole policy; a previous node never becomes a default.
+    if (portrait === undefined) delete display.portrait;
+    else display.portrait = portrait;
+    if (!node.choices || !node.choices.length) {
+      var tail = node.ending
+        ? [{ t: 'dialogue-end', id: tree.id }, { t: 'ending', id: node.ending }]
+        : [nextCommand(tree, node.next)];
+      return [display].concat(tail);
+    }
     var options = node.choices.map(function (option, index) {
       var result = { label: option.label, cmds: [{ t: 'dialogue-select', id: tree.id, node: key, option: index }] };
       if (option.condition !== undefined) result.enabled = copy(option.condition);
       if (option.hideWhenLocked) result.cond = option.condition;
-      result.disabledText = option.disabledText || '条件尚未满足';
+      if (option.clueCond !== undefined) result.clueCond = copy(option.clueCond);
+      if (option.revealWhenLocked) result.revealWhenLocked = true;
+      if (option.tag) result.tag = option.tag;
+      if (option.tone) result.tone = option.tone;
+      if (option.hint) result.hint = option.hint;
+      if (option.lockedHint) result.lockedHint = option.lockedHint;
+      if (option.record !== undefined) result.record = option.record;
+      if (option.choiceId) result.choiceId = option.choiceId;
+      if (option.branchId) result.branchId = option.branchId;
+      if (option.disabledText) result.disabledText = option.disabledText;
+      else if (option.condition !== undefined && !option.lockedHint) result.disabledText = '条件尚未满足';
       return result;
     });
     // A permanently available exit prevents a list of locked or hidden options
     // from trapping the player. Explicit unconditional exits are reused.
     if (!node.choices.some(function (option) {
-      return !option.next && (option.condition === undefined || option.condition === true) && !(option.actions && option.actions.length);
+      return !option.next && (option.condition === undefined || option.condition === true) &&
+        (option.clueCond === undefined || option.clueCond === true) && !(option.actions && option.actions.length);
     })) options.push({ label: '结束对话', cmds: [{ t: 'dialogue-end', id: tree.id }] });
-    return [{ t: 'choice', who: node.who || tree.name, text: node.text, portrait: portrait, options: options }];
+    var choiceCmd = Object.assign({}, display, { options: options });
+    if (node.record) choiceCmd.record = true;
+    if (node.branchId) choiceCmd.branchId = node.branchId;
+    return [choiceCmd];
   }
   function action(action, game) {
     if (['accept', 'abandon', 'complete'].indexOf(action.type) >= 0) {
@@ -138,6 +185,8 @@
       }
       G.Story.setFlag(item.flag, after);
       if (action.amount > 0 && game && game.showItemGet) game.showItemGet(item);
+    } else if (action.type === 'flag') {
+      G.Story.setFlag(action.flag, action.value === undefined ? 1 : action.value);
     }
     return true;
   }
@@ -167,12 +216,15 @@
       emit('end', { dialogue: tree.id, npc: tree.npc }, game); G.Story.changed(); return [];
     }
     var option = tree.nodes[cmd.node].choices[cmd.option];
-    if (!test(option.condition)) {
-      if (game && game.toast) game.toast(option.disabledText || '当前条件不满足。');
+    if (!test(option.condition) || (option.clueCond !== undefined && !test(option.clueCond))) {
+      if (game && game.toast) game.toast(option.lockedHint || option.disabledText || '当前条件不满足。');
       return nodeCommands(tree, cmd.node, game);
     }
     var actions = option.actions || [];
+    var endingAction = null, callAction = null;
     for (var i = 0; i < actions.length; i++) {
+      if (actions[i].type === 'ending') { endingAction = actions[i]; continue; }
+      if (actions[i].type === 'call') { callAction = actions[i]; continue; }
       if (actions[i].type !== 'emit' && !action(actions[i], game)) {
         if (game && game.toast) game.toast(error || '操作失败。');
         return nodeCommands(tree, cmd.node, game);
@@ -182,6 +234,8 @@
     actions.forEach(function (a) { if (a.type === 'emit') emit(a.event, a.payload || { dialogue: tree.id, npc: tree.npc }, game); });
     emit('choice', { dialogue: tree.id, npc: tree.npc, node: cmd.node, option: cmd.option, label: option.label }, game);
     G.Story.changed();
+    if (endingAction) return [{ t: 'dialogue-end', id: tree.id }, { t: 'ending', id: endingAction.ending }];
+    if (callAction) return [{ t: 'dialogue-end', id: tree.id }, { t: 'call', id: callAction.event }];
     return [nextCommand(tree, option.next)];
   }
   function start(id, game) {

@@ -42,8 +42,9 @@
     return source;
   }
   function baselineRig(current, baseline) {
+    // 正式模型按立绘重建后换了材质注释，这里分别认两份文件各自的起始行。
     var begin = '  // 0 暖灰甲', end = '  // 两份局部坐标';
-    var a = current.indexOf(begin), b = current.indexOf(end), c = baseline.indexOf(begin), d = baseline.indexOf(end);
+    var a = current.indexOf('  // 材质编号：'), b = current.indexOf(end), c = baseline.indexOf(begin), d = baseline.indexOf(end);
     if (Math.min(a,b,c,d) < 0) throw new Error('无法装配应用前模型');
     return current.slice(0,a) + baseline.slice(c,d) + current.slice(b);
   }

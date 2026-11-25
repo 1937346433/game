@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="css/item-status.css">
 <link rel="stylesheet" href="css/quests.css">
 <link rel="stylesheet" href="css/npc-markers.css">
+<link rel="stylesheet" href="css/endings.css">
 <link rel="preload" href="assets/ui/dialogue-frame.png" as="image">
 <link rel="preload" href="assets/ui/pause-frame.png" as="image">
 <link rel="preload" href="assets/ui/main-menu/backgrounds/bg_main.png" as="image" fetchpriority="high">
@@ -176,6 +177,10 @@
       <span class="menu-dust-particle" style="--x:92%;--y:82%;--size:14px;--drift:12px;--lift:-88px;--duration:15s;--delay:-7s;--alpha:.42"></span>
       <span class="menu-dust-particle" style="--x:72%;--y:87%;--size:9px;--drift:-12px;--lift:-62px;--duration:20s;--delay:-16s;--alpha:.3"></span>
     </div>
+    <button class="menu-endings-btn" id="btn-endings" type="button" aria-label="打开结局图鉴">
+      <span>结局图鉴</span>
+      <span class="menu-endings-count" id="menu-endings-count">0/0</span>
+    </button>
     <div class="menu-content">
       <!-- SVG 只裁去原图的透明留白，提灯徽记本身保持原样与比例。 -->
       <svg class="menu-emblem" viewBox="384 8 904 904" aria-hidden="true" focusable="false">
@@ -304,7 +309,15 @@
         <div class="field settings-progress">
           <label>剧情进度 <b id="set-story">0/0</b></label>
           <button class="btn btn-ghost" id="btn-reset-story" type="button" aria-describedby="settings-reset-note">重置剧情进度</button>
-          <p class="field-note" id="settings-reset-note">清空剧情进度，重新开始冒险。<br>地牢成绩与设置保留。</p>
+          <p class="field-note" id="settings-reset-note">清空本周目剧情进度，重新开始冒险。<br>已解锁的结局图鉴、地牢成绩与设置保留。</p>
+        </div>
+        <div class="field settings-progress">
+          <label>结局图鉴 <b id="set-endings">0/0</b></label>
+          <div class="settings-endings-actions">
+            <button class="btn btn-ghost" id="btn-settings-endings" type="button">查看结局图鉴</button>
+            <button class="btn btn-ghost btn-danger-quiet" id="btn-reset-endings" type="button" aria-describedby="settings-endings-note">清空结局图鉴</button>
+          </div>
+          <p class="field-note" id="settings-endings-note">结局图鉴跨周目永久保留；仅点击“清空结局图鉴”才会清除已收集记录。</p>
         </div>
         <div class="field settings-progress">
           <label>无尽回廊续玩</label>
@@ -347,6 +360,68 @@
   </div>
 </div>
 
+<!-- 多结局结算画面：结局触发时独立全屏呈现，可回看本周目关键分支并开启新周目 -->
+<div class="ending-overlay hidden" id="ending-screen" role="dialog" aria-modal="true" aria-labelledby="ending-title" aria-hidden="true" inert>
+  <div class="ending-panel" id="ending-panel" data-category="normal">
+    <header class="ending-head">
+      <div class="ending-meta-bar">
+        <span class="ending-code" id="ending-code">END 01</span>
+        <span class="ending-category-badge" id="ending-category" data-category="normal">普通结局</span>
+        <span class="ending-new-badge" id="ending-new-badge">★ 新结局解锁</span>
+      </div>
+      <h2 class="ending-title" id="ending-title">结局标题</h2>
+      <p class="ending-subtitle hidden" id="ending-subtitle"></p>
+    </header>
+    <div class="ending-body">
+      <div class="ending-epilogue" id="ending-epilogue"></div>
+      <section class="ending-choices-section hidden" id="ending-choices-section" aria-label="本周目关键选择">
+        <h3 class="ending-section-label">本周目关键选择</h3>
+        <ul class="ending-choices-list" id="ending-choices-list"></ul>
+      </section>
+    </div>
+    <footer class="ending-foot">
+      <div class="ending-progress-row">
+        <span id="ending-progress-text">结局收集 0 / 0（0%）</span>
+      </div>
+      <div class="ending-actions">
+        <button class="btn btn-ghost" id="btn-ending-gallery" type="button">查看结局图鉴</button>
+        <button class="btn btn-primary" id="btn-ending-replay" type="button">开启新周目</button>
+        <button class="btn btn-ghost" id="btn-ending-menu" type="button">返回主菜单</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- 跨周目结局图鉴：主菜单、设置与结局结算均可进入 -->
+<div class="gallery-overlay hidden" id="endings-gallery" role="dialog" aria-modal="true" aria-labelledby="gallery-title" aria-hidden="true" inert>
+  <div class="gallery-panel" id="endings-gallery-panel">
+    <header class="gallery-header">
+      <div class="gallery-heading">
+        <div class="gallery-eyebrow">ENDINGS ARCHIVE</div>
+        <h2 id="gallery-title">结局图鉴</h2>
+      </div>
+      <div class="gallery-header-right">
+        <div class="gallery-progress-wrap" aria-label="结局收集进度">
+          <span class="gallery-progress-count" id="gallery-progress-count">0 / 0</span>
+          <div class="gallery-progress-track">
+            <div class="gallery-progress-fill" id="gallery-progress-bar"></div>
+          </div>
+        </div>
+        <button class="gallery-close" id="btn-gallery-close" type="button" aria-label="关闭结局图鉴（Esc）">关闭</button>
+      </div>
+    </header>
+    <div class="gallery-tabs" id="gallery-tabs" role="tablist" aria-label="结局分类筛选"></div>
+    <div class="gallery-content">
+      <div class="gallery-list" id="gallery-list" role="region" aria-label="结局列表"></div>
+      <article class="gallery-detail" id="gallery-detail" aria-live="polite" aria-label="结局详情"></article>
+    </div>
+    <footer class="gallery-footer">
+      <span id="gallery-foot-summary">收集进度 0 / 0（0%）</span>
+      <span><kbd>↑</kbd><kbd>↓</kbd> 切换结局 · <kbd>Tab</kbd> 切换控件 · <kbd>Esc</kbd> 关闭</span>
+    </footer>
+  </div>
+</div>
+
 <script>
   // 运行期错误可视化：任何未捕获异常都会显示在左下角，便于自检
   (function () {
@@ -383,6 +458,7 @@
 <script src="js/breakables.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/entities.js"></script>
+<script src="js/portrait-rules.js"></script>
 <script src="js/portrait.js"></script>
 <script src="js/story.js"></script>
 <script src="js/story-data.js"></script>
@@ -390,9 +466,12 @@
 <script src="js/inventory.js"></script>
 <script src="js/quests.js"></script>
 <script src="js/dialogue.js"></script>
+<script src="js/endings.js"></script>
+<script src="js/endings-data.js"></script>
 <script src="js/npcs.js"></script>
 <script src="js/npc-markers.js"></script>
 <script src="js/quest-data.js"></script>
+<script src="js/chapter1-data.js"></script>
 <script src="js/quest-ui.js"></script>
 <script src="js/fireflies.js"></script>
 <script src="js/bottled-flame.js"></script>

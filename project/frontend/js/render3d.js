@@ -55,6 +55,37 @@
   var _emis = false;
   function emissive(on) { _emis = !!on; }
 
+  /* 逐面表面参数：目前只有玩家模型和披风在用（views/entities.js）。
+     默认关闭，关闭时 shadeCol 走原来的式子，其他场景的像素一个都不变。
+     surfaceBegin(x, y, z, table, cos, sin)  一个模型开画前调一次：模型原点、方向遮蔽表
+                                              和朝向。视线方向和每盏灯的查表位置按原点算一次，
+                                              之后逐面只剩四次查表。
+     surface(amb, key, spec, gloss, shine, at)  每个面一次；不带参数即关闭。
+       amb    环境光系数 —— 烘焙的环境光遮蔽 × 天空/地面半球 × 轮廓光；
+       key    主光入射量 —— 调用方算好的 n·L × 自阴影 × 主光增益，代替场景方向光的 n·L；
+       spec   主光高光量；gloss / shine 是材质的高光强度和指数，点光源的高光由 lights.js 累加；
+       at     这个面在遮蔽表里的起点，省略则不查表（披风）。
+     surfaceEnd()  模型画完后调一次。 */
+  var _surf = false, _surfAmb = 1, _surfKey = 0, _surfSpec = 0, _surfGloss = 0, _surfShine = 1;
+  var _surfAt = -1, _surfLights = false;
+  function surfaceBegin(x, y, z, table, cos, sin) {
+    var Ls = G.Lights;
+    _surfLights = !!(Ls && Ls.surfaceBegin);
+    if (!_surfLights) return;
+    var vx = eyeX - x, vy = eyeY - y, vz = eyeZ - z, inv = 1 / (Math.sqrt(vx * vx + vy * vy + vz * vz) || 1);
+    Ls.surfaceBegin(table || null, x, y, z, cos === undefined ? 1 : cos, sin || 0, vx * inv, vy * inv, vz * inv);
+  }
+  function surface(amb, key, spec, gloss, shine, at) {
+    if (amb === undefined) { _surf = false; return; }
+    _surf = true; _surfAmb = amb; _surfKey = key; _surfSpec = spec || 0;
+    _surfGloss = gloss || 0; _surfShine = shine || 1; _surfAt = at === undefined ? -1 : at;
+  }
+  function surfaceEnd() {
+    _surf = false;
+    if (_surfLights && G.Lights && G.Lights.surfaceEnd) G.Lights.surfaceEnd();
+    _surfLights = false;
+  }
+
   /* ---------------- 缓冲 ---------------- */
   var pxBuf = null;      // Uint32Array，ABGR（小端）
   var zBuf = null;       // Float32Array，存 1/z
@@ -180,17 +211,36 @@
       r = cr; g = cg; b = cb;
       if (Ls && Ls.enabled) visibility = Ls.visibilityAt(wx, wy, wz);
     } else if (Ls && Ls.enabled) {
-      Ls.accum(wx, wy, wz, nx, ny, nz);
-      r = cr * (Ls.ambR + Ls.dirK * ndl * Ls.dirR + Ls.r);
-      g = cg * (Ls.ambG + Ls.dirK * ndl * Ls.dirG + Ls.g);
-      b = cb * (Ls.ambB + Ls.dirK * ndl * Ls.dirB + Ls.b);
+      if (_surf) {
+        // 角色表面：点光源带自阴影和高光，主光与环境光用调用方给的系数。
+        var lit = _surfLights && Ls.surfaceFace;
+        if (lit) Ls.surfaceFace(_surfAt, _surfGloss, _surfShine);
+        Ls.accum(wx, wy, wz, nx, ny, nz);
+        if (lit) Ls.surfaceFace(-1, 0, 1);
+        var keyed = Ls.dirK * _surfKey;
+        r = cr * (Ls.ambR * _surfAmb + keyed * Ls.dirR + Ls.r);
+        g = cg * (Ls.ambG * _surfAmb + keyed * Ls.dirG + Ls.g);
+        b = cb * (Ls.ambB * _surfAmb + keyed * Ls.dirB + Ls.b);
+        if (_surfGloss > 0) {
+          // 金属高光带一点固有色：钢偏冷白，黄铜偏暖。
+          var hot = Ls.dirK * _surfSpec;
+          r += (cr * 1.15 + 40) * ((lit ? Ls.specR : 0) + hot * Ls.dirR);
+          g += (cg * 1.15 + 40) * ((lit ? Ls.specG : 0) + hot * Ls.dirG);
+          b += (cb * 1.15 + 40) * ((lit ? Ls.specB : 0) + hot * Ls.dirB);
+        }
+      } else {
+        Ls.accum(wx, wy, wz, nx, ny, nz);
+        r = cr * (Ls.ambR + Ls.dirK * ndl * Ls.dirR + Ls.r);
+        g = cg * (Ls.ambG + Ls.dirK * ndl * Ls.dirG + Ls.g);
+        b = cb * (Ls.ambB + Ls.dirK * ndl * Ls.dirB + Ls.b);
+      }
       visibility = Ls.visibility;
     } else {
       // 环境光抬到 0.46：像素风需要"每个面都能看清"的读图性，
       // 太低的底光会让暗面糊成一片，失去建模体积。
       // AMB 是地图可以调的（手工地图的 light 字段）：压暗环境光 = 整体变暗，
       // 方向光不变，所以明暗对比反而更强，暗处更像"只剩火把亮着"。
-      var lam = AMB + 0.70 * ndl;
+      var lam = _surf ? AMB * _surfAmb + 0.70 * Math.min(1, _surfKey) : AMB + 0.70 * ndl;
       r = cr * lam;
       g = cg * (lam * 1.01);
       b = cb * (lam * 1.05) + 9 * (1 - lam);
@@ -222,8 +272,11 @@
     }
 
     // 仍按平面量化，不插值法线；更细的色阶减轻暗部和火光过渡的跳变。
+    // 量化前的结果留一份给贴图面：它要先乘上贴图再量化（见 texturedQuad）。
+    _rawR = r; _rawG = g; _rawB = b;
     return pack(q4(r), q4(g), q4(b));
   }
+  var _rawR = 0, _rawG = 0, _rawB = 0;
 
   /* 单通道：夹到 0..255 后量化到 4 的倍数（最大值 252）。 */
   function q4(v) {
@@ -690,6 +743,183 @@
             ((dest >>> 16) & 255) + (blue - ((dest >>> 16) & 255)) * _coverAlpha);
         } else { pxBuf[index] = pack(red, green, blue); zBuf[index] = iz; }
         wallPixels++;
+      }
+    }
+  }
+
+  /* ---------------- 贴图面 ----------------
+     道具的大平面用它代替纯色 face：一个平行四边形只提交一次，逐像素按透视
+     正确的 (u, v) 取贴图。v0 对应贴图 (0,0)、v1 对应 (1,0)、v3 对应 (0,1)，
+     第四个角由前三个推出；法线须指向外侧。
+
+     levels 是从细到粗的 mip 链，每级 { width, height, rgb, normalU?, normalV? }：
+       rgb      Uint8Array(w*h*3)，相对基色 (cr,cg,cb) 的逐通道倍率，128 = 原样；
+       normalU/normalV  可选 Int8Array(w*h)，表面沿 u / v 方向的倾斜，127 = 斜率 1。
+     贴图只存固有色和起伏，明暗由场景灯光决定：
+       · 四角各采一次场景光照，面内双线性过渡（灯光、墙影、雾、色调、室内黑暗全部沿用）；
+       · 有起伏数据时，再用四个倾斜法线采样估出“表面每倾斜一点受光变多少”，
+         板缝和钉头于是随光源方向变明暗，环境光下不留画死的亮边。
+     相邻两级 mip 按像素足迹连续混合，纹素本身仍是最近邻硬边。
+     掩体透视重绘时整面按 _coverAlpha 混合且不写深度，与 wallSurface 一致。 */
+  var propLight = new Float32Array(24), propSurfaces = 0, propPixels = 0;
+  function propLightSample(at, nx, ny, nz, cr, cg, cb, x, y, z) {
+    shadeCol(nx, ny, nz, cr, cg, cb, (x - eyeX) * fX + (y - eyeY) * fY + (z - eyeZ) * fZ, x, y, z, false);
+    propLight[at] = _rawR; propLight[at + 1] = _rawG; propLight[at + 2] = _rawB;
+  }
+  /* taper（可省略，默认 1）把平行四边形变成等腰梯形：上边（v = 1）的长度是下边的 taper 倍，
+     两条边的中点连线不变。此时 v3 是梯形真实的左上角。贴图的每一行都铺满梯形在那一行的宽度，
+     所以竖向的板缝会随梯形一起收拢 —— 八棱桶身的每一面都是这样的梯形。 */
+  function texturedQuad(nx, ny, nz, cr, cg, cb, x0, y0, z0, x1, y1, z1, x3, y3, z3, levels, taper) {
+    if (!ready) return;
+    var k = taper === undefined ? 1 : taper, inset = (1 - k) * .5;
+    var ax = x1 - x0, ay = y1 - y0, az = z1 - z0;
+    // b 是“下边中点 → 上边中点”，与 a 一起构成贴图坐标的基。
+    var bx = x3 - x0 - ax * inset, by = y3 - y0 - ay * inset, bz = z3 - z0 - az * inset;
+    var x2 = x3 + ax * k, y2 = y3 + ay * k, z2 = z3 + az * k;
+    if (!levels || !levels.length) {
+      face(nx, ny, nz, cr, cg, cb, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3);
+      return;
+    }
+    cpX[0] = x0; cpY[0] = y0; cpZ[0] = z0;
+    cpX[1] = x1; cpY[1] = y1; cpZ[1] = z1;
+    cpX[2] = x2; cpY[2] = y2; cpZ[2] = z2;
+    cpX[3] = x3; cpY[3] = y3; cpZ[3] = z3;
+    texturedPlane(nx, ny, nz, cr, cg, cb, x0, y0, z0, ax, ay, az, bx, by, bz, levels, k, 4);
+  }
+  /* 朝上的水平八边形（桶盖、柱顶）：与 octagonal 的顶面同一圈顶点，贴图铺在它的外接正方形上，
+     u 沿局部 +x，v 沿局部 -y（与盒子顶面一致）。没有贴图时画成纯色八边形。 */
+  function texturedOctagon(cx, cy, z, rx, ry, yaw, cr, cg, cb, levels) {
+    if (!ready || eyeZ <= z) return;
+    var c = Math.cos(yaw || 0), s = Math.sin(yaw || 0);
+    for (var i = 0; i < 8; i++) {
+      cpX[i] = cx + ringX[i] * rx * c - ringY[i] * ry * s;
+      cpY[i] = cy + ringX[i] * rx * s + ringY[i] * ry * c;
+      cpZ[i] = z;
+    }
+    if (!levels || !levels.length) {
+      statQuads++;
+      _color = shadeCol(0, 0, 1, cr, cg, cb, (cx - eyeX) * fX + (cy - eyeY) * fY + (z - eyeZ) * fZ, cx, cy, z, _emis);
+      if (_coverDrawing) { _alpha = _coverAlpha; _mode = 4; }
+      else { _alpha = 1; _mode = 0; }
+      polygon(8);
+      return;
+    }
+    // 外接正方形的半边长：顶点在 22.5° 上，所以是半径乘 cos(22.5°)。
+    var hx = rx * ringX[0], hy = ry * ringX[0];
+    texturedPlane(0, 0, 1, cr, cg, cb, cx - hx * c - hy * s, cy - hx * s + hy * c, z,
+      2 * hx * c, 2 * hx * s, 0, 2 * hy * s, -2 * hy * c, 0, levels, 1, 8);
+  }
+  /* 贴图面的共用主体。多边形的顶点已经放在 cpX/cpY/cpZ 里（count 个，凸，共面）；
+     (x0,y0,z0) 是贴图原点，a、b 是贴图 u、v 方向的两条边。 */
+  function texturedPlane(nx, ny, nz, cr, cg, cb, x0, y0, z0, ax, ay, az, bx, by, bz, levels, taper, corners) {
+    statQuads++;
+    var plane = (x0 - eyeX) * nx + (y0 - eyeY) * ny + (z0 - eyeZ) * nz;
+    var aa = ax * ax + ay * ay + az * az, bb = bx * bx + by * by + bz * bz, ab = ax * bx + ay * by + az * bz;
+    var det = aa * bb - ab * ab;
+    if (plane >= -.00001 || det <= 1e-9) { statCull++; return; }
+    var count = projectPolygon(corners);
+    if (!count) return;
+    statTris += count - 2; propSurfaces++;
+    var minY = SH, maxY = 0;
+    for (var i = 0; i < count; i++) { minY = Math.min(minY, spY[i]); maxY = Math.max(maxY, spY[i]); }
+    minY = Math.max(0, Math.ceil(minY - .5)); maxY = Math.min(SH - 1, Math.floor(maxY - .5));
+    if (minY > maxY) return;
+
+    // 光照：四角内缩 15%，沿法线抬出一点，避免采到相邻面或自身遮挡体内部。
+    var LO = .15, SPAN = 1 / (1 - 2 * LO), px0 = x0 + nx * .15, py0 = y0 + ny * .15, pz0 = z0 + nz * .15;
+    for (var corner = 0; corner < 4; corner++) {
+      var cu = corner & 1 ? 1 - LO : LO, cv = corner > 1 ? 1 - LO : LO;
+      propLightSample(corner * 3, nx, ny, nz, cr, cg, cb,
+        px0 + ax * cu + bx * cv, py0 + ay * cu + by * cv, pz0 + az * cu + bz * cv);
+    }
+    var r0 = propLight[0], g0 = propLight[1], b0 = propLight[2];
+    var ru = propLight[3] - r0, gu = propLight[4] - g0, bu = propLight[5] - b0;
+    var rv = propLight[6] - r0, gv = propLight[7] - g0, bv = propLight[8] - b0;
+    var ruv = propLight[9] - r0 - ru - rv, guv = propLight[10] - g0 - gu - gv, buv = propLight[11] - b0 - bu - bv;
+    var bumped = !!levels[0].normalU, nrU = 0, ngU = 0, nbU = 0, nrV = 0, ngV = 0, nbV = 0;
+    if (bumped) {
+      var la = 1 / Math.sqrt(aa), lb = 1 / Math.sqrt(bb), tilt = .4, straight = Math.sqrt(1 - tilt * tilt);
+      var mx = px0 + (ax + bx) * .5, my = py0 + (ay + by) * .5, mz = pz0 + (az + bz) * .5;
+      var sxn = nx * straight, syn = ny * straight, szn = nz * straight;
+      propLightSample(12, sxn + ax * la * tilt, syn + ay * la * tilt, szn + az * la * tilt, cr, cg, cb, mx, my, mz);
+      propLightSample(15, sxn - ax * la * tilt, syn - ay * la * tilt, szn - az * la * tilt, cr, cg, cb, mx, my, mz);
+      propLightSample(18, sxn + bx * lb * tilt, syn + by * lb * tilt, szn + bz * lb * tilt, cr, cg, cb, mx, my, mz);
+      propLightSample(21, sxn - bx * lb * tilt, syn - by * lb * tilt, szn - bz * lb * tilt, cr, cg, cb, mx, my, mz);
+      var perSlope = 1 / (2 * tilt * 127);
+      nrU = (propLight[12] - propLight[15]) * perSlope; ngU = (propLight[13] - propLight[16]) * perSlope; nbU = (propLight[14] - propLight[17]) * perSlope;
+      nrV = (propLight[18] - propLight[21]) * perSlope; ngV = (propLight[19] - propLight[22]) * perSlope; nbV = (propLight[20] - propLight[23]) * perSlope;
+    }
+
+    /* 屏幕像素 → 面上的 (u, v)：视线 d = f + r·sx + u·sy 与平面求交，
+       1/z、u/z、v/z 在屏幕上都是线性的，逐像素只做加法和一次除法。
+       A、B 是边向量 a、b 的对偶基，平行四边形不必是矩形。 */
+    var Ax = (ax * bb - bx * ab) / det, Ay = (ay * bb - by * ab) / det, Az = (az * bb - bz * ab) / det;
+    var Bx = (bx * aa - ax * ab) / det, By = (by * aa - ay * ab) / det, Bz = (bz * aa - az * ab) / det;
+    var nf = nx * fX + ny * fY + nz * fZ, nr = nx * rX + ny * rY + nz * rZ, nu = nx * uX + ny * uY + nz * uZ;
+    var Af = Ax * fX + Ay * fY + Az * fZ, Ar = Ax * rX + Ay * rY + Az * rZ, Au = Ax * uX + Ay * uY + Az * uZ;
+    var Bf = Bx * fX + By * fY + Bz * fZ, Br = Bx * rX + By * rY + Bz * rZ, Bu = Bx * uX + By * uY + Bz * uZ;
+    var originU = (eyeX - x0) * Ax + (eyeY - y0) * Ay + (eyeZ - z0) * Az;
+    var originV = (eyeX - x0) * Bx + (eyeY - y0) * By + (eyeZ - z0) * Bz;
+    var ddx = nr / (FSCALE * plane), ddy = -nu / (FSCALE * plane);
+    var dudx = originU * ddx + Ar / FSCALE, dudy = originU * ddy - Au / FSCALE;
+    var dvdx = originV * ddx + Br / FSCALE, dvdy = originV * ddy - Bu / FSCALE;
+    var baseW = levels[0].width, baseH = levels[0].height, last = levels.length - 1, narrowing = taper - 1;
+    var cover = _coverDrawing, coverAlpha = _coverAlpha, buf = pxBuf, zb = zBuf;
+    for (var py = minY; py <= maxY; py++) {
+      var yc = py + .5, left = SW, right = -1;
+      for (var edge = 0; edge < count; edge++) {
+        var next = (edge + 1) % count, ya = spY[edge], yb = spY[next];
+        if ((yc >= ya && yc < yb) || (yc >= yb && yc < ya)) {
+          var cross = spX[edge] + (spX[next] - spX[edge]) * (yc - ya) / (yb - ya);
+          left = Math.min(left, cross); right = Math.max(right, cross);
+        }
+      }
+      left = Math.max(0, Math.ceil(left - .5)); right = Math.min(SW - 1, Math.ceil(right - .5) - 1);
+      if (left > right) continue;
+      var sx = (left + .5 - HW) / FSCALE, sy = (HH - yc) / FSCALE;
+      var iz = (nf + nr * sx + nu * sy) / plane;
+      var uz = originU * iz + Af + Ar * sx + Au * sy;
+      var vz = originV * iz + Bf + Br * sx + Bu * sy;
+      // 这一行中点的像素足迹（一个屏幕像素跨多少纹素）决定用哪两级 mip。
+      var middle = (right - left) * .5, midZ = iz + ddx * middle;
+      var midU = (uz + dudx * middle) / midZ, midV = (vz + dvdx * middle) / midZ;
+      var footprintU = Math.max(Math.abs(dudx - midU * ddx), Math.abs(dudy - midU * ddy)) / midZ * baseW;
+      var footprintV = Math.max(Math.abs(dvdx - midV * ddx), Math.abs(dvdy - midV * ddy)) / midZ * baseH;
+      var lod = Math.max(0, Math.min(last, Math.log2(Math.max(1, footprintU, footprintV))));
+      var lo = Math.floor(lod), blend = lod - lo, fine = levels[lo], coarse = levels[Math.min(lo + 1, last)];
+      if (blend < .02 || fine === coarse) blend = 0;
+      var fw = fine.width, fh = fine.height, frgb = fine.rgb, cw = coarse.width, ch = coarse.height, crgb = coarse.rgb;
+      for (var px = left, index = py * SW + left; px <= right; px++, index++, iz += ddx, uz += dudx, vz += dvdx) {
+        if (iz <= zb[index] || iz <= 0) continue;
+        var invZ = 1 / iz, pu = uz * invZ, pv = vz * invZ;
+        if (pv < 0) pv = 0; else if (pv >= 1) pv = .999999;
+        // 光照按面上的实际位置插值；贴图坐标在梯形里要把这一行拉回满宽。
+        var su = (pu - LO) * SPAN, sv = (pv - LO) * SPAN;
+        if (narrowing) pu = .5 + (pu - .5) / (1 + narrowing * pv);
+        if (pu < 0) pu = 0; else if (pu >= 1) pu = .999999;
+        var a = (pv * fh | 0) * fw + (pu * fw | 0), k = a * 3;
+        var mr = frgb[k], mg = frgb[k + 1], mb = frgb[k + 2];
+        var lr = r0 + ru * su + (rv + ruv * su) * sv, lg = g0 + gu * su + (gv + guv * su) * sv, lbl = b0 + bu * su + (bv + buv * su) * sv;
+        if (blend) {
+          var c = (pv * ch | 0) * cw + (pu * cw | 0), kc = c * 3;
+          mr += (crgb[kc] - mr) * blend; mg += (crgb[kc + 1] - mg) * blend; mb += (crgb[kc + 2] - mb) * blend;
+          if (bumped) {
+            var bumpU = fine.normalU[a] + (coarse.normalU[c] - fine.normalU[a]) * blend;
+            var bumpV = fine.normalV[a] + (coarse.normalV[c] - fine.normalV[a]) * blend;
+            lr += nrU * bumpU + nrV * bumpV; lg += ngU * bumpU + ngV * bumpV; lbl += nbU * bumpU + nbV * bumpV;
+          }
+        } else if (bumped) {
+          var flatU = fine.normalU[a], flatV = fine.normalV[a];
+          lr += nrU * flatU + nrV * flatV; lg += ngU * flatU + ngV * flatV; lbl += nbU * flatU + nbV * flatV;
+        }
+        var red = q4(lr * mr * .0078125), green = q4(lg * mg * .0078125), blue = q4(lbl * mb * .0078125);
+        if (cover) {
+          var dest = buf[index];
+          buf[index] = pack((dest & 255) + (red - (dest & 255)) * coverAlpha,
+            ((dest >>> 8) & 255) + (green - ((dest >>> 8) & 255)) * coverAlpha,
+            ((dest >>> 16) & 255) + (blue - ((dest >>> 16) & 255)) * coverAlpha);
+        } else { buf[index] = pack(red, green, blue); zb[index] = iz; }
+        propPixels++;
       }
     }
   }
@@ -1635,7 +1865,7 @@
 
     statTris = 0; statQuads = 0; statCull = 0;
     stoneTiles = 0;
-    wallSurfaces = 0; wallPixels = 0;
+    wallSurfaces = 0; wallPixels = 0; propSurfaces = 0; propPixels = 0;
     bloodPixels = bloodSamples = 0;
     haloCount = haloDrawn = haloSamples = 0;
     groundShadowCount = 0; deferShadows = true; groundWorld = game.world || null;
@@ -1943,10 +2173,16 @@
     flatQuad: flatQuad,
     stoneTile: stoneTile,
     wallSurface: wallSurface,
+    texturedQuad: texturedQuad,
+    texturedOctagon: texturedOctagon,
     bloodDecal: bloodDecal,
     face: face,
     tri: tri,
     emissive: emissive,
+    surface: surface,
+    surfaceBegin: surfaceBegin,
+    surfaceEnd: surfaceEnd,
+    PITCH: PITCH,
     shadowDisc: shadowDisc,
     castShadow: castShadow,
     WALL_H: WALL_H,
@@ -2040,7 +2276,7 @@
     /* 暗角参数：氛围强度的唯一真源，测试直接读它 */
     vignetteInfo: vignetteInfo,
     stats: function () {
-      return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles, wallSurfaces: wallSurfaces, wallPixels: wallPixels,
+      return { tris: statTris, quads: statQuads, cull: statCull, stoneTiles: stoneTiles, wallSurfaces: wallSurfaces, wallPixels: wallPixels, propSurfaces: propSurfaces, propPixels: propPixels,
         shadowPixels: shadowPixels, shadowCapacity: SHADOW_CAPACITY, bloodPixels: bloodPixels, bloodSamples: bloodSamples,
         haloQueued: haloCount, haloDrawn: haloDrawn, haloSamples: haloSamples, haloCapacity: HALO_CAPACITY,
         haloBufferBytes: haloMemoryBytes() };

@@ -58,15 +58,16 @@ test('both leaves counter-rotate about fixed outer hinges and leave the central 
     assert.equal(closed.length, 2);
     assert.ok(Math.abs(Math.hypot(closed[1].x - closed[0].x, closed[1].y - closed[0].y) - closed[0].hw * 2 - 1.2) < 1e-6,
       'two equal leaves meet at a narrow central seam');
-    for (const phase of ['out', 'in']) for (const alpha of [.25, .6, 1]) {
-      G.Game.doorTransition = { phase, alpha, animateDoor: true, sourceDoor: p, arrivalDoor: p };
+    for (const phase of ['opening', 'out', 'in']) for (const progress of [.25, .6, 1]) {
+      G.Game.doorTransition = { phase, alpha: .1, doorProgress: progress, animateDoor: true, sourceDoor: p, arrivalDoor: p };
       const leaves = props.doorLeafBounds(p);
       for (let i = 0; i < 2; i++) {
         const side = i ? 1 : -1, b = leaves[i], original = closed[i];
         assert.ok(Math.abs((b.x + side * b.hw * b.c) - (original.x + side * original.hw * original.c)) < 1e-6);
         assert.ok(Math.abs((b.y + side * b.hw * b.s) - (original.y + side * original.hw * original.s)) < 1e-6,
           'hinge stays attached to the frame through the complete swing');
-        assert.ok(Math.abs(b.c - Math.cos(rot - side * alpha * 1.4 * swing)) < 1e-6);
+        assert.ok(Math.abs(b.c - Math.cos(rot - side * progress * 1.4 * swing)) < 1e-6,
+          'the leaf angle follows door progress independently of the blackout');
         const landingX = p.x - Math.sin(rot) * 48, landingY = p.y + Math.cos(rot) * 48;
         const lx = (landingX - b.x) * b.c + (landingY - b.y) * b.s;
         const ly = -(landingX - b.x) * b.s + (landingY - b.y) * b.c;
@@ -86,7 +87,7 @@ test('both leaves counter-rotate about fixed outer hinges and leave the central 
 test('frame hardware remains fixed while iron leaves animate, and cover redraw preserves the complete model', () => {
   const r = runtime(), { G } = r, p = G.Map.build('ch1.courtyard').props.at(-1), before = JSON.stringify(p);
   const closed = r.draw(p);
-  G.Game.doorTransition = { phase: 'out', alpha: .8, animateDoor: true, sourceDoor: p };
+  G.Game.doorTransition = { phase: 'opening', alpha: 0, doorProgress: .8, animateDoor: true, sourceDoor: p };
   const open = r.draw(p);
   assert.equal(open.length, closed.length, 'no panel or fitting disappears when the gate opens');
   const fixed = call => call.name === 'localBox' && call.args[0] === p.x && call.args[1] === p.y;

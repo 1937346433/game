@@ -86,7 +86,8 @@ test('detailed skinned model stays within the software-renderer mesh budget', ()
   assert.equal(stats.maxInfluences, 2);
   assert.ok(stats.blendedVertices >= 64, 'Elbows, knees and torso retain blended joint rings');
   assert.equal(stats.triangles, 1800, 'Approved detailed body and weapon mesh');
-  assert.equal(stats.vertices, 1100, 'Approved skinned vertices');
+  // 按立绘重建后部件更多、更零碎：面数预算不变，顶点多 30 个。
+  assert.equal(stats.vertices, 1130, 'Approved skinned vertices');
   finitePose(pose);
   assert.equal(pose.indices.length, stats.triangles * 3);
   assert.equal(pose.materials.length, stats.triangles);
@@ -243,7 +244,7 @@ test('cape top row is pinned to the actual animated cape-bone frame', () => {
       -sy, cy * sx, cy * cx];
   })();
   for (let col = 0; col < 4; col++) {
-    const k = col * 3, local = [-7.8, (col / 3 * 2 - 1) * 8.5, 0];
+    const k = col * 3, local = [-3.7, (col / 3 * 2 - 1) * 5.6, 0];
     const expected = [pose[0] + b[0] * local[0] + b[1] * local[1],
       pose[1] + b[3] * local[0] + b[4] * local[1], pose[2] + b[6] * local[0] + b[7] * local[1]];
     for (let axis = 0; axis < 3; axis++) assert.ok(Math.abs(mesh[k + axis] - expected[axis]) < 1e-6);

@@ -55,6 +55,7 @@
 <script src="../js/breakables.js"></script>
 <script src="../js/physics.js"></script>
 <script src="../js/entities.js"></script>
+<script src="../js/portrait-rules.js"></script>
 <script src="../js/story.js"></script>
 <script src="../js/story-data.js"></script>
 <script src="../js/map-data.js"></script>
@@ -354,14 +355,19 @@
     var portrait = w.document.getElementById('portrait');
     var portraitImg = w.document.getElementById('portrait-image');
     var dlgBoxEl = w.document.querySelector('.dlg-box');
-    row(portrait && !portrait.classList.contains('hidden') && portrait.classList.contains('show') &&
-      portraitImg && (String(portraitImg.getAttribute('src')).indexOf('cape-swordsman-lantern.png') >= 0 ||
-        (portrait.classList.contains('loading') && G2.Portrait.current().id === 'wanderer')),
-      '开场对白显示或预载当前主角的本地立绘',
+    var portraitState = G2.Portrait.current();
+    var portraitShown = portraitState.visible && portrait && portrait.classList.contains('show') &&
+      portraitImg && String(portraitImg.getAttribute('src')).indexOf('cape-swordsman-lantern.png') >= 0;
+    var portraitLoading = portraitState.status === 'loading' && portraitState.targetId === 'wanderer' &&
+      !portraitState.visible && portraitState.id === null && portrait.classList.contains('hidden') &&
+      portrait.getAttribute('aria-hidden') === 'true';
+    row(portraitShown || portraitLoading,
+      '开场内心活动显示已加载主角立绘；预载期间保持隐藏',
       portraitImg ? portraitImg.getAttribute('src') : '没有图');
-    row(w.document.getElementById('dialogue').classList.contains('with-portrait') &&
-      dlgBoxEl && !rectsOverlap(portrait.getBoundingClientRect(), dlgBoxEl.getBoundingClientRect()),
-      '对话框为立绘让位，两者互不遮挡');
+    row(portraitShown ? w.document.getElementById('dialogue').classList.contains('with-portrait') &&
+      dlgBoxEl && !rectsOverlap(portrait.getBoundingClientRect(), dlgBoxEl.getBoundingClientRect()) :
+      portraitLoading && !w.document.getElementById('dialogue').classList.contains('with-portrait'),
+      '已显示时对话框为立绘让位；加载时不预留人物列');
     row(G2.Portrait && G2.Portrait.current().scene === 'ch1.hall', '立绘模块跟随当前场景',
       G2.Portrait ? G2.Portrait.current().scene : '没有模块');
 
@@ -467,11 +473,9 @@
     step(2);
     tap('KeyE');
     row(G2.Story.currentId() === 'cellar.stele', '按 E 触发石碑事件', 'id=' + G2.Story.currentId());
-    // 这条事件的文本没有 who，直接验证映射表：石柱属于"不该出现主角立绘"的说话人
-    G2.Portrait.showFor('石柱', 'ch1.cellar');
-    row(!portrait.classList.contains('show') && !G2.Portrait.visible(), '石柱说话时主角立绘退出显示状态',
+    row(G2.Story.ui().dialogueType === 'document' && G2.Story.ui().speakerId === null &&
+      !portrait.classList.contains('show') && !G2.Portrait.visible(), '实际石碑文本按文献类型隐藏立绘',
       'portrait=' + portrait.className + ' state=' + JSON.stringify(G2.Portrait.current()));
-    G2.Portrait.showFor('', 'ch1.cellar');
     drainIn();
     row(G2.Story.flag('读过石碑') === 1, '读过石碑记了一次数', '读过石碑=' + G2.Story.flag('读过石碑'));
 

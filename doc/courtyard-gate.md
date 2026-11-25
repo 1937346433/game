@@ -16,7 +16,7 @@
 
 `map-data.js` 的两个门使用 `doorStyle:'iron-double'`、`tw:3`、`h:60`。庭院侧 `doorSwing:1`，森林侧 `doorSwing:-1`，保证从两侧看都朝庭院内开。`map.js` 将款式和开向保留到实例；网页和桌面编辑器通过原始属性保留配置，旧工程需重新导入或同步门属性与门洞。
 
-`views/props.js` 绘制门框、石柱、锚固件与两扇铁门，沿用场景真实光照和深度遮挡。`doorLeafBounds` 分别提供两扇门的实时包围盒；静态光照只把下部实心铁板作为连续遮光体，上部铁栅保留透光。开门过程取现有切场进度，不将临时角度写入存档；减少动态效果时保持关门姿态。
+`views/props.js` 绘制门框、石柱、锚固件与两扇铁门，沿用场景真实光照和深度遮挡。`doorLeafBounds` 分别提供两扇门的实时包围盒；静态光照只把下部实心铁板作为连续遮光体，上部铁栅保留透光。开门过程取独立的 `doorProgress`，两扇完全打开后才开始黑幕和进入目标场景，淡出期间保持全开，不将临时角度写入存档；减少动态效果时保持关门姿态并跳过开门阶段。
 
 两侧仍按 **E** 通行，落点和朝向保持原配置，交互横向宽度调整为 72，标记高度调整为 70。全宽关闭碰撞封住边界，切场期间沿用原输入冻结。返回后保留灯、箱子、木桶和调查记录。
 
@@ -36,4 +36,4 @@ node project/frontend/test/courtyard-gate-browser.test.cjs
 powershell -NoProfile -File project/desktop-editor/Build.ps1 -Test
 ```
 
-原始截图与结果位于 `.tmp-verify/courtyard-gate/`，可切换关闭、半开、全开与森林侧画面的预览页位于 `output/courtyard-gate/index.html`。半开和全开截图直接渲染模型以避开过门黑幕，游戏实际通行仍使用正常黑幕过渡。
+原始截图与结果位于 `.tmp-verify/courtyard-gate/`，可切换关闭、半开、全开与森林侧画面的预览页位于 `output/courtyard-gate/index.html`。半开和全开截图使用独立开门阶段，游戏实际通行先展示完整开门，再执行黑幕过渡。最新时序验证见 [scene-doors.md](scene-doors.md#顺序交互验证)。

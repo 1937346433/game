@@ -2,26 +2,30 @@
    player-rig.js —— 自研角色骨架 / 双权重线性蒙皮（仅影响外观）。
    root -> pelvis -> spine -> chest -> neck/head、双臂；骨盆连接双腿。
    四肢有独立肘/膝/腕/踝；剑与披风挂点继承手部/胸部世界变换。
+   绑定姿态的纵向地标取自立绘 assets/portraits/cape-swordsman-lantern.png，
+   网格初始化时另烘焙一张逐面方向遮蔽表（环境光遮蔽 + 自阴影）。
    不使用第三方动画库，不改动命中判定或物理碰撞体。
    ============================================================ */
 (function (window) {
   'use strict';
   var G = window.G;
   if (!G) return;
+  // 髋 17.5、膝 9.9、踝 2.5、腰带 22.8、肩 29.1、下颌 31.1、帽顶 38（世界单位，脚底为 0）。
   var bones = [
-    ['root', -1, 0, 0, 0], ['pelvis', 0, 0, 0, 12],
-    ['spine', 1, 0, 0, 4], ['chest', 2, 0, 0, 4],
-    ['neck', 3, 0, 0, 4.5], ['head', 4, 0, 0, 1],
-    ['shoulder.L', 3, 0, 6.5, 2.5], ['upperArm.L', 6, 0, 3, 0],
-    ['forearm.L', 7, 0, 0, -5.5], ['hand.L', 8, 0, 0, -4.5],
-    ['shoulder.R', 3, 0, -6.5, 2.5], ['upperArm.R', 10, 0, -3, 0],
-    ['forearm.R', 11, 0, 0, -5.5], ['hand.R', 12, 0, 0, -4.5],
-    ['thigh.L', 1, 0, 5, 1], ['shin.L', 14, 0, 0, -6], ['foot.L', 15, 0, 0, -5.5],
-    ['thigh.R', 1, 0, -5, 1], ['shin.R', 17, 0, 0, -6], ['foot.R', 18, 0, 0, -5.5],
-    ['weapon', 13, 2, 0, -.1], ['cape', 3, 0, 0, 4]
+    ['root', -1, 0, 0, 0], ['pelvis', 0, 0, 0, 17.2],
+    ['spine', 1, 0, 0, 3.6], ['chest', 2, 0, 0, 4.4],
+    ['neck', 3, 0, 0, 5.2], ['head', 4, 0, 0, 1],
+    ['shoulder.L', 3, 0, 4.4, 3.9], ['upperArm.L', 6, 0, 1.5, 0],
+    ['forearm.L', 7, 0, 0, -6.2], ['hand.L', 8, 0, 0, -5.6],
+    ['shoulder.R', 3, 0, -4.4, 3.9], ['upperArm.R', 10, 0, -1.5, 0],
+    ['forearm.R', 11, 0, 0, -6.2], ['hand.R', 12, 0, 0, -5.6],
+    ['thigh.L', 1, 0, 2.6, .3], ['shin.L', 14, 0, 0, -7.6], ['foot.L', 15, 0, 0, -7.4],
+    ['thigh.R', 1, 0, -2.6, .3], ['shin.R', 17, 0, 0, -7.6], ['foot.R', 18, 0, 0, -7.4],
+    ['weapon', 13, 2, 0, -.1], ['cape', 3, 0, 0, 4.6]
   ];
+  var UPPER_ARM = 6.2, FOREARM = 5.6, THIGH = 7.6, SHIN = 7.4, LEG = THIGH + SHIN;
   var COUNT = bones.length, basis = new Float64Array(9), bind = new Float64Array(COUNT * 12);
-  var vertices = [], triangles = [], materials = [], lookup = Object.create(null);
+  var vertices = [], triangles = [], materials = [], parts = [], part = 0, lookup = Object.create(null);
   var aLocal, bLocal, aBone, bBone, weights, indices, materialIds;
   var weaponTriangleStart, weaponTriangleEnd;
   for (var n = 0; n < COUNT; n++) lookup[bones[n][0]] = n;
@@ -45,7 +49,8 @@
     vertices.push([x, y, z, a, b === undefined ? a : b, weight === undefined ? 1 : weight]);
     return vertices.length - 1;
   }
-  function triangle(a, b, c, mat) { triangles.push(a, b, c); materials.push(mat); }
+  // part 记录三角形所属的身体部位，烘焙遮蔽时跳过自身的包围体。
+  function triangle(a, b, c, mat) { triangles.push(a, b, c); materials.push(mat); parts.push(part); }
   function quad(a, b, c, d, mat) { triangle(a, b, c, mat); triangle(a, c, d, mat); }
   function box(bone, x, y, z, sx, sy, sz, mat) {
     var start = vertices.length, m = bone * 12;
@@ -101,6 +106,28 @@
     }
     closeRings(start, rings.length, mat);
   }
+  // 贴身的滚边、束带只需要一圈外侧面：上下两环之间 8 个四边形，不封盖。
+  function band(bone, x, y, top, bottom, rxTop, ryTop, rxBottom, ryBottom, mat) {
+    var start = vertices.length;
+    for (var row = 0; row < 2; row++) for (var side = 0; side < 8; side++) localVertex(bone,
+      x + section[side * 2] * (row ? rxBottom : rxTop),
+      y + section[side * 2 + 1] * (row ? ryBottom : ryTop), row ? bottom : top);
+    for (side = 0; side < 8; side++) quad(start + side, start + side + 8, start + (side + 1) % 8 + 8, start + (side + 1) % 8, mat);
+  }
+  // 朝前的斜向条带（背带）：两端各自给出贴合躯干斜面的 x。
+  function strip(bone, x0, y0, z0, x1, y1, z1, width, mat) {
+    var dy = y1 - y0, dz = z1 - z0, inv = width * .5 / (Math.sqrt(dy * dy + dz * dz) || 1);
+    var py = -dz * inv, pz = dy * inv;
+    var a = localVertex(bone, x0, y0 - py, z0 - pz), b = localVertex(bone, x1, y1 - py, z1 - pz);
+    var c = localVertex(bone, x1, y1 + py, z1 + pz), d = localVertex(bone, x0, y0 + py, z0 + pz);
+    quad(a, b, c, d, mat);
+  }
+  // 朝身体外侧（±y）的贴片：护腕和靴子的带扣。
+  function sideDetail(bone, x, y, z, length, height, mat, sign) {
+    var a = localVertex(bone, x - length * .5, y, z - height * .5), b = localVertex(bone, x - length * .5, y, z + height * .5);
+    var c = localVertex(bone, x + length * .5, y, z + height * .5), d = localVertex(bone, x + length * .5, y, z - height * .5);
+    if (sign > 0) quad(a, b, c, d, mat); else quad(a, d, c, b, mat);
+  }
   // 护片的 yz 多边形逆时针排列；略凸的前中心形成可受光的真实甲面折线。
   function plate(bone, x, outline, depth, mat, bulge) {
     var start = vertices.length, count = outline.length, cy = 0, cz = 0;
@@ -135,143 +162,135 @@
     quad(start, start + 1, start + 3, start + 2, mat);
   }
   // 环截面共同构成连续蒙皮；关节环混合相邻骨骼，护甲仍为刚性单骨绑定。
+  // 环：[z, 前后半径, 左右半径, 骨骼 A, 骨骼 B, A 的权重, 可选前后偏移]。
   function tube(y, rings, mat) {
     var start = vertices.length;
     for (var i = 0; i < rings.length; i++) {
       var r = rings[i];
-      for (var side = 0; side < 8; side++) vertex(section[side * 2] * r[1],
+      for (var side = 0; side < 8; side++) vertex((r[6] || 0) + section[side * 2] * r[1],
         y + section[side * 2 + 1] * r[2], r[0], r[3], r[4], r[5]);
     }
     closeRings(start, rings.length, mat);
   }
-  function detailedChest(vertex, tri, quad, outline) {
-    var count = outline.length, cy = 0, cz = 0, ids = [];
-    for (var i = 0; i < count; i++) { cy += outline[i][0]; cz += outline[i][1]; }
-    cy /= count; cz /= count;
-    // A closed cuirass: dark thickness, a brass bevel, and inset steel facets.
-    // The inset is on the same pyramid as plateDetail(..., .95), so fittings
-    // sit on the actual surface instead of floating in front of the animation.
-    for (var ring = 0; ring < 3; ring++) for (i = 0; i < count; i++) {
-      var scale = ring === 2 ? .82 : 1;
-      ids.push(vertex(3, ring === 0 ? 5.8 : ring === 1 ? 6.6 : 6.6 + .95 * .18,
-        cy + (outline[i][0] - cy) * scale, cz + (outline[i][1] - cz) * scale));
-    }
-    var center = vertex(3, 7.55, cy, cz);
-    for (i = 0; i < count; i++) {
-      var j = (i + 1) % count;
-      quad(ids[i], ids[j], ids[count + j], ids[count + i], 10);
-      quad(ids[count + i], ids[count + j], ids[count * 2 + j], ids[count * 2 + i], 6);
-      tri(center, ids[count * 2 + i], ids[count * 2 + j], 0);
-    }
-    for (i = 1; i < count - 1; i++) tri(ids[0], ids[i + 1], ids[i], 10);
-  }
 
-  function enrichArmor(p) {
-    var plate = p.plate, hull = p.hull, detail = p.plateDetail;
-    var chestOutline = p.chestOutline;
-    // Broad chased bands remain legible at the game's native pixel scale.
-    detail(3, 6.6, chestOutline, .95, 0, 1.2, 5.5, .65, 6);
-    detail(3, 6.6, chestOutline, .95, 0, -.65, .85, 3.1, 6);
-    for (var s = -1; s <= 1; s += 2) {
-      detail(3, 6.6, chestOutline, .95, s * 3.3, -2.4, .9, .75, 5);
-      // Raised cheek planes stop below the eyes and inherit the head matrix.
-      var cheek = [[s * 1.1, .25], [s * 3.7, .6], [s * 4.45, 1.65], [s * 2.45, 1.35]];
-      if (s < 0) cheek.reverse();
-      plate(5, 5.71, cheek, .20, 3, .23);
-      var shoulder = s > 0 ? 6 : 10, fore = s > 0 ? 8 : 12;
-      var shin = s > 0 ? 15 : 18, foot = shin + 1;
-      // Overlapping shoulder lames with volume on the top and outer contour.
-      hull(shoulder, .05, s * 2.1, [[2.6, 3.5, 2.5], [2.05, 4.35, 3.1], [1.45, 4.55, 3.35]], 6);
-      var arm = [[-1.5, -3.6], [1.5, -3.6], [1.8, -.25], [1.35, .8], [-1.35, .8], [-1.8, -.25]];
-      plate(fore, 2.12, arm, .55, 0, .45);
-      detail(fore, 2.12, arm, .45, 0, -2.8, 2.3, .6, 6);
-      detail(fore, 2.12, arm, .45, 0, -.2, .6, 1.5, 5);
-      // Lower shin plates make the boot silhouette and knee separation readable.
-      var greave = [[-1.6, -4.45], [1.6, -4.45], [1.85, -2.05], [-1.85, -2.05]];
-      plate(shin, 2.25, greave, .38, 10, .28);
-      detail(shin, 2.25, greave, .28, 0, -3.1, .6, 2.15, 6);
-      // A beveled toe cap follows the ankle including running and landing.
-      hull(foot, 3.65, 0, [[1.2, 1.3, 1.65], [.35, 1.9, 2.35], [-.5, 1.8, 2.32]], 0);
-    }
-    // Hat seams and crown panels share the original contour; no emissive trim.
-    p.frontDetail(5, 5.31, 1.7, 6.85, 1.25, .85, 6, 0, .1 / 1.8);
-  }
+  // 材质编号：0 冷钢甲、1 藏青衣料、2 深色内衬、3 肤色、4 腰带皮革、5 剑身钢、6 黄铜、7 五官、
+  // 8 棕发、9 绯红披肩、10 暗钢、11 米白衬袖、12 皮肤暗面、13 刃口、14 发束高光、15 帽面、
+  // 16 帽带与帽檐、17 领巾、18 炭灰长裤、19 靴皮、20 鞋底与束带、21 手套、22 银蓝滚边、
+  // 23 腰包、24 熄灭的提灯玻璃、25 提灯铁件、26 剑柄缠皮。0–14 与旧模型含义一致。
+  // 部位：1 头、2 帽、3 颈/衣领/披肩、4 躯干、5 腰带与下摆、6/8 上臂、7/9 前臂与手、
+  // 10/12 大腿、11/13 小腿与脚、14 腰包、15 提灯、16 剑、18 肩甲。
 
-
-  // 0 暖灰甲、1 灰蓝布、2 深色内衬、3 肤色、4 皮革、5 钢、6 黄铜、7 五官，
-  // 8 棕发、9 红领巾、10 护甲暗边、11 袖口布、12 皮肤暗面、13 刃口、14 发束高光。
-  hull(1, 0, 0, [[2.5, 5.6, 6.9], [-1.9, 5.8, 6.7]], 2);
-  tube(0, [[23, 6.4, 8.0, 3, 3, 1], [17, 6.1, 7.6, 2, 3, .65], [13, 5.6, 6.8, 1, 2, .8]], 1);
-  var chestOutline = [[-4.4, -3.9], [4.4, -3.9], [5.5, 1.3], [3.8, 3], [-3.8, 3], [-5.5, 1.3]];
-  detailedChest(localVertex, triangle, quad, chestOutline);
-  // 两片下摆随骨盆摆动，分开留出迈步空间。
-  plate(1, 5.7, [[-6.2, -2.6], [-1.0, -3.3], [-.6, 1.5], [-6.8, 1.5]], .6, 1, .1);
-  plate(1, 5.7, [[1.0, -3.3], [6.2, -2.6], [6.8, 1.5], [.6, 1.5]], .6, 1, .1);
-  hull(1, .1, 0, [[3.9, 6.2, 7.1], [2.3, 6.1, 7.1]], 4);
-  box(1, 6.5, 0, 3.1, .8, 3.2, 2.1, 6);
-  frontDetail(1, 6.94, 0, 3.1, 1.8, 1.05, 4);
-  // 腰侧皮包具有独立厚度，翻盖仅覆盖正面，不随腿部拉伸。
-  hull(1, 2.7, -7.1, [[2.2, 2.1, 1.6], [-1.8, 1.8, 1.5]], 4);
-  frontDetail(1, 4.735, -7.1, 1, 1.6, 1.2, 10, 0, .075);
-  frontDetail(1, 4.69, -7.1, .4, .65, .9, 6, 0, .075);
-  hull(4, 0, 0, [[1.2, 2.2, 2.4], [-1.9, 2.4, 2.5]], 3);
-  hull(3, -.6, 0, [[5.0, 3.1, 3.8], [3.2, 4.7, 5.8]], 9);
-  plateDetail(3, 6.6, chestOutline, .95, -3.4, 1.5, 1.1, 1.1, 6);
-  // 下颌、颧骨、额头分层；肤色从颈部连续连接到帽檐，不再悬空。
-  hull(5, 0, 0, [[5.7, 5.1, 5.1], [4.4, 5.7, 5.6], [2.0, 5.65, 5.55], [-.3, 5.6, 5.3], [-1.25, 4.9, 4.6], [-2.1, 3.8, 4.0]], 3);
+  // —— 腰带、束腰外衣下摆、腰间挂件（骨盆）——
+  part = 5;
+  hull(1, 0, 0, [[5.4, 2.55, 3.75], [2.4, 3.05, 4.3], [-1.9, 3.5, 4.7]], 1);
+  band(1, 0, 0, -1.3, -1.9, 3.5, 4.7, 3.56, 4.76, 22);
+  // 前襟：中缝露出深色内衬，两侧银蓝滚边顺着下摆的斜面走。
+  frontDetail(1, 2.863, 0, 3.7, .34, 2.6, 2, 0, -.1667);
+  frontDetail(1, 3.305, 0, .25, .34, 4.3, 2, 0, -.1047);
   for (var side = -1; side <= 1; side += 2) {
-    frontDetail(5, 5.687, side * 2.25, 2.5, 1.5, .65, 7, 0, .1 / 4.7);
-    frontDetail(5, 5.71, side * 2.25, 3.6, 1.6, .4, 8, 0, .1 / 4.7);
-    box(5, -.5, side * 5.3, 2.35, 2.1, 1.15, 2.1, 12);
-    // 侧鬓为收尖的立体棱片，后侧头发在八方向都保留棕色轮廓。
-    var lock = side > 0 ? [[4.5, .5], [5.8, 2.8], [6, 5.8], [3.9, 5.8]] :
-      [[-5.8, 2.8], [-4.5, .5], [-3.9, 5.8], [-6, 5.8]];
-    plate(5, -.2, lock, 5.8, 8, .1);
+    frontDetail(1, 2.863, side * .42, 3.7, .3, 2.6, 22, 0, -.1667);
+    frontDetail(1, 3.305, side * .42, .25, .3, 4.3, 22, 0, -.1047);
   }
-  // 鼻梁突出于面部，正面口线只占一条深肤色面。
-  plate(5, 5.7, [[-.6, .4], [.6, .4], [.45, 2.2], [-.45, 2.2]], .15, 3, .8);
-  frontDetail(5, 5.63, 0, -.05, 1.6, .3, 12, 0, .1 / 4.7);
-  // 帽檐前伸，帽冠收顶且略向后倾；不再使用两块叠放的方盒。
-  hull(5, .2, 0, [[6.4, 7.2, 6.8], [5.5, 7.4, 6.8]], 2);
-  hull(5, -1.1, 0, [[9.9, 4.7, 4.8, -.5], [8.0, 6.4, 6.1], [6.2, 6.3, 6.0]], 1);
-  frontDetail(5, 5.258, 0, 6.8, 6.1, .7, 4, 0, .1 / 1.8);
-  plate(5, 5.42, [[-3.7, 6.5], [-2.4, 6.5], [-2.2, 7.3], [-3.0, 8], [-3.8, 7.3]], .2, 6, .12);
-  // 前额斜刘海从帽檐下伸出，色块本身也有厚度。
-  plate(5, 5.82, [[-4.8, 3.8], [-2.5, 4.9], [-1.8, 5.7], [-4.8, 5.7]], .7, 8, .1);
-  plate(5, 5.84, [[.8, 4.2], [3.7, 4.9], [4.8, 5.7], [1.0, 5.7]], .7, 14, .1);
+  // 立绘里前襟比下摆更长：左长右短两片垂尾，底边各压一道滚边。
+  var tailL = [[.3, -3.4], [2.35, -2.7], [2.45, -1.7], [.3, -1.7]];
+  var tailR = [[-2.35, -2.5], [-.3, -3.0], [-.3, -1.7], [-2.45, -1.7]];
+  plate(1, 3.56, tailL, .3, 1, .08); plateDetail(1, 3.56, tailL, .08, 1.35, -2.5, 1.7, .26, 22);
+  plate(1, 3.56, tailR, .3, 1, .08); plateDetail(1, 3.56, tailR, .08, -1.35, -2.3, 1.7, .26, 22);
+  hull(1, 0, 0, [[6.2, 2.62, 3.78], [5.0, 2.72, 3.92]], 4);
+  box(1, 2.9, 0, 5.6, .5, 1.5, 1.3, 6);
+  frontDetail(1, 3.18, 0, 5.6, .7, .5, 20);
+  // 右胯腰包：翻盖与铜扣只贴在正面。
+  part = 14;
+  hull(1, .9, -4.4, [[4.9, 1.25, .95], [2.6, 1.35, 1.05]], 23);
+  frontDetail(1, 2.21, -4.4, 4.3, 1.0, 1.0, 20, 0, -.0435);
+  frontDetail(1, 2.26, -4.4, 3.95, .3, .3, 6, 0, -.0435);
+  // 左胯提灯：铁盖、玻璃灯身、底座。玩家本身不发光，所以它是一盏熄着的灯。
+  part = 15;
+  hull(1, 2.4, 4.4, [[4.95, .3, .3], [4.35, .95, .95]], 25);
+  hull(1, 2.4, 4.4, [[4.3, .85, .85], [2.6, .85, .85]], 24);
+  box(1, 2.4, 4.4, 2.42, 1.9, 1.9, .36, 25);
+
+  // —— 躯干：束腰外衣、左胸钢甲、斜背带 ——
+  part = 4;
+  tube(0, [[29.3, 2.3, 4.3, 3, 3, 1], [26.6, 2.65, 4.0, 3, 3, 1], [23.4, 2.3, 3.5, 2, 3, .6], [21.6, 2.4, 3.6, 1, 2, .5]], 1);
+  var chestPlate = [[.3, .35], [2.25, 1.55], [2.3, 3.7], [-.8, 3.7], [-.95, 2.1]];
+  plate(3, 2.98, chestPlate, .55, 0, .28);
+  plateDetail(3, 2.98, chestPlate, .28, .75, 1.75, 2.3, .24, 6);
+  strip(3, 2.48, -2.1, 3.0, 2.63, 0, .85, .62, 4);
+  strip(3, 2.55, .55, .1, 2.39, 1.7, -1.5, .62, 4);
+  frontDetail(3, 2.6, -1.05, 1.93, .66, .66, 6);
+
+  // —— 颈、立领、领巾、搭在双肩的披肩与胸前铜扣 ——
+  part = 3;
+  hull(4, 0, 0, [[1.3, 1.45, 1.5], [-1.2, 1.6, 1.7]], 3);
+  hull(3, -.1, 0, [[5.6, 2.2, 2.4], [4.3, 2.5, 2.9]], 1);
+  frontDetail(3, 2.26, 0, 5.05, 1.5, 1.0, 17, 0, -.2308);
+  hull(3, 0, 0, [[5.0, 2.7, 3.3, -.2, .3], [4.2, 3.3, 6.3, -.3, 1.6], [2.9, 3.5, 6.9, -.35, 1.7]], 9);
+  plate(3, 3.25, [[-1.6, 2.85], [-.9, 3.55], [-1.6, 4.25], [-2.3, 3.55]], .3, 6, .18);
+
+  // —— 头：额、颧、下颌、下巴四段，棕发包住后脑与两鬓 ——
+  part = 1;
+  hull(5, 0, 0, [[4.0, 2.75, 2.7], [2.9, 2.95, 2.85], [1.5, 2.9, 2.75, .05], [.4, 2.45, 2.3, .2], [-.35, 1.7, 1.55, .45]], 3);
+  hull(5, 0, 0, [[4.1, 3.0, 3.05, -.35], [2.2, 3.15, 3.2, -.55], [.6, 2.3, 2.75, -1.3]], 8);
+  for (side = -1; side <= 1; side += 2) frontDetail(5, 2.98, side * 1.02, 2.3, .78, .42, 7);
+  plate(5, 3.0, [[-.3, 1.25], [.3, 1.25], [.22, 2.15], [-.22, 2.15]], .12, 3, .42);
+  frontDetail(5, 2.784, 0, .78, .85, .16, 12, 0, .2727);
+  // 帽檐下探出的碎刘海：右侧压得低一些，左侧是受光的浅色发束。
+  plate(5, 3.02, [[-2.45, 2.5], [-1.0, 2.75], [-.25, 3.45], [-2.6, 3.45]], 1.1, 8, .12);
+  plate(5, 3.04, [[.15, 2.95], [1.5, 2.45], [2.55, 2.8], [2.5, 3.45], [.25, 3.45]], 1.1, 14, .12);
+  // 报童帽：深色帽带、向后塌的宽帽冠、短帽檐，帽徽在右前。
+  part = 2;
+  hull(5, -.1, 0, [[4.25, 3.3, 3.28], [3.3, 3.25, 3.22]], 16);
+  hull(5, 0, 0, [[6.6, 2.5, 2.7, -.9], [5.4, 3.9, 3.95, -.45], [4.2, 3.4, 3.38, -.15]], 15);
+  hull(5, 0, 0, [[3.62, 1.9, 2.9, 2.5], [3.3, 2.05, 3.0, 2.7]], 16);
+  frontDetail(5, 3.33, -1.1, 4.25, 1.1, 1.1, 6, 0, .1667);
+
+  // —— 右肩两片叠甲，下缘包金边；左肩由披肩盖住 ——
+  part = 18;
+  hull(10, 0, -1.7, [[1.2, 1.9, 1.3], [.6, 2.9, 2.1], [-.4, 3.1, 2.4]], 0);
+  hull(10, 0, -2.2, [[-.1, 3.0, 2.2], [-1.2, 3.2, 2.6], [-2.3, 2.9, 2.5]], 10);
+  band(10, 0, -2.2, -1.85, -2.3, 3.08, 2.6, 2.96, 2.56, 6);
+
   for (side = 0; side < 2; side++) {
     var sign = side === 0 ? 1 : -1, upper = side === 0 ? 7 : 11;
     var fore = upper + 1, hand = upper + 2, thigh = side === 0 ? 14 : 17, shin = thigh + 1;
-    hull(upper - 1, 0, sign * 2.1, [[2.3, 3.3, 2.2], [1.55, 4.2, 2.9], [.8, 4.5, 3.1], [-.85, 4.4, 3.25], [-1.8, 4.1, 3.1]], 0);
-    frontDetail(upper - 1, 4.433, sign * 2.1, .2, 3.2, .65, 6, 0, .4 / 2.6);
-    tube(sign * 9.5, [[22.1, 2.3, 2.4, upper, upper, 1], [18, 1.9, 1.9, upper, fore, .8],
-      [17, 2, 2, upper, fore, .5], [16, 1.7, 1.8, upper, fore, .2],
-      [12.8, 1.5, 1.6, fore, hand, .5]], 1);
-    hull(hand, 0, 0, [[2.2, 1.8, 1.9], [1.1, 1.9, 2]], 11);
-    hull(hand, .3, 0, [[1.0, 1.9, 2.0], [-2.1, 1.5, 1.65]], 4);
-    var bracerOutline = [[-1.5, -3.3], [1.5, -3.3], [1.6, -.5], [-1.6, -.5]];
-    plate(fore, 1.88, bracerOutline, .5, 10, .3);
-    plateDetail(fore, 1.88, bracerOutline, .3, 0, -2.75, .7, .45, 6);
-    tube(sign * 5, [[12.4, 2.6, 2.7, thigh, thigh, 1], [8, 2.3, 2.4, thigh, shin, .8],
-      [7, 2.5, 2.5, thigh, shin, .5], [6, 2.2, 2.2, thigh, shin, .2],
-      [1.7, 1.9, 2, shin, shin, 1]], 2);
-    plate(shin, 2.5, [[-1.9, -1.7], [1.9, -1.7], [2.3, -.2], [1.6, 1.4], [-1.6, 1.4], [-2.3, -.2]], .5, 0, .4);
-    hull(shin, 0, 0, [[-1.6, 2.25, 2.3], [-4.6, 1.95, 2.15]], 4);
-    hull(thigh + 2, 1.3, 0, [[1.8, 3.3, 2.25, -.2], [.35, 4.2, 2.55], [-.8, 4.1, 2.5]], 4);
-    hull(thigh + 2, 1.3, 0, [[-.7, 4.25, 2.65], [-1.2, 4.2, 2.6]], 10);
-    frontDetail(thigh + 2, 5.465, 0, -.35, 2.6, .4, 6, 0, .1 / 1.15);
+    // 上臂：长袖 + 包金边的短外袖。
+    part = side === 0 ? 6 : 8;
+    tube(sign * 5.9, [[29.5, 1.5, 1.45, upper, upper, 1], [25.8, 1.6, 1.55, upper, upper, 1],
+      [23.5, 1.5, 1.45, upper, fore, .7], [22.4, 1.5, 1.45, upper, fore, .25]], 1);
+    hull(upper, 0, 0, [[.6, 2.0, 1.9], [-2.7, 2.35, 2.3]], 1);
+    band(upper, 0, 0, -2.2, -2.7, 2.35, 2.29, 2.41, 2.36, 6);
+    // 前臂：米白衬袖、带翻口的皮护腕、束带铜扣、手套。
+    part = side === 0 ? 7 : 9;
+    hull(fore, 0, 0, [[-.3, 1.42, 1.38], [-2.5, 1.3, 1.25]], 11);
+    hull(fore, 0, 0, [[-2.2, 1.8, 1.72], [-3.5, 1.55, 1.5], [-5.5, 1.3, 1.25]], 21);
+    sideDetail(fore, 0, sign * 1.5, -4.1, 1.5, .42, 20, sign);
+    sideDetail(fore, 0, sign * 1.53, -4.1, .5, .5, 6, sign);
+    hull(hand, .15, 0, [[.2, 1.25, 1.2], [-1.3, 1.35, 1.05], [-2.4, .95, .8]], 21);
+    // 大腿：宽松的炭灰长裤，裤脚收进护膝与长靴。
+    part = side === 0 ? 10 : 12;
+    tube(sign * 2.6, [[18.6, 2.0, 1.6, thigh, thigh, 1], [13.6, 2.15, 2.1, thigh, thigh, 1],
+      [10.6, 2.05, 2.0, thigh, shin, .7], [8.8, 1.9, 1.85, thigh, shin, .2]], 18);
+    // 小腿：长靴、靴口束带、包金边的钢护膝、胫部带扣、靴面与鞋底。
+    part = side === 0 ? 11 : 13;
+    hull(shin, 0, 0, [[-.9, 2.0, 1.95], [-3.6, 1.75, 1.7], [-7.0, 1.5, 1.45]], 19);
+    band(shin, 0, 0, -.9, -1.45, 2.07, 2.02, 2.02, 1.97, 20);
+    var knee = [[-1.5, -1.8], [1.5, -1.8], [1.75, -.3], [1.1, 1.0], [-1.1, 1.0], [-1.75, -.3]];
+    plate(shin, 2.4, knee, .55, 10, .42);
+    plateDetail(shin, 2.4, knee, .42, 0, -1.45, 2.7, .26, 6);
+    frontDetail(shin, 1.76, 0, -4.1, 1.7, .42, 20, 0, .0735);
+    hull(thigh + 2, 1.0, 0, [[.9, 2.2, 1.5, -.9], [-.6, 3.0, 1.75], [-1.7, 3.1, 1.8, .1]], 19);
+    hull(thigh + 2, 1.0, 0, [[-1.65, 3.2, 1.9, .1], [-2.45, 3.15, 1.85, .1]], 20);
   }
-  plateDetail(3, 6.6, chestOutline, .95, 0, -2.3, .6, 2.6, 10);
-  plateDetail(3, 6.6, chestOutline, .95, -2.7, 1.2, .6, .6, 6);
-  plateDetail(3, 6.6, chestOutline, .95, 2.7, 1.2, .6, .6, 6);
   // 剑的几何保持在手骨子级网格末尾，渲染层可按攻击状态整段显隐。
-  enrichArmor({ hull: hull, plate: plate, plateDetail: plateDetail, frontDetail: frontDetail, chestOutline: chestOutline });
+  // 握点、剑身起止（4.8 → 25）与命中判定共用，不随造型改动。
+  part = 16;
   weaponTriangleStart = materials.length;
-  box(20, 0, 0, 0, 5.8, 2.6, 2.6, 4);
-  box(20, -3.1, 0, 0, 1.3, 3.2, 3.2, 6);
-  hull(20, 3.8, 0, [[1.15, .65, 3.6], [.3, 1.05, 4.7], [-1.1, .7, 3.6]], 6);
+  box(20, -.3, 0, 0, 5.0, 1.15, 1.15, 26);
+  box(20, -3.2, 0, 0, 1.2, 1.6, 1.6, 6);
+  hull(20, 3.8, 0, [[.75, .55, 2.2], [.2, .95, 3.1], [-.75, .6, 2.3]], 6);
   // 菱形剑身截面让中脊与刃口由真实几何受光；尖端与剑身共用末端环。
-  var blade = vertices.length, bladeRings = [[4.8, 1.45, .85], [19.5, 1.2, .65], [22.8, .8, .45]];
+  var blade = vertices.length, bladeRings = [[4.8, 1.05, .5], [19.5, .9, .42], [22.8, .58, .3]];
   for (var j = 0; j < bladeRings.length; j++) {
     var br = bladeRings[j];
     localVertex(20, br[0], -br[1], 0); localVertex(20, br[0], 0, -br[2]);
@@ -300,12 +319,133 @@
   indices = new Uint16Array(triangles); materialIds = new Uint8Array(materials);
   var VERTICES = vertices.length, TRIANGLES = materials.length, BLENDED = 0;
   for (n = 0; n < VERTICES; n++) if (aBone[n] !== bBone[n] && weights[n] > 0 && weights[n] < 1) BLENDED++;
-  vertices = triangles = materials = null;
+
+  /* ------------------------------------------------------------
+     方向遮蔽烘焙（绑定姿态，一次）
+     ------------------------------------------------------------
+     每个三角形向 34 个方向各发一条射线：8 个方位 × 4 个仰角环，加天顶和地底。
+     遮挡体不是网格本身，而是按部位摆的椭球/胶囊（头、帽冠、帽檐、披肩、躯干、
+     下摆、四肢、肩甲、披风……），边缘按距离做连续过渡，所以结果没有三角形级的噪点。
+       · occlusion[t * 34 + d]：光从方向 d 来时还剩多少，供主光和点光源做自阴影；
+       · ambient[t]：按余弦加权、只计 9 单位内遮挡（含地面）的环境光可见度。
+     方向表的布局与 lights.js 的 occlusionWeights 一致（两边各有一份常量，测试核对）。
+     姿态变化后遮蔽不重算：这是烘焙值，手臂摆动时的差异在这个像素尺度上看不出来。 */
+  var OCC_AZIMUTHS = 8, OCC_RINGS = [-35, 10, 40, 70], OCC_STRIDE = 34, AO_RANGE = 9;
+  var occlusion = new Float32Array(TRIANGLES * OCC_STRIDE), ambient = new Float32Array(TRIANGLES);
+  (function () {
+    // [部位, ax, ay, az, bx, by, bz, 半径 x, y, z]。脚下的地面和背后的披风只当遮挡体。
+    var proxies = [
+      [1, 0, 0, 32.7, 0, 0, 34.3, 2.9, 2.85, 2.9], [2, -.45, 0, 36.7, -.45, 0, 36.7, 3.8, 3.85, 1.6],
+      [2, 2.9, 0, 34.85, 2.9, 0, 34.85, 2.0, 3.0, .36], [3, 0, 0, 29.5, 0, 0, 31.4, 1.65, 1.7, 1.65],
+      [3, -.3, 1.6, 29.0, -.3, 1.6, 29.0, 3.4, 6.7, 1.5], [4, 0, 0, 23.4, 0, 0, 27.4, 2.6, 4.0, 2.6],
+      [5, 0, 0, 18.4, 0, 0, 21.0, 3.2, 4.4, 3.1], [18, 0, -6.4, 28.6, 0, -6.4, 28.6, 3.2, 2.7, 2.1],
+      [14, .9, -4.5, 20.9, .9, -4.5, 20.9, 1.4, 1.2, 1.5], [15, 2.4, 4.4, 20.0, 2.4, 4.4, 21.5, 1.0, 1.0, 1.0],
+      [17, -4.6, 0, 20.5, -4.6, 0, 20.5, 1.2, 8.0, 10.5]
+    ];
+    for (var s = -1; s <= 1; s += 2) {
+      var arm = s > 0 ? 6 : 8, leg = s > 0 ? 10 : 12;
+      proxies.push([arm, 0, s * 5.9, 23.6, 0, s * 5.9, 28.9, 1.75, 1.75, 1.75],
+        [arm + 1, 0, s * 5.9, 17.6, 0, s * 5.9, 22.4, 1.6, 1.6, 1.6],
+        [arm + 1, .15, s * 5.9, 16.0, .15, s * 5.9, 16.0, 1.35, 1.25, 1.4],
+        [leg, 0, s * 2.6, 10.8, 0, s * 2.6, 16.6, 2.1, 2.1, 2.1],
+        [leg + 1, 0, s * 2.6, 3.2, 0, s * 2.6, 9.2, 1.9, 1.85, 1.9],
+        [leg + 1, 0, s * 2.6, 1.4, 3.6, s * 2.6, 1.4, 1.5, 1.8, 1.5]);
+    }
+    // 方向：[x, y, z, 立体角权重]。权重按各仰角环覆盖的纬度带计算。
+    var sqrt = Math.sqrt, rad = Math.PI / 180, bands = [-90, -62.5, -12.5, 25, 55, 80, 90];
+    var dirs = new Float64Array(OCC_STRIDE * 4), full = new Float64Array(OCC_STRIDE), near = new Float64Array(OCC_STRIDE);
+    var away = new Uint8Array(OCC_STRIDE);
+    for (var d = 0; d < OCC_STRIDE; d++) {
+      var ringIndex = d >> 3, elevation = (d < 32 ? OCC_RINGS[ringIndex] : d === 32 ? 90 : -90) * rad, angle = (d & 7) * Math.PI / 4;
+      dirs[d * 4] = d < 32 ? Math.cos(elevation) * Math.cos(angle) : 0;
+      dirs[d * 4 + 1] = d < 32 ? Math.cos(elevation) * Math.sin(angle) : 0;
+      dirs[d * 4 + 2] = Math.sin(elevation);
+      dirs[d * 4 + 3] = d < 32 ? (Math.sin(bands[ringIndex + 2] * rad) - Math.sin(bands[ringIndex + 1] * rad)) / OCC_AZIMUTHS :
+        d === 32 ? 1 - Math.sin(80 * rad) : 1 - Math.sin(62.5 * rad);
+    }
+    // 每个遮挡体缩放到单位半径空间：椭球/胶囊都变成“线段 + 半径 1”。
+    // shape：起点、缩放倒数、缩放后的线段、线段长平方、包围球半径平方；ray：每个方向缩放后的射线。
+    var PROXIES = proxies.length, shape = new Float64Array(PROXIES * 11), ray = new Float64Array(PROXIES * OCC_STRIDE * 5);
+    for (var p = 0; p < PROXIES; p++) {
+      var q = proxies[p], k = p * 11, sx = 1 / q[7], sy = 1 / q[8], sz = 1 / q[9];
+      var ex = (q[4] - q[1]) * sx, ey = (q[5] - q[2]) * sy, ez = (q[6] - q[3]) * sz, ee = ex * ex + ey * ey + ez * ez;
+      // 包围球：球心是线段中点，半径 = 半长 + 1.2（过渡带外沿）。
+      var bound = sqrt(ee) * .5 + 1.2;
+      shape[k] = q[1]; shape[k + 1] = q[2]; shape[k + 2] = q[3]; shape[k + 3] = sx; shape[k + 4] = sy; shape[k + 5] = sz;
+      shape[k + 6] = ex; shape[k + 7] = ey; shape[k + 8] = ez; shape[k + 9] = ee; shape[k + 10] = bound * bound;
+      for (d = 0; d < OCC_STRIDE; d++) {
+        var j = (p * OCC_STRIDE + d) * 5, rx = dirs[d * 4] * sx, ry = dirs[d * 4 + 1] * sy, rz = dirs[d * 4 + 2] * sz;
+        ray[j] = rx; ray[j + 1] = ry; ray[j + 2] = rz; ray[j + 3] = rx * rx + ry * ry + rz * rz; ray[j + 4] = rx * ex + ry * ey + rz * ez;
+      }
+    }
+    occlusion.fill(1); ambient.fill(1);
+    for (var t = 0; t < TRIANGLES; t++) {
+      if (t >= weaponTriangleStart && t < weaponTriangleEnd) continue;
+      var a = vertices[triangles[t * 3]], b = vertices[triangles[t * 3 + 1]], c = vertices[triangles[t * 3 + 2]];
+      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, length = sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= length; ny /= length; nz /= length;
+      var ox = (a[0] + b[0] + c[0]) / 3 + nx * .35, oy = (a[1] + b[1] + c[1]) / 3 + ny * .35, oz = (a[2] + b[2] + c[2]) / 3 + nz * .35;
+      full.fill(1); near.fill(1);
+      // 背向超过约 107° 的方向不会被任何光用到（插值最多跨 45°），直接跳过。
+      for (d = 0; d < OCC_STRIDE; d++) away[d] = nx * dirs[d * 4] + ny * dirs[d * 4 + 1] + nz * dirs[d * 4 + 2] < -.3 ? 1 : 0;
+      for (p = 0; p < PROXIES; p++) {
+        if (proxies[p][0] === parts[t]) continue;
+        k = p * 11;
+        var wx = (ox - shape[k]) * shape[k + 3], wy = (oy - shape[k + 1]) * shape[k + 4], wz = (oz - shape[k + 2]) * shape[k + 5];
+        ex = shape[k + 6]; ey = shape[k + 7]; ez = shape[k + 8]; ee = shape[k + 9];
+        var bound2 = shape[k + 10], we = wx * ex + wy * ey + wz * ez;
+        var u = ee > 1e-9 ? we / ee : 0;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        var ix = wx - ex * u, iy = wy - ey * u, iz = wz - ez * u;
+        if (ix * ix + iy * iy + iz * iz < 1) continue;       // 面嵌在这个部位里：不让它把自己全黑掉
+        var qx = ex * .5 - wx, qy = ey * .5 - wy, qz = ez * .5 - wz, apart = qx * qx + qy * qy + qz * qz;
+        for (d = 0; d < OCC_STRIDE; d++) {
+          if (away[d]) continue;
+          j = (p * OCC_STRIDE + d) * 5; rx = ray[j]; ry = ray[j + 1]; rz = ray[j + 2];
+          var rr = ray[j + 3], re = ray[j + 4], rw = rx * wx + ry * wy + rz * wz;
+          // 包围球粗筛：绝大多数方向在这里就排除了。
+          var ahead = re * .5 - rw;
+          if (apart > bound2 && (ahead < 0 || apart - ahead * ahead / rr > bound2)) continue;
+          var den = rr * ee - re * re, along = den > 1e-9 ? (re * we - ee * rw) / den : 0;
+          if (along < 0) along = 0;
+          for (var pass = 0; pass < 2; pass++) {
+            u = ee > 1e-9 ? (re * along + we) / ee : 0;
+            u = u < 0 ? 0 : u > 1 ? 1 : u;
+            along = (re * u - rw) / rr;
+            if (along < 0) along = 0;
+          }
+          ix = wx + rx * along - ex * u; iy = wy + ry * along - ey * u; iz = wz + rz * along - ez * u;
+          // 距离 0.8–1.2 个半径之间连续过渡：遮挡体是近似形状，硬边只会放大误差。
+          var gap = (sqrt(ix * ix + iy * iy + iz * iz) - .8) / .4;
+          if (gap >= 1) continue;
+          var shade = gap <= 0 ? 1 : 1 - gap * gap * (3 - 2 * gap);
+          full[d] *= 1 - shade;
+          if (along < AO_RANGE) near[d] *= 1 - shade * (1 - along / AO_RANGE) * (1 - along / AO_RANGE);
+        }
+      }
+      var open = 0, total = 0;
+      for (d = 0; d < OCC_STRIDE; d++) {
+        var dz = dirs[d * 4 + 2];
+        if (dz < -.05) {
+          // 地面只压环境光：离地 9 单位内朝下的方向按距离衰减。
+          var reach = oz <= 0 ? 1 : 1 + oz / dz / AO_RANGE;
+          if (reach > 0) near[d] *= 1 - reach * reach;
+        }
+        occlusion[t * OCC_STRIDE + d] = full[d] < .001 ? 0 : full[d];
+        var cosine = nx * dirs[d * 4] + ny * dirs[d * 4 + 1] + nz * dz;
+        if (cosine > 0) { open += cosine * dirs[d * 4 + 3] * near[d]; total += cosine * dirs[d * 4 + 3]; }
+      }
+      ambient[t] = total > 0 ? open / total : 1;
+    }
+  })();
+  vertices = triangles = materials = parts = null;
   function makePose() {
     return { player: null, world: null, matrices: new Float64Array(COUNT * 12), positions: new Float64Array(VERTICES * 3),
       rotations: new Float64Array(COUNT * 3), capePose: new Float64Array(7), indices: indices, materials: materialIds,
+      occlusion: occlusion, ambient: ambient, occlusionStride: OCC_STRIDE,
       weaponTriangleStart: weaponTriangleStart, weaponTriangleEnd: weaponTriangleEnd, weaponVisible: false,
-      sword: {}, move: 0, run: 0, air: 0, turn: 0, land: 0, attack: 0, hit: 0, time: 0, yaw: 0, x: 0, y: 0, z: 0,
+      sword: {}, move: 0, run: 0, air: 0, turn: 0, land: 0, attack: 0, hit: 0, time: 0, yaw: 0, rootYaw: 0, x: 0, y: 0, z: 0,
       attackClock: -1, attackAim: 0 };
   }
   var active = makePose(), preview = makePose();
@@ -313,11 +453,12 @@
   function yawOf(p) { return Math.round(Math.atan2(p.dirY || 0, p.dirX === undefined ? 1 : p.dirX) / (Math.PI / 4)) * Math.PI / 4; }
   function angleDelta(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
   function set(r, bone, x, y, z) { var k = bone * 3; r[k] = x; r[k + 1] = y; r[k + 2] = z; }
+  // 两段式腿部 IK：髋到踝的距离决定屈膝角，脚掌始终保持水平。
   function leg(r, thigh, stride, move, air, rootBob) {
-    var x = stride * 3.8 * move + air * 1.4, lift = Math.max(0, stride) * 2.3 * move + air * 3.2;
-    var down = 11.5 + rootBob - lift, distance = clamp(Math.hypot(x, down), 2, 11.5 * .997);
-    var hip = Math.atan2(-x, down) - Math.acos(clamp((36 + distance * distance - 30.25) / (12 * distance), -1, 1));
-    var knee = Math.PI - Math.acos(clamp((36 + 30.25 - distance * distance) / 66, -1, 1));
+    var x = stride * 5 * move + air * 1.8, lift = Math.max(0, stride) * 3 * move + air * 4.2;
+    var down = LEG + rootBob - lift, distance = clamp(Math.hypot(x, down), 2, LEG * .997);
+    var hip = Math.atan2(-x, down) - Math.acos(clamp((THIGH * THIGH + distance * distance - SHIN * SHIN) / (2 * THIGH * distance), -1, 1));
+    var knee = Math.PI - Math.acos(clamp((THIGH * THIGH + SHIN * SHIN - distance * distance) / (2 * THIGH * SHIN), -1, 1));
     set(r, thigh, 0, hip, 0); set(r, thigh + 1, 0, knee, 0); set(r, thigh + 2, 0, -hip - knee, 0);
   }
   // Align a limb's local -Z axis with the segment. Full rigid transforms keep
@@ -337,7 +478,8 @@
     var m=s.matrices,a=11*12,h=13*12,pose=s.sword,w=pose.weight;
     var sx=m[a+3],sy=m[a+7],sz=m[a+11];
     var hx=m[h+3]+(pose.x-m[h+3])*w,hy=m[h+7]+(pose.y-m[h+7])*w,hz=m[h+11]+(pose.z-m[h+11])*w;
-    var dx=hx-sx,dy=hy-sy,dz=hz-sz,raw=Math.hypot(dx,dy,dz),distance=clamp(raw,1.01,9.99);
+    var dx=hx-sx,dy=hy-sy,dz=hz-sz,raw=Math.hypot(dx,dy,dz);
+    var distance=clamp(raw,UPPER_ARM-FOREARM+.01,UPPER_ARM+FOREARM-.01);
     var inv=1/(raw||1);dx*=inv;dy*=inv;dz*=inv;
     hx=sx+dx*distance;hy=sy+dy*distance;hz=sz+dz*distance;
     // Elbow trails outward and below the hand rather than flipping across it.
@@ -351,8 +493,8 @@
       bx=oldX/oldLength*(1-w)+bx*w;by=oldY/oldLength*(1-w)+by*w;bz=oldZ/oldLength*(1-w)+bz*w;
       inv=1/(Math.hypot(bx,by,bz)||1);bx*=inv;by*=inv;bz*=inv;
     }
-    var along=(5.5*5.5-4.5*4.5+distance*distance)/(2*distance);
-    var lift=Math.sqrt(Math.max(0,5.5*5.5-along*along));
+    var along=(UPPER_ARM*UPPER_ARM-FOREARM*FOREARM+distance*distance)/(2*distance);
+    var lift=Math.sqrt(Math.max(0,UPPER_ARM*UPPER_ARM-along*along));
     var ex=sx+dx*along+bx*lift,ey=sy+dy*along+by*lift,ez=sz+dz*along+bz*lift;
     limb(m,11,sx,sy,sz,ex,ey,ez,pose.yaw);
     limb(m,12,ex,ey,ez,hx,hy,hz,pose.yaw);
@@ -370,33 +512,36 @@
     var bob = Math.abs(stride) * .8 * s.move * (1 - s.air) - s.land * .8;
     var attackWeight=s.weaponVisible&&G.PlayerAttack?s.sword.weight:0;
     var twist=attackWeight?s.sword.body:0;
+    // 出剑的手位在腰线上下，是与命中判定共用的数据；肩比手高出一截，
+    // 所以挥砍时屈膝压低重心并前倾上身，把肩送到够得着的位置。
+    var crouch = attackWeight * 2.2;
     r.fill(0);
     set(r, 0, 0, 0, yaw);
-    set(r, 2, 0, .045 * s.move + .045 * s.run - .07 * s.hit, -.06 * stride * s.move);
-    set(r, 3, .025 * stride * s.move*(1-attackWeight*.75), .035 * s.run, -.13 * s.turn*(1-attackWeight) + twist);
-    set(r, 4, 0, -.025 * s.move, .06 * s.turn - twist*.45);
-    set(r, 5, 0, -.025 * s.run, .035 * s.turn);
-    leg(r, 14, stride, s.move, s.air, bob); leg(r, 17, -stride, s.move, s.air, bob);
+    set(r, 2, 0, .045 * s.move + .045 * s.run - .07 * s.hit + .17 * attackWeight, -.06 * stride * s.move);
+    set(r, 3, .025 * stride * s.move*(1-attackWeight*.75), .035 * s.run + .15 * attackWeight, -.13 * s.turn*(1-attackWeight) + twist);
+    set(r, 4, 0, -.025 * s.move - .12 * attackWeight, .06 * s.turn - twist*.45);
+    set(r, 5, 0, -.025 * s.run - .14 * attackWeight, .035 * s.turn);
+    leg(r, 14, stride, s.move, s.air, bob - crouch); leg(r, 17, -stride, s.move, s.air, bob - crouch);
     if(attackWeight) {
       var speed=Math.hypot(p.vx||0,p.vy||0)||1;
       var forward=((p.vx||0)*Math.cos(yaw)+(p.vy||0)*Math.sin(yaw))/speed;
       var side=(-(p.vx||0)*Math.sin(yaw)+(p.vy||0)*Math.cos(yaw))/speed;
-      leg(r,14,stride*forward,s.move,s.air,bob);leg(r,17,-stride*forward,s.move,s.air,bob);
+      leg(r,14,stride*forward,s.move,s.air,bob-crouch);leg(r,17,-stride*forward,s.move,s.air,bob-crouch);
       r[14*3]=side*stride*.28*s.move;r[17*3]=-side*stride*.28*s.move;
       r[16*3]=-r[14*3];r[19*3]=-r[17*3];
     }
     set(r, 6, 0, 0, .035 * s.turn); set(r, 10, 0, 0, -.035 * s.turn);
-    set(r, 7, .10 + s.run * .06, stride * (.32 + .13 * s.run) * s.move*(1-attackWeight*.7)-attackWeight*.25, .035+twist*.35);
+    set(r, 7, .08 + s.run * .06, stride * (.32 + .13 * s.run) * s.move*(1-attackWeight*.7)-attackWeight*.25, .035+twist*.35);
     set(r, 8, 0, -.16 - .25 * s.run - Math.max(0, -stride) * .16 * s.move-attackWeight*.32, 0);
     set(r, 9, 0, .06, 0);
-    set(r, 11, -.10 - s.run * .06, -stride * .27 * s.move, -.035);
+    set(r, 11, -.08 - s.run * .06, -stride * .27 * s.move, -.035);
     set(r, 12, 0, -.2 - s.run * .15, 0);
     set(r, 13, 0, .08, 0);
     set(r, 20, 0, 0, -.55);
     for (var bone = 0; bone < COUNT; bone++) {
       var b = bones[bone], k = bone * 3;
       compose(s.matrices, bone, b[1], bone ? b[2] : p.x, bone ? b[3] : p.y,
-        bone ? b[4] : (p.z || 0) + bob + breath, r[k], r[k + 1], r[k + 2]);
+        bone ? b[4] : (p.z || 0) + bob + breath - crouch, r[k], r[k + 1], r[k + 2]);
     }
     if(s.weaponVisible && G.PlayerAttack) swordArm(s);
     for (var i = 0; i < VERTICES; i++) {
@@ -417,6 +562,8 @@
     cape[3] = Math.atan2(m[o + 4], m[o]); cape[4] = Math.asin(clamp(-m[o + 8], -1, 1));
     cape[5] = Math.atan2(m[o + 9], m[o + 10]); cape[6] = p.z || 0;
     s.x = p.x; s.y = p.y; s.z = p.z || 0; s.yaw = yawOf(p);
+    // 遮蔽表在模型空间里烘焙；渲染层按根骨骼的实际朝向把光的方向转回来。
+    s.rootYaw = yaw;
     s.attackClock=attackClock;s.attackAim=p.facing;
   }
   function sample(p) {
@@ -460,6 +607,9 @@
     hierarchy: function () { return bones.map(function (b) { return { name: b[0], parent: b[1] < 0 ? null : bones[b[1]][0], offset: b.slice(2) }; }); },
     stats: function () { return { bones: COUNT, vertices: VERTICES, triangles: TRIANGLES, maxInfluences: 2,
       blendedVertices: BLENDED, weaponTriangles: weaponTriangleEnd - weaponTriangleStart }; },
+    // 方向遮蔽表的布局与数据（只读）：每个三角形 azimuths × rings + 天顶 + 地底。
+    occlusion: function () { return { azimuths: OCC_AZIMUTHS, rings: OCC_RINGS.slice(), stride: OCC_STRIDE,
+      range: AO_RANGE, table: occlusion, ambient: ambient }; },
     reset: function () { active.player = null; }
   };
 })(window);

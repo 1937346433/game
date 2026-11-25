@@ -29,6 +29,331 @@
 
   function ready() { return !!P; }
 
+  /* ---------------- 道具贴图 ----------------
+     程序生成：首次用到时算一次，之后复用；不读文件、不用随机数、不随时间变化。
+     每个纹素存的是“相对道具基色的逐通道倍率”（1 = 原样），所以地图或编辑器给
+     道具换颜色时木纹跟着换色。高度只用来导出 u / v 两个方向的坡度，交给渲染器
+     按真实光源方向算明暗 —— 贴图里不画高光和阴影。
+     密度：木箱一个面约 26×18 世界单位，贴图 32 纹素宽，约 1.2 纹素/单位。相机距离
+     固定，精细档下 1 世界单位约 1.4 个屏幕像素，再细的纹素会被 mip 滤掉。 */
+  function texNoise(x, y, seed) {
+    var n = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(seed | 0, 1274126177);
+    n = Math.imul(n ^ (n >>> 13), 1103515245);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  function blankTexture(width, height) {
+    var size = width * height, t = { width: width, height: height, r: new Float32Array(size),
+      g: new Float32Array(size), b: new Float32Array(size), relief: new Float32Array(size) };
+    t.r.fill(1); t.g.fill(1); t.b.fill(1);
+    return t;
+  }
+  function paint(t, x, y, r, g, b, relief) {
+    if (x < 0 || y < 0 || x >= t.width || y >= t.height) return;
+    var i = y * t.width + x;
+    t.r[i] = r; t.g[i] = g; t.b[i] = b;
+    if (relief !== undefined) t.relief[i] = relief;
+  }
+  var propTextureBytes = 0;
+  // 浮点画布 → 渲染器用的 mip 链。坡度取中心差分；每级 mip 是上一级的 2×2 平均。
+  // flat：不带起伏。small：贴图本身很小时，mip 链多走一级（到 4 纹素为止）。
+  function bakeTexture(t, flat, small) {
+    var width = t.width, height = t.height, size = width * height, SLOPE = .8;
+    var level = { width: width, height: height, rgb: new Uint8Array(size * 3) };
+    if (!flat) { level.normalU = new Int8Array(size); level.normalV = new Int8Array(size); }
+    for (var y = 0; y < height; y++) for (var x = 0; x < width; x++) {
+      var i = y * width + x;
+      level.rgb[i * 3] = G.clamp(Math.round(t.r[i] * 128), 0, 255);
+      level.rgb[i * 3 + 1] = G.clamp(Math.round(t.g[i] * 128), 0, 255);
+      level.rgb[i * 3 + 2] = G.clamp(Math.round(t.b[i] * 128), 0, 255);
+      if (flat) continue;
+      var du = (t.relief[y * width + Math.min(width - 1, x + 1)] - t.relief[y * width + Math.max(0, x - 1)]) * .5;
+      var dv = (t.relief[Math.min(height - 1, y + 1) * width + x] - t.relief[Math.max(0, y - 1) * width + x]) * .5;
+      // 高度沿 u 增加时，表面法线朝 -u 倾斜。
+      level.normalU[i] = G.clamp(Math.round(-du * SLOPE * 127), -127, 127);
+      level.normalV[i] = G.clamp(Math.round(-dv * SLOPE * 127), -127, 127);
+    }
+    var levels = [level];
+    while (width > (small ? 4 : 8) && height > (small ? 4 : 6) && !(width & 1) && !(height & 1)) {
+      var previous = levels[levels.length - 1], halfW = width >> 1, halfH = height >> 1;
+      var next = { width: halfW, height: halfH, rgb: new Uint8Array(halfW * halfH * 3) };
+      if (!flat) { next.normalU = new Int8Array(halfW * halfH); next.normalV = new Int8Array(halfW * halfH); }
+      for (y = 0; y < halfH; y++) for (x = 0; x < halfW; x++) {
+        var src = y * 2 * width + x * 2, dst = y * halfW + x;
+        for (var channel = 0; channel < 3; channel++) {
+          next.rgb[dst * 3 + channel] = Math.round((previous.rgb[src * 3 + channel] + previous.rgb[(src + 1) * 3 + channel] +
+            previous.rgb[(src + width) * 3 + channel] + previous.rgb[(src + width + 1) * 3 + channel]) / 4);
+        }
+        if (flat) continue;
+        next.normalU[dst] = Math.round((previous.normalU[src] + previous.normalU[src + 1] + previous.normalU[src + width] + previous.normalU[src + width + 1]) / 4);
+        next.normalV[dst] = Math.round((previous.normalV[src] + previous.normalV[src + 1] + previous.normalV[src + width] + previous.normalV[src + width + 1]) / 4);
+      }
+      levels.push(next); width = halfW; height = halfH;
+    }
+    for (var l = 0; l < levels.length; l++) propTextureBytes += levels[l].rgb.byteLength + (flat ? 0 : levels[l].normalU.byteLength * 2);
+    return levels;
+  }
+  // 一块木板里的一个纹素：板色 + 顺纹的细条纹 + 少量色斑。along 是顺纹方向的坐标。
+  function woodTexel(t, x, y, across, along, tone, warm, seed, relief) {
+    var streak = (texNoise(across, 0, seed) - .5) * .10 + (texNoise(across, along >> 2, seed + 7) - .5) * .07;
+    var speck = texNoise(across, along, seed + 13) > .93 ? -.07 : 0;
+    var value = tone + streak + speck;
+    paint(t, x, y, value * (1 + warm), value, value * (1 - warm * 1.6), relief);
+  }
+  var CRATE_VARIANTS = 4, crateTextures = [];
+  var CRATE_PLANKS = [[6, 7, 6, 7, 6], [7, 6, 6, 6, 7], [6, 6, 7, 6, 7], [7, 7, 6, 6, 6]];
+  /* 侧面 32×24（u 向右，v 向上）：五块竖板、板缝、两道横木条和铁钉、两端立柱、
+     一个木节、底部受潮发暗。横木条取代了原先两圈凸出的薄盒。 */
+  function crateSide(variant) {
+    var W = 32, H = 24, t = blankTexture(W, H), seed = 40 + variant * 17, widths = CRATE_PLANKS[variant];
+    for (var plank = 0, start = 0; plank < widths.length; start += widths[plank], plank++) {
+      var tone = 1 + (texNoise(plank, variant, 3) - .5) * .16, warm = (texNoise(plank, variant, 5) - .5) * .07;
+      for (var x = start; x < start + widths[plank]; x++) for (var y = 0; y < H; y++) {
+        var seam = plank < widths.length - 1 && x === start + widths[plank] - 1;
+        if (seam) paint(t, x, y, .56, .52, .50, 0);
+        else woodTexel(t, x, y, x, y, tone, warm, seed + plank, 1);
+      }
+    }
+    // 木节：深色核心加一圈略深的年轮。
+    var knotX = 3 + (texNoise(variant, 1, 9) * 24 | 0), knotY = 9 + (texNoise(variant, 2, 9) * 5 | 0);
+    for (var ky = -1; ky <= 1; ky++) for (var kx = -1; kx <= 1; kx++) {
+      var i = (knotY + ky) * W + knotX + kx;
+      if (t.relief[i] !== 1) continue;                      // 不画到板缝上
+      var core = !kx && !ky, k = core ? .58 : Math.abs(kx) + Math.abs(ky) === 1 ? .82 : 1;
+      t.r[i] *= k; t.g[i] *= k * .97; t.b[i] *= k * .94;
+    }
+    // 底部三行受潮发暗，最上一行是磨白的棱边。
+    for (x = 0; x < W; x++) {
+      for (y = 0; y < 3; y++) { i = y * W + x; var damp = .80 + y * .07; t.r[i] *= damp; t.g[i] *= damp; t.b[i] *= damp * 1.03; }
+      i = (H - 1) * W + x; t.r[i] *= 1.07; t.g[i] *= 1.07; t.b[i] *= 1.05;
+    }
+    // 两道横木条（各三行），顺纹横向，比竖板深、比竖板高。
+    for (var band = 0; band < 2; band++) {
+      var y0 = band ? 16 : 5;
+      for (y = y0; y < y0 + 3; y++) for (x = 0; x < W; x++) woodTexel(t, x, y, y + band * 5, x, .71, .01, seed + 31 + band, 2);
+      // 每块竖板的中线上钉一颗铁钉。
+      for (plank = 0, start = 0; plank < widths.length; start += widths[plank], plank++) {
+        paint(t, start + (widths[plank] >> 1) - (plank === widths.length - 1 ? 0 : 1), y0 + 1, .44, .46, .52, 2.7);
+      }
+    }
+    // 两端的立柱各两列，略深、略高。
+    for (y = 0; y < H; y++) for (var post = 0; post < 4; post++) {
+      x = post < 2 ? post : W - 4 + post; i = y * W + x;
+      t.r[i] *= .88; t.g[i] *= .88; t.b[i] *= .90; t.relief[i] += .5;
+    }
+    return bakeTexture(t);
+  }
+  /* 顶面 32×32：一圈三纹素宽的边框、框内四块横板、两条交叉斜撑、四角铁钉。
+     斜撑取代了原先叠在箱顶的两根细杆。 */
+  function crateTop(variant) {
+    var S = 32, t = blankTexture(S, S), seed = 90 + variant * 23;
+    for (var y = 0; y < S; y++) for (var x = 0; x < S; x++) {
+      var edge = Math.min(x, y, S - 1 - x, S - 1 - y);
+      if (edge < 3) {
+        // 边框：上下两条顺 u，左右两条顺 v。
+        var horizontal = Math.min(y, S - 1 - y) <= Math.min(x, S - 1 - x);
+        woodTexel(t, x, y, horizontal ? y : x, horizontal ? x : y, .93, .015, seed + (horizontal ? 1 : 2), 2);
+      } else {
+        var row = (y - 3) / 6.5 | 0, seam = y > 3 && ((y - 3) / 6.5 | 0) !== ((y - 4) / 6.5 | 0);
+        if (seam) paint(t, x, y, .56, .52, .50, 0);
+        else woodTexel(t, x, y, y, x + row * 11, 1 + (texNoise(row, variant, 21) - .5) * .14,
+          (texNoise(row, variant, 23) - .5) * .06, seed + 5 + row, 1);
+        // 交叉斜撑：到两条对角线的距离不超过 1 个纹素。
+        if (Math.abs(x - y) <= 1 || Math.abs(x + y - (S - 1)) <= 1) woodTexel(t, x, y, x - y + 40, x + y, .72, .01, seed + 3, 2);
+      }
+    }
+    for (var corner = 0; corner < 4; corner++) paint(t, corner & 1 ? S - 2 : 1, corner & 2 ? S - 2 : 1, .44, .46, .52, 2.7);
+    paint(t, 15, 15, .44, .46, .52, 2.7); paint(t, 16, 16, .44, .46, .52, 2.7);
+    return bakeTexture(t);
+  }
+  function crateTexture(p) {
+    var variant = texNoise(Math.round(p.x), Math.round(p.y), 61) * CRATE_VARIANTS | 0, skin = crateTextures[variant];
+    if (!skin) {
+      skin = crateTextures[variant] = { side: crateSide(variant), top: crateTop(variant) };
+      skin.faces = [skin.side, skin.side, skin.side, skin.side, skin.top];
+    }
+    return skin;
+  }
+  /* 道具是否走贴图面。性能档（384×216）下一个箱面只有十几个像素宽，贴图读不出来，
+     退回纯色盒子省掉逐像素采样；旧的 primitive port 没有 texturedQuad 时同样退回。 */
+  function woodTextured() {
+    return !!P.texturedQuad && (!P.qualityLevel || P.qualityLevel() > 0);
+  }
+  function crateTextured(p, s) {
+    return p.kind === 'crate' && s.h >= 12 && woodTextured();
+  }
+
+  /* 一组平行木板。boards 是每块板占的纹素数（含它后面那条板缝），沿“横跨木纹”的方向排；
+     vertical 为真时板竖着排（木纹沿 v），否则横着排（木纹沿 u）。返回浮点画布，
+     调用方可以继续往上画端头、木条、钉子，最后交给 bakeTexture。 */
+  function plankTexture(width, height, seed, boards, vertical, tone) {
+    var t = blankTexture(width, height), length = vertical ? height : width;
+    for (var board = 0, start = 0; board < boards.length; start += boards[board], board++) {
+      var value = (tone || 1) + (texNoise(board, seed, 3) - .5) * .14, warm = (texNoise(board, seed, 5) - .5) * .06;
+      for (var across = start; across < start + boards[board]; across++) {
+        var seam = board < boards.length - 1 && across === start + boards[board] - 1;
+        for (var along = 0; along < length; along++) {
+          var x = vertical ? across : along, y = vertical ? along : across;
+          if (seam) paint(t, x, y, .56, .52, .50, 0);
+          else woodTexel(t, x, y, across, along + board * 9, value, warm, seed + board, 1);
+        }
+      }
+    }
+    return t;
+  }
+  // 木节：深色核心加一圈略深的年轮，只画在板面上，不盖板缝。
+  function paintKnot(t, x, y) {
+    for (var ky = -1; ky <= 1; ky++) for (var kx = -1; kx <= 1; kx++) {
+      if (x + kx < 0 || y + ky < 0 || x + kx >= t.width || y + ky >= t.height) continue;
+      var i = (y + ky) * t.width + x + kx;
+      if (t.relief[i] !== 1) continue;
+      var k = !kx && !ky ? .58 : Math.abs(kx) + Math.abs(ky) === 1 ? .82 : 1;
+      t.r[i] *= k; t.g[i] *= k * .97; t.b[i] *= k * .94;
+    }
+  }
+  function shadeTexels(t, x0, y0, x1, y1, factor) {
+    for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+      var i = y * t.width + x; t.r[i] *= factor; t.g[i] *= factor; t.b[i] *= factor;
+    }
+  }
+  var WOOD_VARIANTS = 2, woodTextures = {};
+  var woodBuilders = {
+    /* 桌面 48×16（u 沿桌长）：三条长板，两端各一条横纹的封边板，一个木节，四周一圈磨白的棱。 */
+    deskTop: function (variant) {
+      var seed = 140 + variant * 19, t = plankTexture(48, 16, seed, variant ? [5, 6, 5] : [6, 6, 4], false);
+      for (var y = 0; y < 16; y++) for (var end = 0; end < 2; end++) {
+        for (var column = 0; column < 3; column++) {
+          woodTexel(t, end ? 47 - column : column, y, column + end * 5, y, .94, .01, seed + 40 + end, 1.4);
+        }
+        paint(t, end ? 44 : 3, y, .56, .52, .50, 0);
+      }
+      paintKnot(t, 11 + (texNoise(variant, 1, seed) * 24 | 0), variant ? 8 : 2);
+      shadeTexels(t, 0, 0, 47, 0, 1.06); shadeTexels(t, 0, 15, 47, 15, 1.06);
+      return bakeTexture(t);
+    },
+    /* 桌子围板 32×8：一整条横纹板，下沿一行略深。只有约 6 个像素高，不带起伏。 */
+    deskApron: function (variant) {
+      var t = plankTexture(32, 8, 170 + variant * 13, [8], false);
+      shadeTexels(t, 0, 0, 31, 0, .84);
+      return bakeTexture(t, true);
+    },
+    /* 书架侧板 16×48（v 向上）：两块竖板，顶端和落地的一段发暗，一个木节。 */
+    shelfSide: function (variant) {
+      var seed = 200 + variant * 23, t = plankTexture(16, 48, seed, variant ? [9, 7] : [7, 9], true);
+      shadeTexels(t, 0, 0, 15, 3, .86); shadeTexels(t, 0, 46, 15, 47, .92);
+      paintKnot(t, variant ? 4 : 11, 14 + (texNoise(variant, 2, seed) * 20 | 0));
+      return bakeTexture(t);
+    },
+    /* 书架顶板 48×16：两条长板，靠前的一行是磨白的棱。 */
+    shelfTop: function (variant) {
+      var seed = 230 + variant * 29, t = plankTexture(48, 16, seed, variant ? [9, 7] : [8, 8], false);
+      shadeTexels(t, 0, 0, 47, 0, 1.07);
+      paintKnot(t, 8 + (texNoise(variant, 3, seed) * 30 | 0), variant ? 12 : 4);
+      return bakeTexture(t);
+    },
+    /* 书架背面 32×40：六块竖板，上下各一道带铁钉的横木条，落地一段受潮发暗。 */
+    shelfBack: function (variant) {
+      var seed = 260 + variant * 31, widths = variant ? [5, 6, 5, 5, 6, 5] : [6, 5, 5, 6, 5, 5];
+      var t = plankTexture(32, 40, seed, widths, true);
+      shadeTexels(t, 0, 0, 31, 3, .84);
+      for (var band = 0; band < 2; band++) {
+        var y0 = band ? 30 : 8;
+        for (var y = y0; y < y0 + 3; y++) for (var x = 0; x < 32; x++) woodTexel(t, x, y, y + band * 7, x, .78, .01, seed + 50 + band, 2);
+        for (var plank = 0, start = 0; plank < widths.length; start += widths[plank], plank++) {
+          paint(t, start + (widths[plank] >> 1) - (plank === widths.length - 1 ? 0 : 1), y0 + 1, .44, .46, .52, 2.7);
+        }
+      }
+      return bakeTexture(t);
+    }
+  };
+  /* 木桶。桶身是上下两圈八个梯形面，每个面 8×12 纹素：两根桶板，中间一条板缝，
+     面与面的棱就是另一条板缝。上下两半取自同一张 8×24 的画布，木纹在鼓腹处连续。
+     一个面在屏幕上只有十来个像素宽，所以桶身贴图不带起伏。四种面轮流用在八个面上。 */
+  var BARREL_FACES = 4, barrelTextures = null;
+  function barrelSkin() {
+    if (barrelTextures) return barrelTextures;
+    var lower = [], upper = [];
+    for (var face = 0; face < BARREL_FACES; face++) {
+      var seed = 300 + face * 37, whole = plankTexture(8, 24, seed, [5, 3], true), halves = [blankTexture(8, 12), blankTexture(8, 12)];
+      // 落地的两行受潮发暗，桶口的一行是磨白的棱。
+      shadeTexels(whole, 0, 0, 7, 1, .82); shadeTexels(whole, 0, 23, 7, 23, 1.06);
+      if (face === 1) paintKnot(whole, 2, 15);
+      for (var y = 0; y < 24; y++) for (var x = 0; x < 8; x++) {
+        var from = y * 8 + x, half = halves[y < 12 ? 0 : 1], to = (y % 12) * 8 + x;
+        half.r[to] = whole.r[from]; half.g[to] = whole.g[from]; half.b[to] = whole.b[from];
+      }
+      lower.push(bakeTexture(halves[0], true, true)); upper.push(bakeTexture(halves[1], true, true));
+    }
+    /* 桶盖 16×16：三块横板，外圈一圈略深的桶沿槽，靠边一颗铁钉。贴在八边形的外接正方形上，
+       四个角落在八边形之外，不会被画出来。 */
+    var lid = plankTexture(16, 16, 350, [5, 6, 5], false);
+    for (y = 0; y < 16; y++) for (x = 0; x < 16; x++) {
+      var dx = x - 7.5, dy = y - 7.5, radius = Math.sqrt(dx * dx + dy * dy), at = y * 16 + x;
+      if (radius > 6.4) { lid.r[at] *= .80; lid.g[at] *= .80; lid.b[at] *= .82; lid.relief[at] = .4; }
+    }
+    paint(lid, 4, 8, .44, .46, .52, 2.7); paint(lid, 11, 7, .44, .46, .52, 2.7);
+    barrelTextures = { lower: lower, upper: upper, lid: bakeTexture(lid, false, true) };
+    return barrelTextures;
+  }
+  var octX = new Float64Array(8), octY = new Float64Array(8);
+  for (var oct = 0; oct < 8; oct++) { octX[oct] = Math.cos((oct + .5) * Math.PI / 4); octY[oct] = Math.sin((oct + .5) * Math.PI / 4); }
+  /* 八棱台的侧面，与 P.octagonal 同一圈顶点、同一套法线；每个面是一个梯形贴图面。
+     faces 是按面轮换的贴图数组，offset 让不同的木桶从不同的面开始轮换。 */
+  function texturedFrustum(cx, cy, zb, rx, ry, h, bottom, top, yaw, cr, cg, cb, faces, offset) {
+    var c = Math.cos(yaw), s = Math.sin(yaw), zt = zb + h;
+    for (var i = 0; i < 8; i++) {
+      var j = (i + 1) % 8;
+      var ux = octX[i] * rx * c - octY[i] * ry * s, uy = octX[i] * rx * s + octY[i] * ry * c;
+      var vx = octX[j] * rx * c - octY[j] * ry * s, vy = octX[j] * rx * s + octY[j] * ry * c;
+      var ex = (vx - ux) * bottom, ey = (vy - uy) * bottom;
+      var nx = ey * h, ny = -ex * h, nz = (ex * uy - ey * ux) * (top - bottom);
+      var length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      // 从外面看，下边是“后一个顶点 → 前一个顶点”：贴图从左到右，不镜像。
+      P.texturedQuad(nx / length, ny / length, nz / length, cr, cg, cb,
+        cx + vx * bottom, cy + vy * bottom, zb, cx + ux * bottom, cy + uy * bottom, zb,
+        cx + vx * top, cy + vy * top, zt, faces[(i + offset) % faces.length], top / bottom);
+    }
+  }
+  function barrelTextured() {
+    return woodTextured() && !!P.texturedOctagon;
+  }
+  function woodTexture(name, p) {
+    var variant = texNoise(Math.round(p.x), Math.round(p.y), 67) * WOOD_VARIANTS | 0, key = name + variant;
+    return woodTextures[key] || (woodTextures[key] = woodBuilders[name](variant));
+  }
+
+  /* 与 P.box 同一套角点和法线。faces 依次是 +y、-y、+x、-x、顶面，每一项：
+       贴图 mip 链   画贴图面；
+       null          画纯色面（太窄、看不出贴图的面）；
+       false         不画（被别的部件完全盖住的面，也避免与盖住它的面在同一深度上打架）。
+     每个侧面的 u 都是“从外面看过去的左 → 右”，贴图不会镜像。 */
+  function texturedBox(cx, cy, zb, sx, sy, h, yaw, cr, cg, cb, topBoost, faces) {
+    var c = Math.cos(yaw), s = Math.sin(yaw), hx = sx * .5, hy = sy * .5, zt = zb + h, tb = topBoost || 1;
+    var ax = cx - hx * c + hy * s, ay = cy - hx * s - hy * c;   // (-hx, -hy)
+    var bx = cx + hx * c + hy * s, by = cy + hx * s - hy * c;   // ( hx, -hy)
+    var dx = cx + hx * c - hy * s, dy = cy + hx * s + hy * c;   // ( hx,  hy)
+    var ex = cx - hx * c - hy * s, ey = cy - hx * s + hy * c;   // (-hx,  hy)
+    if (faces[0]) P.texturedQuad(-s, c, 0, cr, cg, cb, ex, ey, zb, dx, dy, zb, ex, ey, zt, faces[0]);
+    else if (faces[0] === null) P.face(-s, c, 0, cr, cg, cb, dx, dy, zb, ex, ey, zb, ex, ey, zt, dx, dy, zt);
+    if (faces[1]) P.texturedQuad(s, -c, 0, cr, cg, cb, bx, by, zb, ax, ay, zb, bx, by, zt, faces[1]);
+    else if (faces[1] === null) P.face(s, -c, 0, cr, cg, cb, ax, ay, zb, bx, by, zb, bx, by, zt, ax, ay, zt);
+    if (faces[2]) P.texturedQuad(c, s, 0, cr, cg, cb, dx, dy, zb, bx, by, zb, dx, dy, zt, faces[2]);
+    else if (faces[2] === null) P.face(c, s, 0, cr, cg, cb, bx, by, zb, dx, dy, zb, dx, dy, zt, bx, by, zt);
+    if (faces[3]) P.texturedQuad(-c, -s, 0, cr, cg, cb, ax, ay, zb, ex, ey, zb, ax, ay, zt, faces[3]);
+    else if (faces[3] === null) P.face(-c, -s, 0, cr, cg, cb, ex, ey, zb, ax, ay, zb, ax, ay, zt, ex, ey, zt);
+    if (faces[4]) P.texturedQuad(0, 0, 1, cr * tb, cg * tb, cb * tb, ex, ey, zt, dx, dy, zt, ax, ay, zt, faces[4]);
+    else if (faces[4] === null) P.face(0, 0, 1, cr * tb, cg * tb, cb * tb, ax, ay, zt, bx, by, zt, dx, dy, zt, ex, ey, zt);
+  }
+  // 局部坐标版：与 P.localBox 的参数顺序一致。
+  function texturedLocalBox(cx, cy, yaw, lx, ly, zb, sx, sy, h, cr, cg, cb, topBoost, faces) {
+    var c = Math.cos(yaw), s = Math.sin(yaw);
+    texturedBox(cx + lx * c - ly * s, cy + lx * s + ly * c, zb, sx, sy, h, yaw, cr, cg, cb, topBoost, faces);
+  }
+  var faceSet = [null, null, null, null, null];
+  function facesOf(py, ny, px, nx, top) {
+    faceSet[0] = py; faceSet[1] = ny; faceSet[2] = px; faceSet[3] = nx; faceSet[4] = top;
+    return faceSet;
+  }
+
   // Folded leaves have real, double-sided normals rather than luminous sprites.
   function leafFace(r, g, b, x0, y0, z0, x1, y1, z1, x2, y2, z2) {
     var ux = x1 - x0, uy = y1 - y0, uz = z1 - z0, vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
@@ -267,86 +592,337 @@
   }
 
   function gardenLeaf(mesh, x, y, z, angle, length, width, material, tone) {
-    var ux = Math.cos(angle), uy = Math.sin(angle), base = [x, y, z];
-    var tip = [x + ux * length, y + uy * length, z - length * .10];
-    var left = [x + ux * length * .46 - uy * width, y + uy * length * .46 + ux * width, z + width * .32];
-    var right = [x + ux * length * .55 + uy * width, y + uy * length * .55 - ux * width, z - width * .22];
+    var cx = G.clamp(x, -.48, .48), cy = G.clamp(y, -.48, .48), cz = G.clamp(z, .06, 1.03);
+    var ux = Math.cos(angle), uy = Math.sin(angle), base = [cx, cy, cz];
+    var tip = [cx + ux * length, cy + uy * length, cz - length * .10];
+    var left = [cx + ux * length * .46 - uy * width, cy + uy * length * .46 + ux * width, cz + width * .32];
+    var right = [cx + ux * length * .55 + uy * width, cy + uy * length * .55 - ux * width, cz - width * .22];
     mesh.triangle(base, tip, left, material, tone, true); mesh.triangle(base, right, tip, material, tone * .91, true);
     mesh.triangle(tip, base, left, material, tone * .78, true); mesh.triangle(right, base, tip, material, tone * .76, true);
   }
 
+  // 有机多层叶垫：圆润云枕穹顶取代尖锥轮廓，带冷暗底面、波形边缘与暖受光顶梢。
+  // profile 省略时为灌木用的三环云枕；树冠传入更圆的剖面，梢头小簇传两环剖面。
+  // lean 让上层环朝外偏移并使下缘参差；每个侧面拆成两片明暗略异的三角面，得到碎叶斑驳感。
+  function gardenCrownPad(mesh, cx, cy, rx, ry, base, height, sides, seed, lowMat, midMat, topMat, tone, profile, lean) {
+    var prof = profile || [[0, .54], [.32, 1.0], [.78, .82]], rows = prof.length, rings = [];
+    var lx = lean ? lean[0] : 0, ly = lean ? lean[1] : 0;
+    for (var row = 0; row < rows; row++) {
+      var ring = [], t = prof[row][0];
+      for (var i = 0; i < sides; i++) {
+        var angle = (i + .5) * Math.PI * 2 / sides + Math.sin(i * 2.1 + row * 1.5 + seed) * .12;
+        var wave = 1 + Math.sin(angle * 2 + seed) * .10 + Math.cos(angle * 3 - seed * 1.2) * .07;
+        var scale = prof[row][1] * wave * (.89 + gardenNoise(i + row * sides, seed) * .18);
+        var zOff = row === 0 ? (lean ? gardenNoise(i, seed + 5) * .10 : 0) : (gardenNoise(i, seed + row * 7) - .5) * .05;
+        var px = G.clamp(cx + lx * t + Math.cos(angle) * rx * scale, -.56, .56);
+        var py = G.clamp(cy + ly * t + Math.sin(angle) * ry * scale, -.56, .56);
+        var pz = G.clamp(base + height * G.clamp(t + zOff, 0, .96), .03, 1.11);
+        ring.push([px, py, pz]);
+      }
+      rings.push(ring);
+    }
+    var apex = [
+      G.clamp(cx + lx + (gardenNoise(1, seed + 31) - .5) * rx * .16, -.55, .55),
+      G.clamp(cy + ly + (gardenNoise(2, seed + 31) - .5) * ry * .16, -.55, .55),
+      G.clamp(base + height * .96, .04, 1.12)
+    ];
+    for (var band = 0; band < rows - 1; band++) {
+      var mat = band === 0 && rows > 2 ? lowMat : midMat;
+      var bandShade = rows === 2 ? .98 : band === 0 ? .94 : 1.02;
+      for (var side = 0; side < sides; side++) {
+        var next = (side + 1) % sides;
+        var dapple = tone * bandShade * (.91 + gardenNoise(side + band * sides, seed + 13) * .18);
+        var fleck = dapple * (.93 + gardenNoise(side + band * sides, seed + 17) * .13);
+        mesh.triangle(rings[band][side], rings[band][next], rings[band + 1][next], mat, dapple);
+        mesh.triangle(rings[band][side], rings[band + 1][next], rings[band + 1][side], mat, fleck);
+      }
+    }
+    for (var top = 0; top < sides; top++) {
+      var tj = (top + 1) % sides;
+      mesh.triangle(rings[rows - 1][top], rings[rows - 1][tj], apex, topMat, tone * (.95 + gardenNoise(top, seed + 23) * .15));
+    }
+    var bottomCenter = [G.clamp(cx, -.54, .54), G.clamp(cy, -.54, .54), G.clamp(base + (lean ? height * .06 : 0), .02, 1.08)];
+    for (var cap = 0; cap < sides; cap++) {
+      mesh.triangle(bottomCenter, rings[0][(cap + 1) % sides], rings[0][cap], lowMat, tone * .80);
+    }
+    return rings;
+  }
+
+  // 带纵裂树皮明暗的三维收细枝干（可跳过隐藏端盖，把面数留给分叉结构）。
+  function gardenWoodLimb(mesh, a, b, r0, r1, sides, ridgeMat, furrowMat, tone, detail, cap) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], length = Math.hypot(dx, dy, dz);
+    if (length < 1e-6) return;
+    dx /= length; dy /= length; dz /= length;
+    var ux = -dy, uy = dx, uz = 0, ul = Math.hypot(ux, uy);
+    if (ul < .01) { ux = 1; uy = 0; ul = 1; }
+    ux /= ul; uy /= ul;
+    var vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux;
+    var lower = [], upper = [];
+    for (var i = 0; i < sides; i++) {
+      var angle = i * Math.PI * 2 / sides, c = Math.cos(angle), s = Math.sin(angle);
+      var x = ux * c + vx * s, y = uy * c + vy * s, z = uz * c + vz * s;
+      lower.push([G.clamp(a[0] + x * r0, -.55, .55), G.clamp(a[1] + y * r0, -.55, .55), G.clamp(a[2] + z * r0, .005, 1.10)]);
+      upper.push([G.clamp(b[0] + x * r1, -.55, .55), G.clamp(b[1] + y * r1, -.55, .55), G.clamp(b[2] + z * r1, .005, 1.10)]);
+    }
+    for (var side = 0; side < sides; side++) {
+      var next = (side + 1) % sides;
+      mesh.quad(lower[side], lower[next], upper[next], upper[side], side % 2 ? furrowMat : ridgeMat, tone * (side % 2 ? .96 : 1.04), detail);
+    }
+    if (cap) {
+      // cap 传材质编号时用它画断面（如折枝露出的浅色心材），传 true 沿用沟壑色。
+      var capMat = cap === true ? furrowMat : cap, capTone = cap === true ? tone * .95 : tone * 1.16;
+      for (var k = 0; k < sides; k++) mesh.triangle(b, upper[k], upper[(k + 1) % sides], capMat, capTone, detail);
+    }
+  }
+
+  // 立体弯曲盘根：从基干平滑过渡至湿土，根脊和苔缝自然衔接。
+  function gardenRootButtress(mesh, bx, by, angle, reach, baseZ, width) {
+    var c = Math.cos(angle), s = Math.sin(angle);
+    var midR = reach * .52;
+    var pTop = [bx + c * .075, by + s * .075, baseZ];
+    var pMid = [bx + c * midR, by + s * midR, baseZ * .48];
+    var pLeft = [bx + c * .07 - s * width, by + s * .07 + c * width, baseZ * .42];
+    var pRight = [bx + c * .07 + s * width, by + s * .07 - c * width, baseZ * .42];
+    var mLeft = [bx + c * midR - s * (width * .72), by + s * midR + c * (width * .72), baseZ * .16];
+    var mRight = [bx + c * midR + s * (width * .72), by + s * midR - c * (width * .72), baseZ * .16];
+    var gLeft = [bx + c * reach - s * (width * .32), by + s * reach + c * (width * .32), .008];
+    var gRight = [bx + c * reach + s * (width * .32), by + s * reach - c * (width * .32), .008];
+    var gTip = [bx + c * (reach * 1.08), by + s * (reach * 1.08), .008];
+    mesh.quad(pTop, pRight, mRight, pMid, 1, .94);
+    mesh.quad(pTop, pMid, mLeft, pLeft, 12, .92);
+    mesh.triangle(pMid, mRight, gTip, 13, .92);
+    mesh.triangle(pMid, gTip, mLeft, 13, 1.02);
+    mesh.triangle(mRight, gRight, gTip, 11, .90);
+    mesh.triangle(mLeft, gTip, gLeft, 11, .86);
+  }
+
   function buildGardenTree(variant) {
-    var mesh = new GardenMesh(), seed = 37 + variant * 19;
-    var trunkRings = gardenLobe(mesh, 0, 0, .12, .105, [[.012, 1], [.10, .79, .009, -.007],
-      [.30, .61, .018, -.013], [.48, .43, -.021, .012], [.64, .25, .036, -.014]], 8, seed, 1, 1);
+    var mesh = new GardenMesh(), v = variant & 3, seed = 37 + v * 29;
+    // 四种差异鲜明的自然林木姿态：古橡展冠、临路斜木、叠冠乔木、双叉老木。
+    var configs = [
+      {
+        trunk: [[0, 0, .008, .128], [.012, -.009, .11, .094], [.018, -.011, .28, .072], [-.012, .012, .45, .052], [.018, -.008, .61, .031]],
+        boughs: [
+          [[.012, -.006, .32], [-.18, -.05, .44], [-.30, -.09, .54], .038, .022, .012, [-.22, .12, .56]],
+          [[.004, .004, .36], [.19, .05, .48], [.31, .09, .58], .037, .021, .012, [.26, -.10, .60]],
+          [[-.006, .008, .41], [-.03, -.18, .54], [-.06, -.28, .63], .033, .019, .011, [.10, -.24, .66]],
+          [[.006, .004, .47], [-.12, .17, .58], [-.21, .25, .66], .030, .017, .010, null],
+          [[.014, -.004, .54], [.10, .14, .67], [.16, .20, .75], .028, .015, .009, null]
+        ],
+        pads: [
+          [-.04, -.02, .27, .25, .42, .29, 6, 14, 15, 0],
+          [-.29, -.08, .25, .24, .44, .32, 6, 14, 15, 0],
+          [.29, .07, .25, .24, .47, .33, 6, 15, 0, 9],
+          [-.05, -.25, .24, .20, .50, .33, 6, 14, 15, 0],
+          [-.20, .22, .20, .18, .48, .28, 5, 15, 0, 9],
+          [.20, -.20, .19, .17, .52, .29, 5, 14, 15, 9],
+          [.04, .06, .27, .25, .61, .39, 6, 15, 0, 16],
+          [.18, .21, .18, .17, .57, .31, 5, 0, 9, 16],
+          [-.32, .08, .15, .14, .56, .24, 5, 0, 9, 16],
+          [.32, -.06, .15, .14, .60, .24, 5, 15, 9, 16]
+        ]
+      },
+      {
+        trunk: [[0, 0, .008, .122], [.026, .012, .12, .088], [.066, .028, .29, .066], [.098, .042, .47, .047], [.124, .050, .63, .028]],
+        boughs: [
+          [[.058, .024, .32], [-.10, -.09, .45], [-.23, -.16, .55], .034, .020, .011, [-.26, .04, .58]],
+          [[.078, .033, .37], [.24, .10, .48], [.36, .14, .57], .037, .021, .011, [.34, -.04, .61]],
+          [[.096, .040, .45], [.12, -.16, .57], [.16, -.26, .66], .031, .018, .010, [.02, -.24, .68]],
+          [[.112, .046, .53], [-.02, .20, .65], [-.08, .28, .73], .028, .016, .009, null],
+          [[.120, .048, .58], [.19, .16, .71], [.25, .20, .79], .026, .014, .009, null]
+        ],
+        pads: [
+          [.05, .01, .24, .22, .43, .27, 5, 14, 15, 0],
+          [-.22, -.14, .24, .23, .46, .30, 6, 14, 15, 0],
+          [.32, .13, .24, .23, .47, .31, 6, 15, 0, 9],
+          [.15, -.24, .22, .19, .52, .31, 6, 14, 15, 0],
+          [-.12, .22, .21, .18, .54, .30, 5, 15, 0, 9],
+          [.10, .08, .26, .24, .63, .38, 6, 15, 0, 16],
+          [.28, -.08, .18, .16, .56, .29, 5, 0, 9, 16],
+          [-.24, .07, .17, .16, .54, .27, 5, 14, 0, 9],
+          [.35, .06, .14, .13, .61, .23, 5, 0, 9, 16],
+          [-.06, -.26, .15, .14, .58, .24, 5, 15, 0, 9]
+        ]
+      },
+      {
+        trunk: [[0, 0, .008, .120], [-.014, .012, .13, .086], [-.018, -.006, .32, .064], [.008, -.014, .52, .046], [.004, -.004, .70, .026]],
+        boughs: [
+          [[-.016, -.004, .30], [-.19, .07, .40], [-.31, .11, .48], .035, .020, .011, [-.26, -.08, .51]],
+          [[-.010, -.008, .35], [.19, -.07, .45], [.31, -.11, .53], .035, .020, .011, [.25, .09, .56]],
+          [[.002, -.012, .47], [-.12, -.18, .60], [-.20, -.25, .69], .030, .017, .010, null],
+          [[.006, -.010, .54], [.13, .16, .66], [.21, .24, .75], .028, .016, .009, null],
+          [[.004, -.006, .64], [-.04, .06, .78], [.02, -.04, .86], .024, .013, .008, null]
+        ],
+        pads: [
+          [-.29, .10, .24, .22, .40, .26, 6, 14, 15, 0],
+          [.29, -.10, .24, .22, .44, .27, 6, 14, 15, 0],
+          [-.02, .02, .24, .22, .46, .25, 5, 14, 15, 0],
+          [-.20, -.22, .22, .20, .58, .30, 6, 15, 0, 9],
+          [.20, .20, .22, .20, .62, .31, 6, 15, 0, 9],
+          [-.18, .18, .18, .16, .64, .26, 5, 0, 9, 16],
+          [.18, -.16, .18, .16, .66, .26, 5, 15, 0, 9],
+          [.00, -.02, .23, .22, .75, .33, 6, 0, 9, 16],
+          [-.30, -.08, .15, .14, .47, .22, 5, 14, 0, 9],
+          [.28, .10, .15, .14, .51, .22, 5, 15, 9, 16]
+        ]
+      },
+      {
+        trunk: [[0, 0, .008, .132], [.014, -.014, .11, .098], [.004, -.006, .26, .078], [-.018, .008, .38, .054], [-.030, .012, .46, .036]],
+        boughs: [
+          [[.002, -.006, .25], [-.14, -.09, .43], [-.28, -.16, .59], .044, .026, .013, [-.33, .04, .63]],
+          [[.006, -.004, .27], [.15, .09, .45], [.29, .16, .61], .043, .025, .013, [.34, -.05, .64]],
+          [[-.14, -.09, .43], [-.18, .14, .56], [-.24, .24, .66], .028, .016, .010, null],
+          [[.15, .09, .45], [.18, -.15, .58], [.24, -.25, .68], .028, .016, .010, null],
+          [[.06, .04, .39], [.02, .04, .62], [.08, .06, .74], .026, .015, .009, null]
+        ],
+        pads: [
+          [.00, .00, .23, .21, .43, .26, 5, 14, 15, 0],
+          [-.28, -.16, .25, .23, .49, .34, 6, 14, 15, 0],
+          [.29, .16, .25, .23, .52, .35, 6, 15, 0, 9],
+          [-.23, .22, .21, .19, .54, .30, 6, 15, 0, 9],
+          [.23, -.22, .21, .19, .56, .30, 6, 14, 15, 0],
+          [-.12, -.08, .21, .20, .66, .32, 5, 0, 9, 16],
+          [.14, .10, .22, .21, .68, .34, 6, 0, 9, 16],
+          [.28, -.06, .17, .15, .58, .27, 5, 15, 9, 16],
+          [-.32, .04, .15, .14, .60, .23, 5, 0, 9, 16],
+          [.04, -.26, .15, .14, .60, .23, 5, 14, 0, 9]
+        ]
+      }
+    ];
+    var cfg = configs[v], tProf = cfg.trunk, trunkRings = [];
+    // 7 边弯曲树干：根颈先外扩再收腰，表面带纵棱/树皮沟壑与根部苔渍。
+    var spine = [[tProf[0][0], tProf[0][1], tProf[0][2], tProf[0][3] * 1.26],
+      [tProf[0][0] + (tProf[1][0] - tProf[0][0]) * .40, tProf[0][1] + (tProf[1][1] - tProf[0][1]) * .40, .05, tProf[0][3] * .99]]
+      .concat(tProf.slice(1));
+    for (var row = 0; row < spine.length; row++) {
+      var ring = [], tp = spine[row];
+      for (var i = 0; i < 7; i++) {
+        var ang = i * Math.PI * 2 / 7 + row * .10 + v * .18;
+        var shape = .90 + gardenNoise(i + row * 7, seed + 5) * .20;
+        ring.push([tp[0] + Math.cos(ang) * tp[3] * shape, tp[1] + Math.sin(ang) * tp[3] * shape, tp[2]]);
+      }
+      trunkRings.push(ring);
+    }
+    var lastBand = trunkRings.length - 2;
+    for (var band = 0; band <= lastBand; band++) {
+      for (var side = 0; side < 7; side++) {
+        var next = (side + 1) % 7;
+        // 根颈一圈苔与树皮相间，苔痕沿个别棱面再向上爬一段；其上为沟壑/亮棱/本色交替。
+        var mat = band === 0 ? (side % 2 ? 13 : 1) :
+          band === 1 ? (side % 2 ? 11 : (side % 3 === 0 ? 13 : 1)) : (side % 2 ? 11 : (side % 3 === 0 ? 12 : 1));
+        var shade = (band === lastBand ? .86 : band === 0 ? .90 : 1.0) * (.92 + gardenNoise(side + band * 7, seed + 17) * .16);
+        mesh.quad(trunkRings[band][side], trunkRings[band][next], trunkRings[band + 1][next], trunkRings[band + 1][side], mat, shade);
+      }
+    }
+    // 6 条弯曲立体盘根，稳稳抓地。
     for (var root = 0; root < 6; root++) {
-      var angle = root * Math.PI / 3 + variant * .17, c = Math.cos(angle), s = Math.sin(angle), reach = .21 + gardenNoise(root, seed) * .06;
-      mesh.quad([c * .06 - s * .034, s * .06 + c * .034, .11],
-        [c * .06 + s * .034, s * .06 - c * .034, .11],
-        [c * reach + s * .012, s * reach - c * .012, .014],
-        [c * reach - s * .012, s * reach + c * .012, .014], 1, .88);
-      mesh.triangle([c * .06 + s * .034, s * .06 - c * .034, .11], [c * .06, s * .06, .015],
-        [c * reach + s * .012, s * reach - c * .012, .014], 1, .78);
-      mesh.triangle([c * .06, s * .06, .015], [c * .06 - s * .034, s * .06 + c * .034, .11],
-        [c * reach - s * .012, s * reach + c * .012, .014], 1, .83);
+      var rAng = root * Math.PI / 3 + v * .25 + (gardenNoise(root, seed + 3) - .5) * .24;
+      var reach = .195 + gardenNoise(root, seed + 7) * .058;
+      gardenRootButtress(mesh, tProf[0][0], tProf[0][1], rAng, reach, .118, .036);
     }
-    var crowns = [[.035, .035, .29, .27, .53, .47], [-.22, -.055, .255, .255, .435, .40],
-      [.225, -.04, .25, .25, .45, .41], [-.015, -.205, .225, .18, .525, .39],
-      [-.16, .19, .17, .15, .45, .30], [.16, .205, .165, .14, .48, .31]];
-    var crownRings = [];
-    for (var branch = 0; branch < crowns.length; branch++) {
-      var crown = crowns[branch];
-      gardenBranch(mesh, [.006, -.006, .32 + branch * .025], [crown[0], crown[1], crown[4] + .12], .035, .015, 6, 1, .97);
-      crownRings.push(gardenLobe(mesh, crown[0], crown[1], crown[2], crown[3],
-        [[crown[4], .29], [crown[4] + crown[5] * .20, .87],
-          [crown[4] + crown[5] * .49, 1, .009, -.006], [crown[4] + crown[5] * .81, .72, .015, -.010],
-          [crown[4] + crown[5], .19, .012, -.008]],
-        branch < 4 ? 8 : 6, seed + branch * 17, 0, branch ? .99 : 1.08, true));
-      gardenFoliage(mesh, crownRings[branch], seed + branch * 17, branch ? .99 : 1.06);
+    // 一级主枝（两段自然微弯）+ 二级分叉细枝 + 枝梢探出叶团的细梢（后两者远景自动剔除）。
+    for (var b = 0; b < cfg.boughs.length; b++) {
+      var bg = cfg.boughs[b];
+      gardenWoodLimb(mesh, bg[0], bg[1], bg[3], bg[4], 5, 1, 11, .96, false, false);
+      gardenWoodLimb(mesh, bg[1], bg[2], bg[4], bg[5], 4, 1, 11, .92, false, false);
+      if (bg[6]) {
+        gardenWoodLimb(mesh, bg[1], bg[6], bg[4] * .84, bg[5] * .85, 3, 1, 11, .90, true, false);
+      }
+      if (b < 4) {
+        var tipAng = Math.atan2(bg[2][1] - bg[1][1], bg[2][0] - bg[1][0]) + (b % 2 ? .55 : -.55);
+        gardenWoodLimb(mesh, bg[2], [bg[2][0] + Math.cos(tipAng) * .075, bg[2][1] + Math.sin(tipAng) * .075, bg[2][2] + .065],
+          bg[5] * .62, .004, 3, 12, 11, .98, true, false);
+      }
     }
-    // 沿弯曲树干的宽浅树皮沟，不用密集噪点覆盖整个表面。
-    for (var bark = 0; bark < 8; bark++) for (var barkBand = 1; barkBand < 3; barkBand++) {
-      var u = .29 + gardenNoise(bark, seed) * .25, width = bark % 2 ? .08 : .045;
-      mesh.quad(gardenSkinPoint(trunkRings, barkBand, bark, u - width, .08, .0012),
-        gardenSkinPoint(trunkRings, barkBand, bark, u + width, .08, .0012),
-        gardenSkinPoint(trunkRings, barkBand, bark, u + width * .5, .94, .0012),
-        gardenSkinPoint(trunkRings, barkBand, bark, u - width * .5, .94, .0012), 1, bark % 2 ? .73 : 1.15, true);
+    // 中干一截折断的旧枝桩，断面露出浅色心材（近景细节）。
+    var stubAt = spine[3], stubAng = v * 1.7 + 2.1 + gardenNoise(3, seed + 59) * 1.2, stubZ = stubAt[2] * .78;
+    gardenWoodLimb(mesh, [stubAt[0], stubAt[1], stubZ],
+      [stubAt[0] + Math.cos(stubAng) * .115, stubAt[1] + Math.sin(stubAng) * .115, stubZ + .035], .026, .018, 3, 1, 11, .95, true, 12);
+    // 10 组层次错落的立体叶垫：更圆的穹顶剖面、朝外伸展、下缘参差，暗部/中层/受光顶梢自然过渡。
+    var padProfile = [[0, .50], [.36, 1.0], [.80, .68]], padRings = [];
+    for (var p = 0; p < cfg.pads.length; p++) {
+      var pd = cfg.pads[p];
+      padRings.push(gardenCrownPad(mesh, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6],
+        seed + p * 19, pd[7], pd[8], pd[9], p >= 6 ? 1.04 : .99, padProfile, [pd[0] * .10, pd[1] * .10]));
     }
-    for (var leaf = 0; leaf < 12; leaf++) {
-      var cluster = leaf % crowns.length, sides = crownRings[cluster][0].length, side = (leaf * 3 + variant) % sides;
-      var skin = gardenSkinPoint(crownRings[cluster], 3, side, .49, .16 + leaf % 3 * .14, .002);
-      gardenLeaf(mesh, skin[0], skin[1], skin[2], (side + .9) * Math.PI * 2 / sides,
-        .063, .025, 9, 1.06 + gardenNoise(leaf, seed + 83) * .18);
+    // 3 个梢头/垂枝小叶簇：一高两低挂在侧向主叶团外缘，其一染枯黄，拉开冠层疏密与高低层次。
+    var tuftProfile = [[0, .60], [.46, 1.0]], tuftRings = [];
+    for (var tuft = 0; tuft < 3; tuft++) {
+      var host = cfg.pads[1 + tuft], high = tuft === 0;
+      var out = Math.atan2(host[1], host[0]) + (gardenNoise(tuft, seed + 91) - .5) * 1.6;
+      var dist = host[2] * (.78 + gardenNoise(tuft, seed + 93) * .22);
+      var tr = .105 + gardenNoise(tuft, seed + 95) * .035, th = .16 + gardenNoise(tuft, seed + 97) * .06;
+      var tx = host[0] + Math.cos(out) * dist, ty = host[1] + Math.sin(out) * dist, far = Math.hypot(tx, ty), limit = .50 - tr;
+      if (far > limit) { tx *= limit / far; ty *= limit / far; }
+      var tz = high ? Math.min(1.02 - th, host[4] + host[5] * (.55 + gardenNoise(tuft, seed + 99) * .20)) :
+        Math.max(.30, host[4] - .05 + gardenNoise(tuft, seed + 99) * .06);
+      var accent = tuft === 1 + (v & 1);
+      tuftRings.push(gardenCrownPad(mesh, tx, ty, tr, tr * .92, tz, th, 4, seed + 211 + tuft * 13,
+        high ? 15 : 18, high ? 0 : (accent ? 15 : 14), accent ? 17 : (high ? 16 : 15), high ? 1.04 : .98,
+        tuftProfile, [Math.cos(out) * .03, Math.sin(out) * .03]));
     }
-    // 树皮脱落与根部苔衣附着在下半截树干，打破整齐平行的刻线。
-    for (var scar = 0; scar < 4; scar++) {
-      var face = (scar * 2 + variant) % 8, next = (face + 1) % 8;
-      gardenSurfaceMark(mesh, trunkRings[1][face], trunkRings[2][next], trunkRings[2][face],
-        [[.14, .18], [.35, .12], [.40, .31], [.25, .54], [.13, .45]], 1, 1.19);
-      gardenSurfaceMark(mesh, trunkRings[0][face], trunkRings[0][next], trunkRings[1][next],
-        [[.12, .08], [.61, .10], [.36, .32], [.14, .46]], 3, .83);
+    // 近景精细树皮纵沟、基部苔斑与中干地衣（detail=true，远景自动剔除）。
+    for (var bark = 0; bark < 7; bark++) for (var bBand = 2; bBand < 4; bBand++) {
+      var u = .28 + gardenNoise(bark + bBand * 7, seed + 41) * .28, w = bark % 2 ? .075 : .045;
+      mesh.quad(
+        gardenSkinPoint(trunkRings, bBand, bark, u - w, .08, .0014),
+        gardenSkinPoint(trunkRings, bBand, bark, u + w, .08, .0014),
+        gardenSkinPoint(trunkRings, bBand, bark, u + w * .5, .92, .0014),
+        gardenSkinPoint(trunkRings, bBand, bark, u - w * .5, .92, .0014),
+        bark % 2 ? 11 : 12, bark % 2 ? .86 : 1.08, true);
+    }
+    for (var moss = 0; moss < 4; moss++) {
+      var face = (moss * 2 + v) % 7, mNext = (face + 1) % 7;
+      gardenSurfaceMark(mesh, trunkRings[1][face], trunkRings[1][mNext], trunkRings[2][mNext],
+        [[.10, .06], [.64, .10], [.40, .38], [.12, .48]], 3, .88);
+    }
+    for (var lichen = 0; lichen < 3; lichen++) {
+      var lFace = (lichen * 3 + v + 1) % 7, lNext = (lFace + 1) % 7, lRow = 2 + lichen % 2;
+      gardenSurfaceMark(mesh, trunkRings[lRow][lFace], trunkRings[lRow][lNext], trunkRings[lRow + 1][lNext],
+        [[.22, .30], [.50, .26], [.56, .46], [.30, .58]], 19, .96 + lichen * .05, .0022);
+    }
+    // 26 组双面折叶簇点缀外缘受光冠梢与垂枝边缘，另 6 组落在小叶簇上，破除几何硬轮廓。
+    for (var leaf = 0; leaf < 26; leaf++) {
+      var cluster = leaf % padRings.length, ringSet = padRings[cluster], sides = ringSet[0].length;
+      var lSide = (leaf * 2 + v) % sides, lBand = leaf % 3 === 0 ? 1 : 2;
+      var skin = gardenSkinPoint(ringSet, Math.min(1, lBand - 1), lSide, .35 + (leaf % 3) * .16, .35 + (leaf % 2) * .35, .003);
+      var lAngle = (lSide + .65) * Math.PI * 2 / sides + (gardenNoise(leaf, seed + 89) - .5) * .5;
+      var lMat = leaf % 3 === 0 ? 16 : 9;
+      gardenLeaf(mesh, skin[0], skin[1], skin[2], lAngle, .066 + (leaf % 3) * .009, .027, lMat,
+        1.03 + gardenNoise(leaf, seed + 83) * .16);
+    }
+    for (var tLeaf = 0; tLeaf < 6; tLeaf++) {
+      var tSet = tuftRings[tLeaf % 3], tSide = (tLeaf + v) % 4;
+      var tSkin = gardenSkinPoint(tSet, 0, tSide, .40 + (tLeaf % 2) * .18, .45, .003);
+      gardenLeaf(mesh, tSkin[0], tSkin[1], tSkin[2], (tSide + .6) * Math.PI * .5 + (gardenNoise(tLeaf, seed + 101) - .5) * .6,
+        .058 + (tLeaf % 3) * .008, .024, tLeaf % 3 === 1 + (v & 1) ? 17 : 9, 1.02 + gardenNoise(tLeaf, seed + 103) * .14);
     }
     return mesh.finish();
   }
 
   function buildGardenBush(variant) {
-    var mesh = new GardenMesh(), seed = 83 + variant * 23;
-    var clumps = [[-.20, .015, .26, .33, .10, .77], [.20, -.035, .27, .31, .10, .84],
-      [0, -.10, .30, .28, .25, .74], [-.015, .21, .25, .19, .07, .59]];
-    var clumpRings = [];
+    var mesh = new GardenMesh(), v = variant & 3, seed = 83 + v * 23;
+    var layouts = [
+      [[-.21, .02, .25, .30, .06, .74, 14, 15, 0], [.21, -.03, .26, .29, .08, .80, 14, 0, 9],
+       [0, -.10, .28, .26, .22, .74, 15, 0, 16], [-.02, .20, .24, .19, .05, .58, 14, 15, 0]],
+      [[-.23, -.08, .26, .26, .06, .80, 14, 15, 0], [.18, .08, .27, .27, .10, .82, 15, 0, 9],
+       [.04, -.16, .24, .22, .24, .70, 15, 0, 16], [-.10, .20, .22, .20, .05, .60, 14, 15, 9]],
+      [[-.18, .08, .27, .27, .05, .68, 14, 15, 0], [.22, .02, .25, .26, .06, .72, 14, 0, 9],
+       [-.04, -.14, .26, .25, .14, .76, 15, 0, 9], [.06, .04, .22, .21, .30, .68, 0, 9, 16]],
+      [[-.22, -.02, .24, .28, .08, .76, 14, 15, 0], [.20, -.06, .24, .26, .06, .72, 14, 15, 0],
+       [.02, .12, .26, .24, .18, .80, 15, 0, 16], [-.06, -.16, .21, .20, .24, .66, 15, 0, 9]]
+    ];
+    var clumps = layouts[v], clumpRings = [];
     for (var i = 0; i < clumps.length; i++) {
       var b = clumps[i];
-      gardenBranch(mesh, [0, 0, .015], [b[0] * .65, b[1], .45], .017, .010, 5, 1, .86);
-      clumpRings.push(gardenLobe(mesh, b[0], b[1], b[2], b[3], [[b[4], .29], [b[4] + b[5] * .22, .88],
-        [b[4] + b[5] * .51, 1], [b[4] + b[5] * .81, .70], [b[4] + b[5], .18]],
-        7, seed + i * 17, 0, i === 2 ? 1.10 : 1, true));
-      gardenFoliage(mesh, clumpRings[i], seed + i * 17, i === 2 ? 1.06 : 1);
+      gardenWoodLimb(mesh, [0, 0, .012], [b[0] * .68, b[1] * .85, .44], .019, .009, 4, 1, 11, .88, false, false);
+      clumpRings.push(gardenCrownPad(mesh, b[0], b[1], b[2], b[3], b[4], b[5], 6, seed + i * 17, b[6], b[7], b[8], i === 2 ? 1.06 : 1));
     }
-    for (var leaf = 0; leaf < 10; leaf++) {
-      var side = (leaf * 2 + variant) % 7;
-      var skin = gardenSkinPoint(clumpRings[leaf % 4], 3, side, .49, .10 + leaf % 3 * .17, .003);
-      gardenLeaf(mesh, skin[0], skin[1], skin[2], (side + .9) * Math.PI * 2 / 7,
-        .075, .032, 9, 1.05 + gardenNoise(leaf, seed) * .18);
+    for (var leaf = 0; leaf < 18; leaf++) {
+      var pad = clumpRings[leaf % 4], side = (leaf * 2 + v) % 6;
+      var skin = gardenSkinPoint(pad, leaf % 2, side, .42, .28 + (leaf % 3) * .22, .003);
+      gardenLeaf(mesh, skin[0], skin[1], skin[2], (side + .8) * Math.PI * 2 / 6 + (gardenNoise(leaf, seed + 5) - .5) * .4,
+        .076, .031, leaf % 3 === 0 ? 16 : 9, 1.04 + gardenNoise(leaf, seed) * .17);
     }
     return mesh.finish();
   }
@@ -526,9 +1102,39 @@
       courtyardMeshes[key] = mesh;
     }
     if (!(s.sx > 0 && s.sy > 0 && s.h > 0)) return;
-    var palette = [[s.cr, s.cg, s.cb], [101, 86, 63], [68, 89, 58], [82, 105, 66], [72, 80, 74],
-      [125, 98, 66], [146, 126, 86], [37, 59, 62], [89, 107, 97],
-      [s.cr * 1.13, s.cg * 1.13, s.cb * 1.03], [s.cr * .91, s.cg * .87, s.cb * .79]];
+    var fr = 1, fg = 1, fb = 1, br = 1, bg = 1, bb = 1;
+    if (varied) {
+      var spIdx = Math.min(3, Math.floor(G.hash2(Math.round(p.x), Math.round(p.y), 1319) * 4));
+      var bIdx = Math.min(3, Math.floor(G.hash2(Math.round(p.x), Math.round(p.y), 1373) * 4));
+      var fTints = [[.91, .99, .95], [1.00, 1.04, .92], [.87, .97, 1.03], [1.06, 1.04, .86]];
+      var bTints = [[.90, .87, .84], [1.00, .98, .95], [1.07, .99, .89], [.92, .98, .86]];
+      var toneJitter = .93 + G.hash2(Math.round(p.x), Math.round(p.y), 1361) * .15;
+      fr = fTints[spIdx][0] * toneJitter; fg = fTints[spIdx][1] * toneJitter; fb = fTints[spIdx][2] * toneJitter;
+      br = bTints[bIdx][0]; bg = bTints[bIdx][1]; bb = bTints[bIdx][2];
+    }
+    var palette = [
+      [s.cr * fr, s.cg * fg, s.cb * fb],
+      [101 * br, 86 * bg, 63 * bb],
+      [68 * fr, 89 * fg, 58 * fb],
+      [82 * fr, 105 * fg, 66 * fb],
+      [72, 80, 74],
+      [125, 98, 66],
+      [146, 126, 86],
+      [37, 59, 62],
+      [89, 107, 97],
+      [s.cr * 1.14 * fr, s.cg * 1.14 * fg, s.cb * .98 * fb],
+      [s.cr * .91, s.cg * .87, s.cb * .79],
+      [66 * br, 54 * bg, 41 * bb],
+      [116 * br, 99 * bg, 75 * bb],
+      [72 * br, 86 * bg, 56 * bb],
+      [s.cr * .64 * fr, s.cg * .75 * fg, s.cb * .79 * fb],
+      [s.cr * .84 * fr, s.cg * .91 * fg, s.cb * .87 * fb],
+      [s.cr * 1.21 * fr, s.cg * 1.20 * fg, s.cb * .91 * fb],
+      // 17 枯黄橄榄叶簇、18 冠内深影、19 树干浅灰绿地衣。
+      [s.cr * 1.24 * fr, s.cg * 1.06 * fg, s.cb * .74 * fb],
+      [s.cr * .52 * fr, s.cg * .64 * fg, s.cb * .74 * fb],
+      [128 * br, 134 * bg, 104 * bb]
+    ];
     var yaw = p.rot || 0, c = Math.cos(yaw), sn = Math.sin(yaw), camera = P.camera();
     var distance = Math.hypot(p.x - camera.x, p.y - camera.y), detail = G.clamp((320 - distance) / 120, 0, 1);
     var vertices = mesh.vertices, indices = mesh.indices, normals = mesh.normals;
@@ -549,7 +1155,7 @@
     }
   }
 
-  // 场景门的开合只取切场动画进度；solidNow 表示碰撞，不再控制门板是否存在。
+  // 场景门的开合取独立门扇进度；solidNow 表示碰撞，不再控制门板是否存在。
   function doorOpening(p, animated) {
     var opening = p.solidNow === false ? 1 : 0;
     if (p.doorway) {
@@ -557,7 +1163,7 @@
       var transition = G.Game && G.Game.doorTransition;
       if (animated !== false && transition && transition.animateDoor) {
         var active = transition.phase === 'in' ? transition.arrivalDoor : transition.sourceDoor;
-        if (active === p) opening = transition.alpha;
+        if (active === p) opening = transition.doorProgress;
       }
     }
     return Math.max(0, Math.min(1, opening));
@@ -856,17 +1462,20 @@
           local(side * s.sx * 0.475, 0, s.h * 0.16, 1.5, s.sy * 0.84, 2.2,
             s.cr * 0.72, s.cg * 0.66, s.cb * 0.58, 1);
         }
-        // 桌面前后沿的窄拼板，让厚桌板在像素尺寸下仍保有层次。
-        local(0, -s.sy * 0.32, s.h + 3.2, s.sx * 0.68, 0.75, 0.75,
-          184, 143, 91, 1.03);
-        local(0, s.sy * 0.32, s.h + 3.2, s.sx * 0.68, 0.75, 0.75,
-          184, 143, 91, 1.03);
+        // 桌面前后沿的窄拼板，让厚桌板在像素尺寸下仍保有层次。贴图桌面自带板缝和封边，不再叠这两条。
+        if (!woodTextured()) {
+          local(0, -s.sy * 0.32, s.h + 3.2, s.sx * 0.68, 0.75, 0.75,
+            184, 143, 91, 1.03);
+          local(0, s.sy * 0.32, s.h + 3.2, s.sx * 0.68, 0.75, 0.75,
+            184, 143, 91, 1.03);
+        }
         break;
       }
       case 'crate': {
-        var crateFront = s.sy * 0.51;
+        var crateFront = s.sy * 0.51, crateSkinned = crateTextured(p, s);
         // 前板浅分区与四角包件，铆钉保持为稳定的大像素点。
-        local(0, crateFront, s.h * 0.53, s.sx * 0.58, 0.85, s.h * 0.3,
+        // 贴图木箱的板面细节在贴图里：不叠前板分区和箱盖内板，只留四角的黄铜包件和铆钉。
+        if (!crateSkinned) local(0, crateFront, s.h * 0.53, s.sx * 0.58, 0.85, s.h * 0.3,
           s.cr * 0.82, s.cg * 0.72, s.cb * 0.56, 1.03);
         for (var cornerX = -1; cornerX <= 1; cornerX += 2) {
           for (var cornerZ = 0; cornerZ <= 1; cornerZ++) {
@@ -877,7 +1486,7 @@
               cornerZ ? s.h * 0.91 : s.h * 0.23, 1.25);
           }
         }
-        local(0, 0, s.h - 1.1, s.sx * 0.72, s.sy * 0.72, 1.1,
+        if (!crateSkinned) local(0, 0, s.h - 1.1, s.sx * 0.72, s.sy * 0.72, 1.1,
           s.cr * 1.08, s.cg * 1.02, s.cb * 0.92, 1.08);
         break;
       }
@@ -890,7 +1499,8 @@
             goldB * 0.57, true);
         }
         P.octagonal(x, y, s.h + 1.5, 2.5, 2.5, 1.2, 1, 1, yaw, 105, 72, 45, true);
-        for (var stave = 0; stave < 8; stave++) {
+        // 贴图桶身自带板缝，不再叠这八根深色板条。
+        for (var stave = 0; stave < 8 && !barrelTextured(); stave++) {
           var staveAngle = yaw + stave * Math.PI / 4;
           var staveRadius = Math.min(s.sx, s.sy) * 0.405;
           P.localBox(x, y, staveAngle, staveRadius, 0, s.h * 0.2,
@@ -1092,13 +1702,23 @@
       case 'desk': {
         var deskYaw = p.rot || 0;
         // 桌下留空，围板与腿连接；碰撞范围仍由地图数据控制。
-        P.box(p.x, p.y, s.h * 0.70, s.sx * 0.88, s.sy * 0.86, s.h * 0.30, deskYaw,
-          s.cr * 0.86, s.cg * 0.86, s.cb * 0.9, 1.02);
-        P.box(p.x, p.y, s.h, s.sx * 1.04, s.sy * 1.06, 3, deskYaw, s.cr, s.cg, s.cb, 1.14);
-        // 顺着木板的浅色纹理；宽而少的笔触在低分辨率下也不闪动。
-        for (i = -1; i <= 1; i += 2) {
-          P.localBox(p.x, p.y, deskYaw, s.sx * .02, i * s.sy * .23, s.h + 3.05,
-            s.sx * .82, .45, .12, s.cr * .87, s.cg * .91, s.cb * .90, 1);
+        if (woodTextured()) {
+          // 贴图书桌：围板四面是横纹板（顶面压在桌板下面，不画）；桌板只有顶面贴图，
+          // 三个单位厚的板边仍是纯色。原先叠在桌面上的两道浅色笔触由贴图里的板缝代替。
+          var apron = woodTexture('deskApron', p);
+          texturedBox(p.x, p.y, s.h * 0.70, s.sx * 0.88, s.sy * 0.86, s.h * 0.30, deskYaw,
+            s.cr * 0.86, s.cg * 0.86, s.cb * 0.9, 1.02, facesOf(apron, apron, apron, apron, false));
+          texturedBox(p.x, p.y, s.h, s.sx * 1.04, s.sy * 1.06, 3, deskYaw, s.cr, s.cg, s.cb, 1.14,
+            facesOf(null, null, null, null, woodTexture('deskTop', p)));
+        } else {
+          P.box(p.x, p.y, s.h * 0.70, s.sx * 0.88, s.sy * 0.86, s.h * 0.30, deskYaw,
+            s.cr * 0.86, s.cg * 0.86, s.cb * 0.9, 1.02);
+          P.box(p.x, p.y, s.h, s.sx * 1.04, s.sy * 1.06, 3, deskYaw, s.cr, s.cg, s.cb, 1.14);
+          // 顺着木板的浅色纹理；宽而少的笔触在低分辨率下也不闪动。
+          for (i = -1; i <= 1; i += 2) {
+            P.localBox(p.x, p.y, deskYaw, s.sx * .02, i * s.sy * .23, s.h + 3.05,
+              s.sx * .82, .45, .12, s.cr * .87, s.cg * .91, s.cb * .90, 1);
+          }
         }
         P.localBox(p.x, p.y, deskYaw, 0, s.sy * 0.44, s.h * 0.77, s.sx * 0.45, 1.2, s.h * 0.18,
           s.cr * 1.1, s.cg * 1.1, s.cb, 1.04);
@@ -1119,15 +1739,34 @@
       case 'shelf': {
         var shelfYaw = p.rot || 0;
         // 薄背板、侧板和三层搁板，前方开口能看见书脊与空隙。
-        P.localBox(p.x, p.y, shelfYaw, 0, -s.sy * 0.42, 0, s.sx, s.sy * 0.16, s.h,
-          s.cr * 0.65, s.cg * 0.65, s.cb * 0.68, 1.04);
-        for (i = -1; i <= 1; i += 2) {
-          P.localBox(p.x, p.y, shelfYaw, i * s.sx * 0.45, 0, 0, s.sx * 0.1, s.sy, s.h + 2,
-            s.cr, s.cg, s.cb, 1.1);
+        var shelfSkinned = woodTextured();
+        if (shelfSkinned) {
+          // 贴图书架：背板朝外的一面是六块竖板加两道横木条；朝书的一面被书挡住，保持纯色。
+          // 两块侧板只给朝外的一面贴竖板；背板和侧板的顶面都压在顶板下面，不画。
+          // 层板的端面与背板、侧板的外表面本来在同一个平面上。贴图面和纯色面走两条光栅路径，
+          // 同一平面算出的深度会差在末位上，所以把贴图的两种板往外挪 0.04（不到 0.1 个像素），
+          // 让它们稳定地盖住层板端面。
+          var shelfSide = woodTexture('shelfSide', p), proud = .04;
+          texturedLocalBox(p.x, p.y, shelfYaw, 0, -s.sy * 0.42 - proud, 0, s.sx, s.sy * 0.16, s.h,
+            s.cr * 0.65, s.cg * 0.65, s.cb * 0.68, 1.04, facesOf(null, woodTexture('shelfBack', p), null, null, false));
+          for (i = -1; i <= 1; i += 2) {
+            texturedLocalBox(p.x, p.y, shelfYaw, i * (s.sx * 0.45 + proud), 0, 0, s.sx * 0.1, s.sy, s.h + 2,
+              s.cr, s.cg, s.cb, 1.1, facesOf(null, null, i > 0 ? shelfSide : null, i < 0 ? shelfSide : null, false));
+          }
+        } else {
+          P.localBox(p.x, p.y, shelfYaw, 0, -s.sy * 0.42, 0, s.sx, s.sy * 0.16, s.h,
+            s.cr * 0.65, s.cg * 0.65, s.cb * 0.68, 1.04);
+          for (i = -1; i <= 1; i += 2) {
+            P.localBox(p.x, p.y, shelfYaw, i * s.sx * 0.45, 0, 0, s.sx * 0.1, s.sy, s.h + 2,
+              s.cr, s.cg, s.cb, 1.1);
+          }
         }
         for (i = 0; i <= 3; i++) {
           var shelfZ = s.h * i / 3;
-          P.box(p.x, p.y, shelfZ, s.sx, s.sy, 2, shelfYaw, s.cr, s.cg, s.cb, 1.12);
+          // 只有最上面一层的板面完全露在外面；下面三层被书盖住，贴了也看不见。
+          if (shelfSkinned && i === 3) texturedBox(p.x, p.y, shelfZ, s.sx, s.sy, 2, shelfYaw, s.cr, s.cg, s.cb, 1.12,
+            facesOf(null, null, null, null, woodTexture('shelfTop', p)));
+          else P.box(p.x, p.y, shelfZ, s.sx, s.sy, 2, shelfYaw, s.cr, s.cg, s.cb, 1.12);
           if (i === 3) continue;
           for (var book = 0; book < 4; book++) {
             var bookTone = G.hash2(Math.round(p.x) + book, Math.round(p.y) + i, 91);
@@ -1186,17 +1825,29 @@
       case 'barrel': {
         var barrelYaw = p.rot || 0.3927;
         // 中段鼓起，两端收拢；环箍紧贴桶板而非悬在桶外。
-        P.octagonal(p.x, p.y, 0, s.sx * 0.54, s.sy * 0.54, s.h * 0.5,
-          0.86, 1, barrelYaw, s.cr, s.cg, s.cb, false);
-        P.octagonal(p.x, p.y, s.h * 0.5, s.sx * 0.54, s.sy * 0.54, s.h * 0.5,
-          1, 0.86, barrelYaw, s.cr, s.cg, s.cb, true);
+        var barrelSkinned = barrelTextured(), staves = barrelSkinned && barrelSkin();
+        if (barrelSkinned) {
+          // 贴图木桶：上下两圈各八个梯形贴图面；上半圈的封口仍是一个纯色八边形（几乎全被桶盖盖住）。
+          var turn = texNoise(Math.round(p.x), Math.round(p.y), 71) * BARREL_FACES | 0;
+          texturedFrustum(p.x, p.y, 0, s.sx * 0.54, s.sy * 0.54, s.h * 0.5, 0.86, 1, barrelYaw, s.cr, s.cg, s.cb, staves.lower, turn);
+          texturedFrustum(p.x, p.y, s.h * 0.5, s.sx * 0.54, s.sy * 0.54, s.h * 0.5, 1, 0.86, barrelYaw, s.cr, s.cg, s.cb, staves.upper, turn);
+          P.texturedOctagon(p.x, p.y, s.h, s.sx * 0.54 * 0.86, s.sy * 0.54 * 0.86, barrelYaw, s.cr, s.cg, s.cb, null);
+        } else {
+          P.octagonal(p.x, p.y, 0, s.sx * 0.54, s.sy * 0.54, s.h * 0.5,
+            0.86, 1, barrelYaw, s.cr, s.cg, s.cb, false);
+          P.octagonal(p.x, p.y, s.h * 0.5, s.sx * 0.54, s.sy * 0.54, s.h * 0.5,
+            1, 0.86, barrelYaw, s.cr, s.cg, s.cb, true);
+        }
         for (var bi = 1; bi <= 3; bi++) {
           var hoop = bi === 2 ? 1.025 : 0.965;
           P.octagonal(p.x, p.y, s.h * (bi / 4) - 1, s.sx * 0.54, s.sy * 0.54, 2,
             hoop, hoop, barrelYaw, s.cr * 0.52, s.cg * 0.52, s.cb * 0.56, true);
         }
+        // 桶盖：侧沿照旧，贴图木桶的盖面换成贴图八边形。
         P.octagonal(p.x, p.y, s.h, s.sx * 0.46, s.sy * 0.46, 1.2,
-          1, 0.94, barrelYaw, s.cr * 1.16, s.cg * 1.14, s.cb * 1.18, true);
+          1, 0.94, barrelYaw, s.cr * 1.16, s.cg * 1.14, s.cb * 1.18, !barrelSkinned);
+        if (barrelSkinned) P.texturedOctagon(p.x, p.y, s.h + 1.2, s.sx * 0.46 * 0.94, s.sy * 0.46 * 0.94, barrelYaw,
+          s.cr * 1.16, s.cg * 1.14, s.cb * 1.18, staves.lid);
         break;
       }
       case 'rubble': {
@@ -1231,6 +1882,12 @@
       }
       default: {
         var crateYaw = p.rot || 0;
+        if (crateTextured(p, s)) {
+          // 贴图木箱：五个贴图面。横木条、斜撑和板缝都在贴图里，不再叠薄盒。
+          var crateSkin = crateTexture(p);
+          texturedBox(p.x, p.y, 0, s.sx, s.sy, s.h, crateYaw, s.cr, s.cg, s.cb, s.top, crateSkin.faces);
+          break;
+        }
         P.box(p.x, p.y, 0, s.sx, s.sy, s.h, crateYaw, s.cr, s.cg, s.cb, s.top);
         // 木箱：横箍 + 交叉斜撑。斜撑只加两条薄盒，像素尺寸下能稳定读成木框。
         if (p.kind === 'crate' && s.h >= 12) {
@@ -1282,6 +1939,16 @@
     init: function (prim) { P = prim; if (G.Chests) G.Chests.init(prim); },
     ready: ready,
     propSize: propSize,
+    /* 贴图道具的只读信息：测试和预算检查用。textures(p) 返回这个木箱会用的两张 mip 链。 */
+    propTextureStats: function () {
+      return { crateVariants: crateTextures.filter(Boolean).length, maxCrateVariants: CRATE_VARIANTS,
+        woodTextures: Object.keys(woodTextures).length, maxWoodTextures: Object.keys(woodBuilders).length * WOOD_VARIANTS,
+        barrel: !!barrelTextures,
+        bytes: propTextureBytes, budget: 131072 };
+    },
+    crateTexture: crateTexture,
+    woodTexture: woodTexture,
+    barrelTexture: barrelSkin,
     courtyardModelStats: function () {
       var keys = Object.keys(courtyardMeshes), triangles = 0;
       for (var i = 0; i < keys.length; i++) triangles += courtyardMeshes[keys[i]].materials.length;

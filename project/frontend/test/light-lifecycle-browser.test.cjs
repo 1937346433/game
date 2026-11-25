@@ -56,6 +56,7 @@ async function main() {
   }
   async function finishDoor(expected, destination) {
     const phases = new Set(), elapsed = await evaluate('G.Game.elapsed');
+    const opening = await evaluate('!!(G.Game.doorTransition.animateDoor&&G.Game.doorTransition.sourceDoor)');
     await evaluate('window.lifeDoorPlayer=G.Game.player;');
     const envelope = await evaluate('[...G.Fireflies.items(G.Game),...G.BottledFlame.items(G.Game)].map(f=>[f.alpha,f.k])');
     const motion = await evaluate('[...G.Fireflies.items(G.Game),...G.BottledFlame.items(G.Game)].map(f=>[f.x,f.y,f.z,f.vx,f.vy,f.vz])');
@@ -70,18 +71,20 @@ async function main() {
       if (!phase) break;
       phases.add(phase); await advance(.05);
     }
-    assert.deepEqual([...phases], ['out', 'load', 'in']);
+    assert.deepEqual([...phases], opening ? ['opening', 'out', 'load', 'in'] : ['out', 'load', 'in']);
     assert.equal(await evaluate('G.Game.doorTransition'), null);
     assert.equal(await evaluate('G.Game.world.mapId'), destination);
     near(await evaluate('G.Game.elapsed'), elapsed);
   }
   async function crossDoor(marker, expected, destination) {
     await evaluate(`(()=>{const at=G.Story.anchor(${JSON.stringify(marker)},G.Game.world);
-      G.Game.player.x=at.x;G.Game.player.y=at.y;G.Input.clear();G.Game.render(0);})()`);
+      const event=lifeDoorEvents.find(e=>e.map===G.Game.world.mapId&&e.at===${JSON.stringify(marker)}),side=event.interactSide;
+      G.Game.player.x=at.x+side[0]*48;G.Game.player.y=at.y+side[1]*48;G.Input.clear();G.Game.render(0);})()`);
     await retained(expected, false);
     await evaluate('window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyE",key:"e"}));');
     await advance(.05);
-    assert.equal(await evaluate('G.Game.doorTransition?.phase'), 'out');
+    assert.equal(await evaluate('G.Game.doorTransition?.phase'),
+      await evaluate('G.Game.doorTransition.animateDoor&&G.Game.doorTransition.sourceDoor?"opening":"out"'));
     await evaluate('window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyE",key:"e"}));');
     await finishDoor(expected, destination);
   }
@@ -114,7 +117,7 @@ async function main() {
     await command('Page.addScriptToEvaluateOnNewDocument', { source: 'window.requestAnimationFrame=()=>0;' });
     await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await command('Page.navigate', { url }); await wait('window.G&&G.Game&&G.Game.canvas&&G.Game.save');
-    await evaluate(`window.lifeDoorEvents=G.Story.all().filter(e=>e.cmds.some(c=>c.t==='door'));
+    await evaluate(`window.lifeDoorEvents=G.Story.all().filter(e=>['hall.door_already_open','cellar.return-hall'].includes(e.id));
       G.Story.clear();G.World.showPortal=false;G.Render3D.emitters=()=>[];
       const lifeTiles=Array.from({length:16},(_,y)=>y===0||y===15?'#'.repeat(20):'#'+'A'.repeat(18)+'#');
       G.Map.define('life.a',{name:'照明起点',spawn:[3,3],tiles:lifeTiles,next:'life.b',showExit:false,markers:{arrival:[4,4]}});
@@ -168,7 +171,7 @@ async function main() {
     await evaluate('G.Game.restartLayer();G.Game.enemies=[];'); await retained(before);
     console.log('PASS dungeon loading, in-place next-floor generation and layer restart keep the remaining effect time');
 
-    await evaluate('G.Story.define(lifeDoorEvents);G.Game.loadMap("ch1.hall");G.Game.enemies=[];window.lifeHall=G.Game.world;');
+    await evaluate('G.Story.define(lifeDoorEvents);G.Story.setFlag("ch1_开门次数",1);G.Game.loadMap("ch1.hall");G.Game.enemies=[];window.lifeHall=G.Game.world;');
     assert.equal(await evaluate('lifeDoorEvents.length'), 2);
     await crossDoor('marker:地窖门', before, 'ch1.cellar');
     await evaluate('G.Game.enemies=[];window.lifeCellar=G.Game.world;');
@@ -218,7 +221,7 @@ async function main() {
     assert.equal(expired.chipHidden, true); assert.equal(expired.flameRemaining, 0);
     console.log('PASS flame expiry at the original 120-second deadline removes body, halo, dynamic light and HUD together');
 
-    for (const end of ['G.Game.toMenu()', 'G.Game.startRun()', 'G.Game.startStory("life.b")',
+    for (const end of ['G.Game.toMenu()', 'G.Game.startRun(true)', 'G.Game.startStory("life.b")',
       'G.Story.load(G.Game.save)', 'G.Story.reset()', 'G.Game.player.hp=0;G.Game.onPlayerDeath()']) {
       await evaluate('G.Game.startStory("life.a");G.Game.enemies=[];G.Fireflies.start(G.Game);G.BottledFlame.start(G.Game);');
       assert.equal((await read()).bugs, 5);

@@ -66,7 +66,7 @@ test('cover fade retains opaque trunks and shrubs, redrawing only crowns in the 
 test('ordinary courtyard and interior maps generate no barrier and caches stay bounded',()=>{
   const r=runtime();
   for(const level of [0,2]){r.level=level;for(const y of [400,1000,1700]){r.camera.y=y;r.draw();}}
-  const before=r.F.stats();assert.ok(before.bytes<512*1024);assert.ok(before.meshes<=17);
+  const before=r.F.stats();assert.ok(before.bytes<512*1024);assert.ok(before.meshes<=21);
   for(let i=0;i<10;i++)r.draw();assert.deepEqual(r.F.stats(),before);
   for(const id of ['ch1.courtyard','ch1.hall','ch1.cellar'])assert.equal(r.F.items(r.G.Map.build(id)).length,0);
 });

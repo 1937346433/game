@@ -32,6 +32,15 @@
     var value = Number(G.Story && G.Story.flag('npc_reputation'));
     return Number.isFinite(value) ? value : 0;
   }
+  // 'flag' objectives read story progress live, the way 'collect' reads stock:
+  // the journal tracks "found the ledger" without keeping a second counter.
+  function flagProgress(name) {
+    var value = G.Story && G.Story.flag ? G.Story.flag(name) : 0;
+    if (value === true) return 1;
+    if (typeof value === 'string') return value.length && !Number.isFinite(Number(value)) ? 1 : Math.max(0, Math.floor(Number(value) || 0));
+    value = Number(value);
+    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  }
   function validCondition(c, depth) {
     depth = depth || 0;
     if (depth > 32) return false;
@@ -77,14 +86,17 @@
   function validate(def) {
     if (!object(def) || !id(def.id) || !id(def.title) || !Array.isArray(def.objectives) || !def.objectives.length || def.objectives.length > 128) return false;
     if (def.description !== undefined && typeof def.description !== 'string') return false;
+    // Scripted quests are handed over and settled by Story commands: never abandonable, and the
+    // journal keeps them out of sight until the plot hands them over.
+    if (def.scripted !== undefined && typeof def.scripted !== 'boolean') return false;
     if (!validCondition(def.condition) || !validCondition(def.completionCondition)) return false;
     if (def.prerequisites !== undefined && (!Array.isArray(def.prerequisites) || !def.prerequisites.every(id))) return false;
     var ids = Object.create(null);
     if (!def.objectives.every(function (goal) {
       if (!object(goal) || !id(goal.id) || ids[goal.id] || !id(goal.target) || !count(goal.count) ||
-          ['collect', 'kill', 'talk'].indexOf(goal.type) < 0 || goal.consume !== undefined && typeof goal.consume !== 'boolean' ||
+          ['collect', 'kill', 'talk', 'flag'].indexOf(goal.type) < 0 || goal.consume !== undefined && typeof goal.consume !== 'boolean' ||
           goal.consume && goal.type !== 'collect' || goal.label !== undefined && typeof goal.label !== 'string' ||
-          goal.retroactive !== undefined && (typeof goal.retroactive !== 'boolean' || goal.type === 'collect')) return false;
+          goal.retroactive !== undefined && (typeof goal.retroactive !== 'boolean' || goal.type === 'collect' || goal.type === 'flag')) return false;
       ids[goal.id] = true; return true;
     })) return false;
     var rewards = def.rewards;
@@ -125,14 +137,14 @@
   function progressFor(def, rec) {
     var result = Object.create(null), remaining = Object.create(null);
     def.objectives.forEach(function (goal) {
-      var held = 0;
+      var held = 0, live = goal.type === 'collect' || goal.type === 'flag';
       if (goal.type === 'collect') {
         held = own(remaining, goal.target) ? remaining[goal.target] : quantity(goal.target);
         if (goal.consume) remaining[goal.target] = Math.max(0, held - goal.count);
-      }
+      } else if (goal.type === 'flag') held = flagProgress(goal.target);
       result[goal.id] = rec && rec.status === 'completed' ? goal.count :
         !rec || rec.status === 'abandoned' ? 0 :
-        Math.min(goal.count, goal.type === 'collect' ? held : rec.progress[goal.id] || 0);
+        Math.min(goal.count, live ? held : rec.progress[goal.id] || 0);
     });
     return result;
   }
@@ -211,6 +223,7 @@
   function abandon(key, game) {
     error = '';
     var current = status(key);
+    if (definitions[key] && definitions[key].scripted) return fail('这份委托随剧情推进，不能放弃。');
     if (busy || current !== 'active' && current !== 'ready') return fail('只有进行中的任务可以放弃。');
     records[key] = { status: 'abandoned', progress: Object.create(null) };
     trackedIds = trackedIds.filter(function (tracked) { return tracked !== key; });

@@ -52,9 +52,18 @@
             !copy.quests.every(function (quest, index) { return typeof quest === 'string' && quest.length > 0 && copy.quests.indexOf(quest) === index; })))
           throw new Error('NPC 任务关联必须是唯一的任务 ID 列表');
         definitions.push(copy); ids[copy.id] = copy;
+        var aliases = {}; aliases[copy.name] = copy.id;
+        if (G.Portrait) {
+          var actor = { identityPublic: true, portraitId: copy.id, map: copy.map };
+          ['identityPublic', 'identityWhen', 'visualized', 'visualWhen', 'portraitAllowed', 'portraitWhen', 'portraitId'].forEach(function (key) {
+            if (copy[key] !== undefined) actor[key] = copy[key];
+          });
+          var cast = {}; cast[copy.id] = actor;
+          G.Portrait.define({ characters: cast, speakers: aliases });
+        } else if (G.PortraitRules) G.PortraitRules.defineSpeakers(aliases);
         G.Story.define([{ id: 'npc.' + copy.id, map: copy.map, at: copy.at,
           trigger: 'interact', once: false, radius: 58, label: copy.name,
-          npcId: copy.id, hintZ: 52,
+          npcId: copy.id, sessionType: 'npc', hintZ: 52,
           prompt: '按 E 交谈', cmds: [{ t: 'dialogue', id: copy.dialogue }] }]);
       });
     },

@@ -33,7 +33,7 @@ function local(r, mesh) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   return mesh.map((_, k) => {
     const i = k - k % 3, x = mesh[i] - r.player.x, y = mesh[i + 1] - r.player.y;
-    return k % 3 === 0 ? x * c + y * s : k % 3 === 1 ? -x * s + y * c : mesh[k] - r.player.z - 24;
+    return k % 3 === 0 ? x * c + y * s : k % 3 === 1 ? -x * s + y * c : mesh[k] - r.player.z - 29.8;
   });
 }
 function hemX(r) {
@@ -52,10 +52,10 @@ function bounds(r, mesh) {
     assert.ok(Number.isFinite(dx + dy + down));
     assert.ok(Math.atan2(Math.hypot(dx, dy), down) <= 55 * Math.PI / 180 + 1e-9);
     const t = Math.floor(i / 4) / 4, col = i % 4;
-    const restLength = Math.hypot((-2.1 + (col % 2 ? .45 : -.45)) * t,
-      (col / 3 * 2 - 1) * 2.5 * t, 17.5 * t);
+    const restLength = Math.hypot((-2.4 + (col % 2 ? .45 : -.45)) * t,
+      (col / 3 * 2 - 1) * 3.6 * t, 19 * t);
     assert.ok(Math.hypot(dx, dy, down) <= restLength * 1.025 + 1e-8);
-    if (m[k + 2] > -16 && Math.abs(m[k + 1]) < 10.3) assert.ok(m[k] <= -7.6 + 1e-8);
+    if (m[k + 2] > -19.5 && Math.abs(m[k + 1]) < 6.4) assert.ok(m[k] <= -3.6 + 1e-8);
   }
 }
 
@@ -65,11 +65,12 @@ test('cloth uses 20 nodes, pinned shoulders and bounded simulation/render budget
   assert.equal(stats.constraints, 77); assert.equal(stats.stepHz, 120);
   assert.equal(stats.iterations, 4); assert.equal(stats.maxSubsteps, 6);
   assert.equal(stats.triangles, 24); assert.equal(stats.maxTriangleSubmissions, 48);
-  assert.ok(stats.maxHemOffset < 15);
+  // 披风按立绘垂到小腿（长 19，原 17.5），55° 摆幅上限对应的下摆偏移随之变大。
+  assert.ok(stats.maxHemOffset < 16.5);
   const m = r.mesh();
   assert.equal(m.length, 60);
   for (let col = 0; col < 4; col++) {
-    assert.equal(m[col * 3], -7.8); assert.equal(m[col * 3 + 2], 24);
+    assert.equal(m[col * 3], -3.7); assert.equal(m[col * 3 + 2], 29.8);
   }
 });
 
@@ -110,8 +111,8 @@ test('turns keep shoulders attached while the hem lags rather than rigidly rotat
   r.player.dirX = 0; r.player.dirY = 1;
   const m = local(r, r.step(1 / 60, 0, 140));
   for (let col = 0; col < 4; col++) {
-    assert.ok(Math.abs(m[col * 3] + 7.8) < 1e-8);
-    assert.ok(Math.abs(m[col * 3 + 1] - (col / 3 * 2 - 1) * 8.5) < 1e-8);
+    assert.ok(Math.abs(m[col * 3] + 3.7) < 1e-8);
+    assert.ok(Math.abs(m[col * 3 + 1] - (col / 3 * 2 - 1) * 5.6) < 1e-8);
     assert.equal(m[col * 3 + 2], 0);
   }
   assert.ok(m.slice(48).some((v, i) => Math.abs(v - before[i + 48]) > .5));
@@ -188,7 +189,8 @@ test('cape rendering submits 24 opaque double-sided matte triangles with finite 
   calls.forEach(args => {
     assert.equal(args.length, 15); assert.ok(args.every(Number.isFinite));
     assert.ok(Math.abs(Math.hypot(...args.slice(0, 3)) - 1) < 1e-10);
-    assert.ok(args[3] > args[4] && args[4] > args[5]);
+    // 立绘的披风是绯红色（暗部略偏紫），不再是旧的赭红：只要求红通道明显压过绿、蓝。
+    assert.ok(args[3] > args[4] * 2 && args[3] > args[5] * 2);
   });
   for (let i = 0; i < calls.length; i += 2) {
     close(calls[i].slice(0, 3), calls[i + 1].slice(0, 3).map(v => -v));

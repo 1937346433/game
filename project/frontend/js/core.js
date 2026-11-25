@@ -531,6 +531,8 @@
       return {
         best: 0, coins: 0, runs: 0, volume: 0.55, difficulty: 'normal',
         story: { flags: {}, seen: {}, interactions: {} },
+        // 跨周目结局图鉴记录：重置单周目剧情进度时不清空。
+        endings: {},
         // 两种玩法各有一个续玩位置；旧存档没有快照时仍保留原有剧情与设置。
         sessions: { story: null, endless: null }, resumeSlot: null
       };

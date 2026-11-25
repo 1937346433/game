@@ -10,9 +10,10 @@
    2) 事件解释器（显式栈，非生成器）
       事件 = 一串指令。用栈保存"执行到哪"，所以能随时暂停去等玩家按键，
       再原样续播。ES5 下没有 generator，这也比 generator 更好调。
-   3) 触发器（auto / touch / interact）
+   3) 触发器（auto / touch / interact / when）
       与 3D 世界用世界坐标锚点绑定：房间中心 / 传送门 / 出生点 / 绝对坐标。
       手写地图接进来时，只要让新地图也提供 rooms / spawn / portal 即可。
+      when 不看位置只看条件：状态一成立就播，用来接"清场之后"这类桥段。
 
    状态随存档持久化（跨局推进的剧情进度）：
      flags —— 剧情变量。物品就是计数 flag（拿到钥匙 = flags.钥匙 = 1）
@@ -33,10 +34,44 @@
   var flags = {};   // 剧情变量 / 物品计数
   var seen = {};    // 一次性事件的触发记录
   var interactions = Object.create(null);
+  var choiceLog = []; // 本周目关键分支选择记录（供结局结算与图鉴展示）
   var interactionRevision = 0; // lets visual caches distinguish loading/resetting from a new interaction
   var events = [];  // 已注册事件，保持注册顺序（同层同触发时按此顺序判定）
   var byId = {};    // id -> event
   var pending = []; // 等状态切回 playing 后再触发的 auto 事件 id
+
+  var MAX_CHOICE_LOG = 64;
+
+  function sanitizeChoiceEntry(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    var label = entry.label === undefined || entry.label === null ? '' : String(entry.label).trim();
+    if (!label) return null;
+    return {
+      id: entry.id ? String(entry.id) : null,
+      eventId: entry.eventId ? String(entry.eventId) : null,
+      branchId: entry.branchId ? String(entry.branchId) : null,
+      label: label,
+      tag: entry.tag ? String(entry.tag) : '',
+      tone: entry.tone ? String(entry.tone) : '',
+      mapId: entry.mapId ? String(entry.mapId) : null
+    };
+  }
+
+  function recordChoice(entry) {
+    var clean = sanitizeChoiceEntry(entry);
+    if (!clean) return null;
+    if (clean.id) {
+      for (var i = 0; i < choiceLog.length; i++) {
+        if (choiceLog[i].id === clean.id) {
+          choiceLog[i] = clean;
+          return clean;
+        }
+      }
+    }
+    choiceLog.push(clean);
+    if (choiceLog.length > MAX_CHOICE_LOG) choiceLog.splice(0, choiceLog.length - MAX_CHOICE_LOG);
+    return clean;
+  }
 
   var MAX_ERRORS = 20;
   var errors = [];
@@ -81,9 +116,20 @@
     return true;
   }
 
+  /* 能不能当数字比：数字本身、空值（按 0），以及"长得像数字"的字符串。 */
+  function numeric(v) {
+    if (v === undefined || v === null || typeof v === 'number') return true;
+    return typeof v === 'string' && v.trim() !== '' && isFinite(Number(v));
+  }
+
   function eqOf(a, b) {
     if (typeof a === 'boolean' || typeof b === 'boolean') return truthy(a) === truthy(b);
-    if (typeof a === 'number' || typeof b === 'number') return numOf(a) === numOf(b);
+    if (typeof a === 'number' || typeof b === 'number') {
+      /* 数字只和数字相等。没设过的 flag 读出来是 0 —— 它不该等于任何一段文字，
+         否则 "收灯方式 == '正礼'" 在还没收灯的时候就已经为真了。 */
+      if (!numeric(a) || !numeric(b)) return false;
+      return numOf(a) === numOf(b);
+    }
     if (a === undefined || a === null || b === undefined || b === null) return a === b;
     return String(a) === String(b);
   }
@@ -350,11 +396,28 @@
     for (var k in def) if (Object.prototype.hasOwnProperty.call(def, k)) e[k] = def[k];
     if (!e.id) e.id = 'event#' + i;
     if (!e.cmds) e.cmds = [];
-    if (e.trigger !== undefined && e.trigger !== 'auto' && e.trigger !== 'touch' && e.trigger !== 'interact') {
-      report('事件 "' + e.id + '" 的 trigger 非法："' + e.trigger + '"（应为 auto / touch / interact）');
+    validateDisplayCommands(e.cmds, eventDisplayDefaults(e), 0, e.id);
+    if (e.trigger !== undefined && e.trigger !== 'auto' && e.trigger !== 'touch' && e.trigger !== 'interact' && e.trigger !== 'when') {
+      report('事件 "' + e.id + '" 的 trigger 非法："' + e.trigger + '"（应为 auto / touch / interact / when）');
       e.trigger = undefined;
     }
     return e;
+  }
+
+  function validateDisplayCommands(cmds, defaults, depth, id) {
+    if (!G.PortraitRules || !Array.isArray(cmds) || depth > 32) return;
+    cmds.forEach(function (cmd) {
+      if (!cmd || typeof cmd !== 'object') return;
+      if (['say', 'choice'].includes(cmd.t) && !G.PortraitRules.validNode(cmd, defaults))
+        report('事件 "' + id + '" 的文本类型、人物身份或立绘配置无效');
+      if (cmd.t === 'if') {
+        validateDisplayCommands(cmd.then, defaults, depth + 1, id);
+        validateDisplayCommands(cmd.else, defaults, depth + 1, id);
+      }
+      if (cmd.t === 'choice' && Array.isArray(cmd.options)) cmd.options.forEach(function (option) {
+        if (option) validateDisplayCommands(option.cmds, defaults, depth + 1, id);
+      });
+    });
   }
 
   function define(list) {
@@ -394,8 +457,10 @@
     who: '',
     portrait: null,
     portraitDefault: true,
+    displayNode: null,
     inputSpec: null,
-    choice: null,      // { options: [], index: 0, clicked: false }
+    choice: null,      // { options: [], index: 0, clicked: false, record: false, branchId: null }
+    pendingEnding: null,
     clickAdvance: false,
     flashA: 0,
     flashDur: 0.32,
@@ -427,17 +492,66 @@
   }
 
   function pushFrame(cmds, game) {
+    var defaults = displayDefaults();
     trimFrames();
-    vm.stack.push({ cmds: cmds || [], i: 0 });
+    vm.stack.push({ cmds: cmds || [], i: 0, displayDefaults: defaults });
     step(game);
+  }
+
+  function eventDisplayDefaults(ev, parent) {
+    return {
+      portrait: ev.portrait,
+      sessionType: parent && parent.sessionType === 'npc' ? 'npc' : ev.sessionType || 'story',
+      npcId: ev.npcId,
+      name: ev.name || ev.label
+    };
+  }
+
+  function displayDefaults() {
+    var frame = vm.stack[vm.stack.length - 1];
+    return frame && frame.displayDefaults || eventDisplayDefaults(vm.event || {});
   }
 
   function trimFrames() {
     while (vm.stack.length && vm.stack[vm.stack.length - 1].i >= vm.stack[vm.stack.length - 1].cmds.length) vm.stack.pop();
   }
 
+  function hasClueCond(option) {
+    return !!(option && option.clueCond !== undefined && option.clueCond !== null && option.clueCond !== '');
+  }
+
+  function choiceLockedHintOf(option) {
+    if (!option) return '';
+    return option.lockedHint || option.disabledText || '';
+  }
+
+  function choiceVisible(option) {
+    if (!option || !testCond(option.cond, flags)) return false;
+    if (hasClueCond(option)) {
+      var revealLocked = option.revealWhenLocked === true || !!choiceLockedHintOf(option);
+      if (!revealLocked && !testCond(option.clueCond, flags)) return false;
+    }
+    return true;
+  }
+
   function choiceEnabled(option) {
-    return option && option.disabled !== true && testCond(option.enabled, flags);
+    if (!option || option.disabled === true || !testCond(option.enabled, flags)) return false;
+    if (hasClueCond(option) && !testCond(option.clueCond, flags)) return false;
+    return true;
+  }
+
+  function choiceTagOf(option, enabled) {
+    if (!option) return '';
+    if (option.tag !== undefined && option.tag !== null && String(option.tag).trim()) return String(option.tag).trim();
+    if (hasClueCond(option)) return enabled ? '线索解锁' : '需线索';
+    return '';
+  }
+
+  function choiceToneOf(option) {
+    if (!option) return '';
+    if (option.tone) return String(option.tone);
+    if (hasClueCond(option)) return 'clue';
+    return '';
   }
 
   function moveChoice(direction) {
@@ -452,7 +566,7 @@
     switch (cmd.t) {
       /* ---------- 阻塞类 ---------- */
       case 'say': {
-        showBox(cmd.who, cmd.text, cmd.portrait);
+        showBox(cmd, game);
         vm.shown = 0;                 // 逐字显示
         renderText();
         vm.blocked = { kind: 'say' };
@@ -464,15 +578,17 @@
         var src = cmd.options || [];
         var opts = [], n;
         for (n = 0; n < src.length; n++) {
-          if (testCond(src[n].cond, flags)) opts.push(src[n]);
+          if (choiceVisible(src[n])) opts.push(src[n]);
         }
         // 条件全不满足：跳过这个选择，不要让玩家对着空气做决定
         if (!opts.length) { report('事件 "' + (vm.event ? vm.event.id : '?') + '" 的 choice 没有任何可用分支'); return false; }
-        showBox(cmd.who, cmd.text, cmd.portrait);
-        vm.choice = { options: opts, index: 0, clicked: false };
+        showBox(cmd, game);
+        vm.choice = {
+          options: opts, index: 0, clicked: false,
+          record: !!cmd.record, branchId: cmd.branchId || null
+        };
         if (!choiceEnabled(opts[0])) moveChoice(1);
         vm.blocked = { kind: 'choice' };
-        if (G.Portrait && G.Portrait.setState) G.Portrait.setState('listening');
         fillChoices();
         if (cmd.input) showInput(cmd.input);
         return true;
@@ -492,8 +608,9 @@
       case 'dialogue-end': {
         if (!G.Dialogue || !G.Dialogue.commands) { report('NPC 对话系统尚未加载'); return false; }
         var dialogueCommands = G.Dialogue.commands(cmd, game);
+        var dialogueDefaults = displayDefaults();
         trimFrames();
-        if (dialogueCommands && dialogueCommands.length) vm.stack.push({ cmds: dialogueCommands, i: 0 });
+        if (dialogueCommands && dialogueCommands.length) vm.stack.push({ cmds: dialogueCommands, i: 0, displayDefaults: dialogueDefaults });
         return false;
       }
 
@@ -517,7 +634,7 @@
 
       case 'if': {
         var branch = testCond(cmd.cond, flags) ? cmd.then : cmd.else;
-        vm.stack.push({ cmds: branch || [], i: 0 });
+        vm.stack.push({ cmds: branch || [], i: 0, displayDefaults: displayDefaults() });
         return false;
       }
 
@@ -536,7 +653,7 @@
         var callee = byId[cmd.id];
         if (!callee) { report('call 指向不存在的事件："' + cmd.id + '"'); return false; }
         if (Array.isArray(callee.itemChoices)) { report('call 不能绕过道具选择："' + cmd.id + '"'); return false; }
-        vm.stack.push({ cmds: callee.cmds, i: 0 });
+        vm.stack.push({ cmds: callee.cmds, i: 0, displayDefaults: eventDisplayDefaults(callee, displayDefaults()) });
         return false;
       }
 
@@ -545,13 +662,25 @@
         if (!target) { report('goto 指向不存在的事件："' + cmd.id + '"'); vm.stack.length = 0; return false; }
         if (Array.isArray(target.itemChoices)) { report('goto 不能绕过道具选择："' + cmd.id + '"'); return false; }
         // goto 是尾调用：丢掉当前栈，包括调用自己的那一帧
+        var targetDefaults = eventDisplayDefaults(target, displayDefaults());
         vm.stack.length = 0;
-        vm.stack.push({ cmds: target.cmds, i: 0 });
+        vm.stack.push({ cmds: target.cmds, i: 0, displayDefaults: targetDefaults });
         if (target.once !== false) seen[target.id] = 1;
         return false;
       }
 
       case 'end':
+        vm.stack.length = 0;
+        return false;
+
+      case 'ending':
+        vm.pendingEnding = {
+          id: cmd.id || cmd.ending || '',
+          title: cmd.title,
+          subtitle: cmd.subtitle,
+          epilogue: cmd.epilogue,
+          category: cmd.category
+        };
         vm.stack.length = 0;
         return false;
 
@@ -582,6 +711,37 @@
         return false;
       }
 
+      /* ---------- 任务 / 战斗类 ---------- */
+      /* 主线任务由剧情推进，不经过 NPC 的"接取/交付"选项。
+         状态不对（已接过、目标没齐、任务系统没加载）时什么也不做：
+         任务日志只是进度的记账方式，剧情不能因为记账失败而卡住。 */
+      case 'quest': {
+        var questAction = cmd.action || 'accept';
+        if (!G.Quests || (questAction !== 'accept' && questAction !== 'complete') ||
+            typeof G.Quests[questAction] !== 'function') return false;
+        if (G.Quests[questAction](cmd.id, game) && cmd.silent !== true && game && game.toast) {
+          var questInfo = G.Quests.get ? G.Quests.get(cmd.id) : null;
+          game.toast((questAction === 'accept' ? '新的委托：' : '委托完成：') +
+            (questInfo && questInfo.definition && questInfo.definition.title || cmd.id));
+        }
+        return false;
+      }
+
+      /* 刷出一波带 tag 的敌人。同一 tag 还有活口时不会重复刷，
+         最后一只倒下时 cmd.flag 置 1 —— 用 trigger:'when' 的事件接着往下播。 */
+      case 'spawn':
+        if (game && game.spawnWave) game.spawnWave(cmd);
+        else report('spawn 指令需要游戏的敌人生成接口');
+        return false;
+
+      case 'heal':
+        if (game && game.player && game.player.hp > 0) {
+          var healMax = numOf(game.player.maxHp) || numOf(game.player.hp);
+          game.player.hp = cmd.full ? healMax
+            : Math.max(1, Math.min(healMax, numOf(game.player.hp) + numOf(cmd.amt)));
+        }
+        return false;
+
       case 'log':
         if (window.console && window.console.log) window.console.log('[story]', cmd.text);
         return false;
@@ -598,8 +758,12 @@
   var onChange = null;   // 事件结束时回调（game.js 用来落盘）
   var flagRevision = 0;  // 重复调查后终于满足领取条件，也必须在对白出现时保存奖励。
   var transactionDepth = 0, changePending = false;
+  function refreshPortrait() {
+    if (G.Portrait && G.Portrait.refresh) G.Portrait.refresh();
+  }
   function changed() {
     if (transactionDepth) { changePending = true; return; }
+    refreshPortrait();
     if (onChange) onChange();
   }
   function transaction(fn) {
@@ -607,7 +771,10 @@
     try { return fn(); }
     finally {
       transactionDepth--;
-      if (!transactionDepth && changePending) { changePending = false; if (onChange) onChange(); }
+      if (!transactionDepth) {
+        refreshPortrait();
+        if (changePending) { changePending = false; if (onChange) onChange(); }
+      }
     }
   }
 
@@ -660,12 +827,15 @@
       });
     }
     setPrompt('');
+    hideUI(true);
+    vm.displayNode = null; vm.text = ''; vm.who = ''; vm.shown = 0;
 
     vm.active = true;
     vm.event = ev;
-    vm.stack = [{ cmds: ev.cmds, i: 0 }];
+    vm.stack = [{ cmds: ev.cmds, i: 0, displayDefaults: eventDisplayDefaults(ev) }];
     vm.blocked = null;
     vm.choice = null;
+    vm.pendingEnding = null;
     vm.clickAdvance = false;
     vm.waitLeft = 0;
 
@@ -678,6 +848,7 @@
       interactions[key] = true;
     }
     if (game && game.state === 'playing') game.state = 'story';
+    if (G.QuestUI && G.QuestUI.syncDialogue) G.QuestUI.syncDialogue(game);
 
     var acceptedRevision = flagRevision;
     step(game);
@@ -688,13 +859,22 @@
   }
 
   function finish(game) {
+    var endingSpec = vm.pendingEnding;
+    vm.pendingEnding = null;
     vm.active = false;
     vm.event = null;
     vm.stack.length = 0;
     vm.blocked = null;
     vm.choice = null;
     vm.clickAdvance = false;
-    hideUI();
+    hideUI(!!endingSpec);
+    vm.displayNode = null;
+    if (endingSpec && G.Endings && G.Endings.trigger) {
+      if (game && game.state === 'story') game.state = 'ending';
+      changed();
+      G.Endings.trigger(endingSpec, game);
+      return;
+    }
     if (game && game.state === 'story') game.state = 'playing';
     changed();
   }
@@ -750,10 +930,21 @@
       consumeAdvance();
       var picked = c.options[c.index];
       // The inventory or quest state may have changed after this choice opened.
-      if (!choiceEnabled(picked) || !testCond(picked.cond, flags)) {
+      if (!choiceEnabled(picked) || !choiceVisible(picked)) {
         fillChoices();
-        if (game && game.toast) game.toast(picked.disabledText || '当前条件不满足。');
+        if (game && game.toast) game.toast(choiceLockedHintOf(picked) || '当前条件不满足。');
         return;
+      }
+      if (picked.record || picked.branchId || picked.choiceId || hasClueCond(picked) || c.record) {
+        recordChoice({
+          id: picked.choiceId || picked.branchId || c.branchId || null,
+          eventId: vm.event ? vm.event.id : null,
+          branchId: picked.branchId || c.branchId || null,
+          label: picked.recordLabel || (typeof picked.record === 'string' ? picked.record : '') || picked.label,
+          tag: choiceTagOf(picked, true),
+          tone: choiceToneOf(picked),
+          mapId: currentMapId(game)
+        });
       }
       if (typeof picked.onSelect === 'function') {
         var inputValue = el && el.input ? el.input.value : '';
@@ -864,6 +1055,11 @@
     }
 
     var world = game.world, p = game.player;
+
+    /* when：条件一成立就播，不看位置。"清场之后""拿到某物之后"这类由状态驱动的桥段用它，
+       省得为了接一段剧情去摆一个覆盖全图的 touch 圈。不写 cond 等于进图就播，那是 auto 的活。 */
+    var when = candidates(game, 'when', game.floor);
+    if (when.length) { start(when[0], game); return; }
 
     // touch：走进圆形区域即触发。先于 interact 判定，避免站在两者重叠处时抢按键
     var touch = candidates(game, 'touch', game.floor);
@@ -993,16 +1189,24 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  function currentMapId() {
-    return G.Game && G.Game.world && G.Game.world.mapId ? G.Game.world.mapId : null;
+  function currentMapId(game) {
+    var current = game || G.Game;
+    return current && current.world && current.world.mapId || null;
   }
 
-  function showBox(who, text, portrait) {
-    vm.who = who || '';
-    vm.text = text === undefined || text === null ? '' : String(text);
+  function showBox(cmd, game) {
+    var defaults = displayDefaults();
+    var node = G.PortraitRules ? G.PortraitRules.normalizeNode(cmd, defaults) : Object.assign({}, cmd, {
+      who: cmd.who === undefined ? defaults.name || '' : cmd.who,
+      text: cmd.text === undefined || cmd.text === null ? '' : String(cmd.text),
+      sessionType: cmd.sessionType || defaults.sessionType || 'story'
+    });
+    vm.displayNode = node;
+    vm.who = node.who || '';
+    vm.text = node.text;
     vm.shown = vm.text.length;
-    vm.portrait = portrait === undefined ? null : portrait;
-    vm.portraitDefault = portrait === undefined;
+    vm.portrait = cmd.portrait === undefined ? null : cmd.portrait;
+    vm.portraitDefault = cmd.portrait === undefined;
     vm.inputSpec = null;
 
     var e = ensureDom();
@@ -1015,7 +1219,8 @@
       e.who.textContent = vm.who;
       if (vm.who) e.who.classList.remove('hidden'); else e.who.classList.add('hidden');
     }
-    if (G.Portrait && G.Portrait.showFor) G.Portrait.showFor(vm.who, currentMapId(), portrait);
+    if (G.QuestUI && G.QuestUI.syncDialogue) G.QuestUI.syncDialogue(game);
+    if (G.Portrait && G.Portrait.setNode) G.Portrait.setNode(node, game);
     renderText();
   }
 
@@ -1034,12 +1239,24 @@
     var opts = vm.choice.options;
     var html = '';
     for (var i = 0; i < opts.length; i++) {
-      var enabled = choiceEnabled(opts[i]);
+      var opt = opts[i];
+      var enabled = choiceEnabled(opt);
+      var tag = choiceTagOf(opt, enabled);
+      var tone = choiceToneOf(opt);
+      var lockedHint = choiceLockedHintOf(opt);
+      var labelHtml = escapeHtml(opt.label === undefined ? '选项 ' + (i + 1) : opt.label);
+      if (tag) {
+        labelHtml = '<span class="dlg-choice-head"><span class="dlg-choice-label">' + labelHtml +
+          '</span><span class="dlg-choice-tag">' + escapeHtml(tag) + '</span></span>';
+      }
       html += '<button type="button" data-idx="' + i + '"' +
+        (tone ? ' data-choice-tone="' + escapeHtml(tone) + '"' : '') +
         (enabled ? '' : ' disabled aria-disabled="true"') +
         (i === vm.choice.index ? ' class="active"' : '') + '>' +
-        escapeHtml(opts[i].label === undefined ? '选项 ' + (i + 1) : opts[i].label) +
-        (!enabled && opts[i].disabledText ? ' <small>（' + escapeHtml(opts[i].disabledText) + '）</small>' : '') + '</button>';
+        labelHtml +
+        (!enabled && lockedHint ? ' <small>（' + escapeHtml(lockedHint) + '）</small>' : '') +
+        (enabled && opt.hint ? ' <small class="dlg-choice-note">' + escapeHtml(opt.hint) + '</small>' : '') +
+        '</button>';
     }
     e.choices.innerHTML = html;
     e.choices.classList.remove('hidden');
@@ -1058,14 +1275,15 @@
     e.choices.innerHTML = '';
   }
 
-  function hideUI() {
+  function hideUI(immediate) {
     var e = ensureDom();
     if (e.root) e.root.classList.add('hidden');
     if (e.inputRow) e.inputRow.classList.add('hidden');
     if (e.input && document.activeElement === e.input) e.input.blur();
-    if (G.Portrait && G.Portrait.hide) G.Portrait.hide();
+    if (G.Portrait && G.Portrait.clear) G.Portrait.clear(immediate === true);
     hideChoices();
     setPrompt('');
+    if (G.QuestUI && G.QuestUI.syncDialogue) G.QuestUI.syncDialogue();
   }
 
   function setPrompt(text, target, game) {
@@ -1118,68 +1336,97 @@
      ============================================================ */
   // 指令索引指向下一条尚未执行的命令；恢复对白不重跑奖励、物品消耗或传送。
   function captureRuntime() {
-    var result = { version: 1, pending: pending.slice(), active: vm.active };
+    var result = { version: G.PortraitRules ? 2 : 1, pending: pending.slice(), active: vm.active };
     if (!vm.active) return result;
     result.event = vm.event && vm.event.id;
-    result.stack = vm.stack.map(function (frame) { return { cmds: frame.cmds, i: frame.i }; });
+    result.stack = vm.stack.map(function (frame) { return { cmds: frame.cmds, i: frame.i, displayDefaults: frame.displayDefaults }; });
     result.blocked = vm.blocked && vm.blocked.kind;
     result.waitLeft = vm.waitLeft;
     result.text = vm.text; result.who = vm.who; result.shown = vm.shown; result.portrait = vm.portrait;
     result.portraitDefault = vm.portraitDefault;
+    if (result.version === 2) result.displayNode = vm.displayNode;
     result.boxVisible = !!(el && el.root && !el.root.classList.contains('hidden'));
-    result.choice = vm.choice ? { options: vm.choice.options, index: vm.choice.index } : null;
+    result.choice = vm.choice ? {
+      options: vm.choice.options, index: vm.choice.index,
+      record: !!vm.choice.record, branchId: vm.choice.branchId || null
+    } : null;
     result.input = vm.inputSpec ? Object.assign({}, vm.inputSpec, { value: el && el.input ? el.input.value : '' }) : null;
     return JSON.parse(JSON.stringify(result));
   }
 
   function validRuntime(saved) {
-    function commands(list, depth) {
+    function defaults(value) {
+      return value === undefined || value && typeof value === 'object' && !Array.isArray(value) &&
+        (value.sessionType === undefined || ['npc', 'story'].includes(value.sessionType)) &&
+        (value.npcId === undefined || typeof value.npcId === 'string' && !!value.npcId.trim()) &&
+        (value.name === undefined || typeof value.name === 'string') &&
+        (!G.PortraitRules || G.PortraitRules.normalizePolicy(value.portrait).mode !== 'invalid');
+    }
+    function commands(list, depth, scope) {
       return Array.isArray(list) && list.length <= 20000 && depth <= 32 && list.every(function (cmd) {
         if (!cmd || typeof cmd !== 'object' || typeof cmd.t !== 'string') return false;
-        if (cmd.t === 'if') return commands(cmd.then || [], depth + 1) && commands(cmd.else || [], depth + 1);
-        if (cmd.t === 'choice') return options(cmd.options || [], depth + 1);
+        if (saved.version === 2 && G.PortraitRules && ['say', 'choice'].includes(cmd.t) && !G.PortraitRules.validNode(cmd, scope)) return false;
+        if (cmd.t === 'if') return commands(cmd.then || [], depth + 1, scope) && commands(cmd.else || [], depth + 1, scope);
+        if (cmd.t === 'choice') return options(cmd.options || [], depth + 1, scope);
         if (['dialogue', 'dialogue-node', 'dialogue-select', 'dialogue-end'].includes(cmd.t))
           return !!(G.Dialogue && G.Dialogue.validCommand && G.Dialogue.validCommand(cmd));
-        return ['say', 'wait', 'set', 'add', 'play', 'shake', 'flash', 'call', 'goto', 'end', 'door', 'tp', 'log'].includes(cmd.t);
+        return ['say', 'wait', 'set', 'add', 'play', 'shake', 'flash', 'call', 'goto', 'end', 'ending', 'door', 'tp', 'log',
+          'quest', 'spawn', 'heal'].includes(cmd.t);
       });
     }
-    function options(list, depth) {
+    function options(list, depth, scope) {
       return Array.isArray(list) && list.length <= 256 && list.every(function (option) {
-        return option && typeof option === 'object' && !option.onSelect && commands(option.cmds || [], depth + 1);
+        return option && typeof option === 'object' && !option.onSelect && commands(option.cmds || [], depth + 1, scope);
       });
     }
-    if (!saved || saved.version !== 1 || typeof saved.active !== 'boolean' || !Array.isArray(saved.pending) ||
+    if (!saved || ![1, 2].includes(saved.version) || typeof saved.active !== 'boolean' || !Array.isArray(saved.pending) ||
         saved.pending.length > 2000 || !saved.pending.every(function (id) { return typeof id === 'string'; })) return false;
     if (!saved.active) return true;
+    if (saved.version === 2 && (saved.displayNode !== null && (!G.PortraitRules ||
+        !G.PortraitRules.validNode(saved.displayNode) || !['say', 'choice'].includes(saved.displayNode.t) ||
+        typeof saved.displayNode.dialogueType !== 'string' || saved.displayNode.speakerId === undefined ||
+        typeof saved.displayNode.text !== 'string' || typeof saved.displayNode.who !== 'string' ||
+        !saved.displayNode.portrait || !['auto', 'show', 'hide'].includes(saved.displayNode.portrait.mode)))) return false;
+    if (saved.version === 2 && (saved.boxVisible || ['say', 'choice'].includes(saved.blocked)) && !saved.displayNode) return false;
+    if (saved.version === 2 && ['say', 'choice'].includes(saved.blocked) && saved.displayNode.t !== saved.blocked) return false;
     return typeof saved.event === 'string' && !!byId[saved.event] && Array.isArray(saved.stack) && saved.stack.length <= 256 &&
-      saved.stack.every(function (frame) { return frame && commands(frame.cmds, 0) && Number.isInteger(frame.i) && frame.i >= 0 && frame.i <= frame.cmds.length; }) &&
+      saved.stack.every(function (frame) { return frame && defaults(frame.displayDefaults) && commands(frame.cmds, 0, frame.displayDefaults || eventDisplayDefaults(byId[saved.event])) && Number.isInteger(frame.i) && frame.i >= 0 && frame.i <= frame.cmds.length; }) &&
       [null, 'say', 'choice', 'wait'].includes(saved.blocked) && Number.isFinite(saved.waitLeft) &&
       typeof saved.text === 'string' && typeof saved.who === 'string' && Number.isFinite(saved.shown) &&
       typeof saved.boxVisible === 'boolean' && typeof saved.portraitDefault === 'boolean' && (saved.portrait === null || typeof saved.portrait === 'boolean' ||
         typeof saved.portrait === 'string' || saved.portrait && typeof saved.portrait === 'object') &&
-      (saved.blocked !== 'choice' || saved.choice && options(saved.choice.options, 0) && saved.choice.options.length > 0 &&
+      (saved.blocked !== 'choice' || saved.choice && options(saved.choice.options, 0,
+        (saved.stack[saved.stack.length - 1] || {}).displayDefaults || eventDisplayDefaults(byId[saved.event])) && saved.choice.options.length > 0 &&
         Number.isInteger(saved.choice.index) && saved.choice.index >= 0 && saved.choice.index < saved.choice.options.length) &&
       (saved.input === null || saved.input && typeof saved.input === 'object');
   }
 
   function suspendRuntime() {
     // 菜单清理不发 onChange，避免已写入的对白续播位置被空解释器覆盖。
-    vm.active = false; vm.event = null; vm.stack.length = 0; vm.blocked = null; vm.choice = null;
-    vm.clickAdvance = false; vm.flashA = 0; pending.length = 0; hideUI();
+    vm.active = false; vm.event = null; vm.stack.length = 0; vm.blocked = null; vm.choice = null; vm.pendingEnding = null;
+    vm.clickAdvance = false; vm.flashA = 0; pending.length = 0; hideUI(true); vm.displayNode = null;
     vm.text = ''; vm.who = ''; vm.shown = 0; vm.portrait = null; vm.portraitDefault = true; vm.inputSpec = null; vm.waitLeft = 0;
   }
 
   function restoreRuntime(saved, game) {
     if (!validRuntime(saved)) return false;
+    try { saved = JSON.parse(JSON.stringify(saved)); } catch (e) { return false; }
     suspendRuntime();
     pending = saved.pending.filter(function (id) { return !!byId[id]; });
     if (!saved.active) return true;
     vm.active = true; vm.event = byId[saved.event];
     vm.stack = saved.stack; vm.blocked = saved.blocked ? { kind: saved.blocked } : null; vm.waitLeft = saved.waitLeft;
-    vm.choice = saved.choice ? { options: saved.choice.options, index: saved.choice.index, clicked: false } : null;
+    vm.choice = saved.choice ? {
+      options: saved.choice.options, index: saved.choice.index, clicked: false,
+      record: !!saved.choice.record, branchId: saved.choice.branchId || null
+    } : null;
     game.state = 'story';
     if (saved.boxVisible || saved.blocked === 'say' || saved.blocked === 'choice') {
-      showBox(saved.who, saved.text, saved.portraitDefault ? undefined : saved.portrait);
+      var restoredNode = saved.version === 2 ? saved.displayNode : {
+        t: saved.blocked === 'choice' ? 'choice' : 'say', who: saved.who, text: saved.text,
+        portrait: saved.portraitDefault ? undefined : saved.portrait
+      };
+      showBox(restoredNode, game);
       vm.shown = G.clamp(saved.shown, 0, vm.text.length); renderText();
       if (vm.choice) { fillChoices(); if (saved.input) showInput(saved.input); }
     }
@@ -1194,12 +1441,16 @@
     flags = {};
     seen = {};
     interactions = Object.create(null);
+    choiceLog = [];
     interactionRevision++;
     if (save && save.story && typeof save.story === 'object') {
       if (save.story.flags && typeof save.story.flags === 'object') {
         Object.keys(save.story.flags).forEach(function (key) { flags[key] = normalizeItemQuantity(key, save.story.flags[key]); });
       }
       if (save.story.seen && typeof save.story.seen === 'object') seen = save.story.seen;
+      if (Array.isArray(save.story.choices)) {
+        for (var ci = 0; ci < save.story.choices.length; ci++) recordChoice(save.story.choices[ci]);
+      }
       var savedInteractions = save.story.interactions;
       if (savedInteractions && typeof savedInteractions === 'object' && !Array.isArray(savedInteractions)) {
         Object.keys(savedInteractions).forEach(function (key) { if (savedInteractions[key] === true) interactions[key] = true; });
@@ -1216,12 +1467,14 @@
     }
     if (G.Inventory && G.Inventory.restoreLayout) G.Inventory.restoreLayout(save && save.story && save.story.inventoryLayout, 'story');
     if (G.Quests && G.Quests.loadState) G.Quests.loadState(save && save.story && save.story.quests);
+    refreshPortrait();
     return { flags: flags, seen: seen, interactions: interactions };
   }
 
   function flush(save) {
     if (!save) return false;
     save.story = { flags: flags, seen: seen, interactions: interactions };
+    if (choiceLog.length) save.story.choices = choiceLog.map(function (entry) { return Object.assign({}, entry); });
     if (G.Inventory && G.Inventory.captureLayout) save.story.inventoryLayout = G.Inventory.captureLayout('story');
     if (G.Quests && G.Quests.exportState) save.story.quests = G.Quests.exportState();
     return true;
@@ -1235,12 +1488,14 @@
     flags = {};
     seen = {};
     interactions = Object.create(null);
+    choiceLog = [];
     interactionRevision++;
     pending.length = 0;
     if (G.Inventory && G.Inventory.restoreLayout) G.Inventory.restoreLayout([], 'story');
     if (G.Quests && G.Quests.reset) G.Quests.reset();
     anchorWarned = {};
     if (vm.active) finish(G.Game);
+    hideUI(true); vm.displayNode = null;
     changed();
   }
 
@@ -1292,6 +1547,8 @@
     hasSeen: function (id) { return !!seen[id]; },
     hasInteracted: hasInteracted,
     interactionRevision: function () { return interactionRevision; },
+    choices: function () { return choiceLog.map(function (entry) { return Object.assign({}, entry); }); },
+    recordChoice: recordChoice,
     vars: function () { return flags; },
     progress: progress,
     test: function (cond) { return testCond(cond, flags); },
@@ -1313,11 +1570,15 @@
       return {
         kind: vm.blocked ? vm.blocked.kind : null,
         who: vm.who,
+        dialogueType: vm.displayNode ? vm.displayNode.dialogueType : null,
+        speakerId: vm.displayNode ? vm.displayNode.speakerId : null,
+        sessionType: vm.displayNode ? vm.displayNode.sessionType : vm.event && vm.event.sessionType || 'story',
         text: vm.text,
         shown: vm.shown,
         choiceIndex: vm.choice ? vm.choice.index : -1,
         choiceCount: vm.choice ? vm.choice.options.length : 0,
         labels: vm.choice ? vm.choice.options.map(function (o) { return o.label; }) : [],
+        tags: vm.choice ? vm.choice.options.map(function (o) { return choiceTagOf(o, choiceEnabled(o)); }) : [],
         disabled: vm.choice ? vm.choice.options.map(function (o) { return !choiceEnabled(o); }) : [],
         enabled: vm.choice ? vm.choice.options.map(choiceEnabled) : [],
         prompt: lastPrompt
@@ -1360,6 +1621,8 @@
       ok('! 只作用于紧邻项', testCond('!has_key || zero', f) === false, '等价 (!has_key) || zero');
       ok('字符串相等', testCond("name == 'crow'", f) === true && testCond('name == "raven"', f) === false);
       ok('未定义的 flag 视为 0', testCond('nope == 0', f) === true && testCond('nope', f) === false);
+      ok('未定义的 flag 不等于任何文字', testCond("nope == 'crow'", f) === false && testCond("nope != 'crow'", f) === true &&
+        testCond("hp == '3'", f) === true && testCond("hp == '3只'", f) === false);
       ok('中文标识符', testCond('读过碑文 >= 2', f) === true);
       ok('空条件视为真', testCond('', f) === true && testCond(null, f) === true && testCond(undefined, f) === true);
 

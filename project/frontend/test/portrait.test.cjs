@@ -1,190 +1,199 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../js/portrait.js'), 'utf8');
+const { runtime, speech, thought } = require('./helpers/portrait-runtime.cjs');
 
-function runtime({ reduced = false, headless = false } = {}) {
-  const timers = new Map(), loads = [], elements = {};
-  let clock = 0, serial = 0;
-  for (const id of ['portrait', 'portrait-image', 'portrait-previous', 'dialogue', 'dialogue-scene']) {
-    const classes = new Set(id === 'portrait' ? ['hidden'] : []);
-    const attrs = new Map();
-    elements[id] = {
-      classList: {
-        add: (...names) => names.forEach(name => classes.add(name)),
-        remove: (...names) => names.forEach(name => classes.delete(name)),
-        contains: name => classes.has(name),
-        toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }
-      },
-      getAttribute: name => attrs.has(name) ? attrs.get(name) : null,
-      setAttribute: (name, value) => attrs.set(name, value),
-      removeAttribute: name => attrs.delete(name)
-    };
-  }
-  class Image {
-    constructor() { loads.push(this); this.complete = false; }
-    load() { this.complete = true; this.naturalWidth = 1024; if (this.onload) this.onload(); }
-    fail() { if (this.onerror) this.onerror(); }
-  }
-  const window = {
-    G: {}, Image,
-    matchMedia: () => ({ matches: reduced }),
-    setTimeout(fn, delay) { const id = ++serial; timers.set(id, { fn, at: clock + delay }); return id; },
-    clearTimeout: id => timers.delete(id)
-  };
-  if (!headless) window.document = { getElementById: id => elements[id] };
-  vm.runInNewContext(source, { window });
-  return {
-    P: window.G.Portrait, e: elements, loads,
-    advance(ms) {
-      clock += ms;
-      for (const [id, timer] of timers) {
-        if (timer.at <= clock) { timers.delete(id); timer.fn(); }
-      }
-    }
-  };
+function show(r, cmd = speech()) { r.P.setNode(cmd, r.game); r.loads.at(-1).load(); assert.equal(r.P.visible(), true); }
+function hidden(r) {
+  assert.equal(r.P.visible(), false);
+  assert.equal(r.P.current().id, null);
+  assert.equal(r.e.portrait.classList.contains('show'), false);
+  assert.equal(r.e.portrait.getAttribute('aria-hidden'), 'true');
+  assert.equal(r.e.dialogue.classList.contains('with-portrait'), false);
 }
 
-function visible(r, who = '你', map = 'ch1.hall') {
-  assert.equal(r.P.showFor(who, map), true);
-  r.loads.at(-1).load();
-}
-
-test('legacy mappings preload the local image and reserve a separate dialogue column', () => {
+test('initial loading is not visible and does not reserve a portrait column', () => {
   const r = runtime();
-  assert.equal(r.P.showFor('你', 'ch1.hall'), true);
-  assert.equal(r.e.portrait.classList.contains('loading'), true);
+  assert.equal(r.P.setNode(thought(), r.game), false); hidden(r);
+  assert.equal(r.P.current().status, 'loading');
+  assert.equal(r.P.current().targetId, 'wanderer');
+  assert.equal(r.e['dialogue-scene'].classList.contains('has-portrait'), false);
   assert.match(r.loads[0].src, /cape-swordsman-lantern\.png$/);
   r.loads[0].load();
-  assert.match(r.e['portrait-image'].getAttribute('src'), /cape-swordsman-lantern\.png$/);
-  assert.equal(r.e.portrait.classList.contains('loading'), false);
-  assert.equal(r.e['dialogue-scene'].classList.contains('has-portrait'), true);
+  assert.equal(r.P.current().status, 'shown');
+  assert.equal(r.P.current().state, 'thinking');
+  assert.equal(r.e.portrait.getAttribute('aria-hidden'), 'false');
   assert.equal(r.e.dialogue.classList.contains('with-portrait'), true);
 });
 
-test('same portrait across lines does not load again or replay entrance', () => {
-  const r = runtime(); visible(r);
-  r.e.portrait.classList.remove('entering');
-  r.P.showFor('主角', 'ch1.hall');
+test('the same character and image reuse the image and entrance across lines', () => {
+  const r = runtime(); show(r); r.e.portrait.classList.remove('entering');
+  r.P.setNode(speech({ who: '改名后的主角', t: 'choice' }), r.game);
   assert.equal(r.loads.length, 1);
   assert.equal(r.e.portrait.classList.contains('entering'), false);
+  assert.equal(r.P.current().state, 'listening');
 });
 
-test('hide fades before display:none and releases the column after 190ms', () => {
-  const r = runtime(); visible(r);
-  r.P.hide();
-  assert.equal(r.P.visible(), false);
-  assert.equal(r.e.portrait.getAttribute('aria-hidden'), 'true');
-  assert.equal(r.e.portrait.classList.contains('show'), false);
+test('normal exit clears identity and accessibility immediately, releasing layout after 190 ms', () => {
+  const r = runtime(); show(r); r.P.clear(); hidden(r);
+  assert.equal(r.P.current().status, 'exiting');
+  assert.equal(r.P.current().targetId, null);
   assert.equal(r.e.portrait.classList.contains('hidden'), false);
   assert.equal(r.e['dialogue-scene'].classList.contains('has-portrait'), true);
-  r.advance(100); r.P.hide(); // repeated shutdown must not truncate the fade
+  r.advance(100); r.P.clear(); r.P.refresh();
   assert.equal(r.e.portrait.classList.contains('hidden'), false);
   r.advance(90);
-  assert.equal(r.e.portrait.classList.contains('hidden'), true);
+  assert.equal(r.P.current().status, 'hidden');
   assert.equal(r.e['dialogue-scene'].classList.contains('has-portrait'), false);
 });
 
-test('a new line cancels pending exit instead of being hidden by the old timer', () => {
-  const r = runtime(); visible(r);
-  r.P.hide(); r.advance(80); r.P.showFor('你', 'ch1.hall'); r.advance(300);
+test('a new line cancels an old exit timer', () => {
+  const r = runtime(); show(r); r.P.clear(); r.advance(80);
+  r.P.setNode(speech(), r.game); r.advance(300);
   assert.equal(r.P.visible(), true);
   assert.equal(r.e.portrait.classList.contains('hidden'), false);
-  assert.equal(r.e['dialogue-scene'].classList.contains('has-portrait'), true);
 });
 
-test('narration and choices use subdued states; invalid state falls back safely', () => {
-  const r = runtime(); visible(r, '旁白');
-  assert.equal(r.P.current().state, 'thinking');
-  r.P.showFor('你', 'ch1.hall');
-  assert.equal(r.P.current().state, 'speaking');
-  r.P.setState('listening');
-  assert.equal(r.e.portrait.getAttribute('data-state'), 'listening');
-  r.P.setState('unknown');
-  assert.equal(r.P.current().state, 'speaking');
+test('narration, unknown and unregistered names never fall back to the map or protagonist', () => {
+  const r = runtime({ reduced: true });
+  for (const map of ['ch1.hall', 'ch1.cellar', 'ch1.courtyard', 'ch1.forest']) {
+    r.game.world.mapId = map; r.P.setScene(map);
+    for (const who of ['', '旁白', '石柱', '???', '？？？', '未登记的人物']) { r.P.showFor(who, map); hidden(r); }
+  }
+  assert.equal(r.loads.length, 0);
+  r.P.setNode(thought(), r.game); r.loads.at(-1).load();
+  assert.equal(r.P.visible(), true);
+  r.P.setNode({ t: 'say', dialogueType: 'narration', speakerId: null, portrait: { mode: 'show', targetId: 'wanderer' } }, r.game);
+  assert.equal(r.P.visible(), true); assert.equal(r.P.current().state, 'thinking');
 });
 
-test('expression resources crossfade using two images and preserve old string definitions', () => {
-  const r = runtime(); visible(r);
-  const original = r.e['portrait-image'].getAttribute('src');
-  r.P.define({ sources: { npc: { src: 'npc.png', side: 'right', expressions: { worried: 'npc-worried.png' } } } });
-  r.P.showFor('访客', 'ch1.hall', { id: 'npc', expression: 'worried', state: 'tense' });
-  assert.equal(r.loads.at(-1).src, 'npc-worried.png');
-  assert.equal(r.e['portrait-image'].getAttribute('src'), original);
+test('null, false and id:null have the same hiding meaning', () => {
+  const r = runtime({ reduced: true }); show(r);
+  for (const portrait of [null, false, { id: null }, { mode: 'hide' }]) { r.P.setNode(speech({ portrait }), r.game); hidden(r); }
+  r.P.setNode(speech({ portrait: true }), r.game); assert.equal(r.P.visible(), true);
+});
+
+test('NPC resources are owned by their character; missing and mismatched resources hide', () => {
+  const r = runtime({ reduced: true });
+  r.P.define({ characters: { keeper: { identityPublic: true, visualized: true, portraitId: 'keeper' } } });
+  const cmd = speech({ speakerId: 'keeper', who: '阿衡' });
+  r.P.setNode(cmd, r.game); hidden(r); assert.equal(r.P.current().reason, 'asset_missing');
+  r.P.setNode({ ...cmd, portrait: 'wanderer' }, r.game); hidden(r);
+  assert.equal(r.P.current().reason, 'asset_owner_mismatch');
+  r.P.define({ sources: { keeper: 'keeper.png' } });
+  r.P.setNode(cmd, r.game); r.loads.at(-1).load(); assert.equal(r.P.current().id, 'keeper');
+});
+
+test('a cross-character load hides the previous portrait and never crossfades identities', () => {
+  const r = runtime(); show(r);
+  r.P.define({ sources: { keeper: 'keeper.png' }, characters: { keeper: { identityPublic: true, visualized: true, portraitId: 'keeper' } } });
+  r.P.setNode(speech({ speakerId: 'keeper', who: '阿衡' }), r.game); hidden(r);
+  assert.equal(r.P.current().targetCharacterId, 'keeper');
+  assert.equal(r.P.current().status, 'loading');
+  assert.equal(r.e.portrait.classList.contains('hidden'), true);
   r.loads.at(-1).load();
-  assert.equal(r.e['portrait-previous'].getAttribute('src'), original);
-  assert.equal(r.e['portrait-image'].getAttribute('src'), 'npc-worried.png');
-  assert.equal(r.e.portrait.classList.contains('switching'), true);
-  assert.equal(r.e['dialogue-scene'].classList.contains('portrait-right'), true);
-  assert.equal(r.P.current().expression, 'worried');
-  assert.equal(r.P.current().state, 'tense');
-  r.advance(200);
+  assert.equal(r.P.current().characterId, 'keeper');
   assert.equal(r.e['portrait-previous'].getAttribute('src'), null);
   assert.equal(r.e.portrait.classList.contains('switching'), false);
 });
 
-test('missing expressions fall back to neutral without fabricated image paths', () => {
+test('same-character expression loading may retain the old expression with the new state and side', () => {
   const r = runtime();
-  r.P.showFor('你', 'ch1.hall', { expression: 'nonexistent' });
+  r.P.define({ sources: { wanderer: { src: 'neutral.png', expressions: { worried: 'worried.png' } } } }); show(r);
+  r.P.setNode(speech({ portrait: { expression: 'worried', state: 'tense', side: 'right' } }), r.game);
+  assert.equal(r.P.visible(), true); assert.equal(r.P.current().targetStatus, 'loading');
+  assert.equal(r.e['portrait-image'].getAttribute('src'), 'neutral.png');
+  assert.equal(r.e['dialogue-scene'].classList.contains('portrait-right'), true);
+  assert.equal(r.e.portrait.getAttribute('data-state'), 'tense');
+  r.loads.at(-1).load();
+  assert.equal(r.e['portrait-previous'].getAttribute('src'), 'neutral.png');
+  assert.equal(r.e['portrait-image'].getAttribute('src'), 'worried.png');
+  assert.equal(r.e.portrait.classList.contains('switching'), true);
+  r.advance(200); assert.equal(r.e['portrait-previous'].getAttribute('src'), null);
+});
+
+test('an unregistered expression uses the character neutral asset; a registered failed expression hides', () => {
+  const r = runtime();
+  r.P.setNode(thought({ portrait: { expression: 'nonexistent' } }), r.game);
   assert.match(r.loads[0].src, /cape-swordsman-lantern\.png$/);
-  assert.equal(r.P.current().expression, 'neutral');
+  r.loads[0].load(); assert.equal(r.P.current().expression, 'neutral');
+  r.P.define({ sources: { wanderer: { src: 'neutral.png', expressions: { broken: 'broken.png' } } } });
+  r.P.setNode(thought({ portrait: { expression: 'broken' } }), r.game);
+  r.loads.at(-1).fail(); hidden(r); assert.equal(r.P.current().reason, 'asset_error');
 });
 
-test('late loads and failures cannot revive a hidden or superseded portrait', () => {
+test('hidden, superseded and scene-stale load callbacks cannot revive portraits', () => {
+  const r = runtime(); r.P.setNode(speech(), r.game);
+  const closed = r.loads.at(-1).onload; r.P.clear(true); closed(); hidden(r);
+  r.P.setNode(speech(), r.game);
+  const switched = r.loads.at(-1).onload;
+  r.P.setNode({ t: 'say', dialogueType: 'system', speakerId: null }, r.game); switched(); hidden(r);
+  r.P.setNode(speech(), r.game);
+  const previousScene = r.loads.at(-1).onload;
+  r.game.world.mapId = 'ch1.cellar'; r.P.setScene('ch1.cellar'); previousScene(); hidden(r);
+  r.loads.at(-1).load(); assert.equal(r.P.current().scene, 'ch1.cellar'); assert.equal(r.P.visible(), true);
+});
+
+test('unrevealed identities and voice-only actors hide even with explicit show and refresh when allowed', () => {
+  const r = runtime({ reduced: true });
+  r.P.define({ sources: { keeper: 'keeper.png' }, characters: { keeper: { identityPublic: true,
+    identityWhen: 'revealed', visualized: true, visualWhen: 'onstage', portraitId: 'keeper' } } });
+  r.P.setNode(speech({ speakerId: 'keeper', portrait: { mode: 'show' } }), r.game);
+  assert.equal(r.P.current().reason, 'identity_unrevealed');
+  r.G.Story.setFlag('revealed', 1); assert.equal(r.P.current().reason, 'voice_only');
+  r.G.Story.setFlag('onstage', 1); r.loads.at(-1).load(); assert.equal(r.P.visible(), true);
+  r.G.Story.setFlag('revealed', 0); hidden(r);
+});
+
+test('mobile NPC layout hides at 700 and re-evaluates at 701; ordinary narrow dialogue remains eligible', () => {
+  const r = runtime(); show(r, thought({ sessionType: 'npc' }));
+  r.resize(700); hidden(r); assert.equal(r.P.current().reason, 'layout_blocked');
+  r.resize(701); assert.equal(r.P.visible(), true);
+  r.resize(390); r.P.setNode(thought({ sessionType: 'story' }), r.game); assert.equal(r.P.visible(), true);
+});
+
+test('presentation state changes, transition and dialogue closing revoke the active portrait', () => {
+  const r = runtime(); show(r);
+  r.game.doorTransition = {}; r.P.update(r.game); hidden(r);
+  r.game.doorTransition = null; r.P.update(r.game); assert.equal(r.P.visible(), true);
+  r.game.state = 'menu'; r.P.update(r.game); hidden(r);
+  r.game.state = 'story'; r.P.update(r.game); assert.equal(r.P.visible(), true);
+  r.e.dialogue.classList.add('hidden'); r.P.refresh(); hidden(r);
+  r.e.dialogue.classList.remove('hidden'); r.P.refresh(); assert.equal(r.P.visible(), true);
+  r.setActive(false); r.P.refresh(); hidden(r);
+});
+
+test('scene restrictions and character presence are re-evaluated from a previously hidden node', () => {
   const r = runtime();
-  r.P.showFor('你', 'ch1.hall');
-  const stale = r.loads[0].onload;
-  r.P.hide(); stale();
-  assert.equal(r.e['portrait-image'].getAttribute('src'), null);
-  r.P.define({ sources: { npc: 'npc.png' } });
-  r.P.show('wanderer');
-  const superseded = r.loads.at(-1).onload;
-  r.P.show('npc'); superseded();
-  assert.equal(r.e['portrait-image'].getAttribute('src'), null);
-  r.loads.at(-1).fail();
-  assert.equal(r.P.visible(), false);
+  r.P.define({ sources: { keeper: 'keeper.png' }, characters: { keeper: { identityPublic: true, map: 'ch1.cellar', portraitId: 'keeper' } },
+    scenes: { 'ch1.cellar': { portraitAllowed: false } } });
+  r.P.setNode(speech({ speakerId: 'keeper' }), r.game); assert.equal(r.P.current().reason, 'voice_only');
+  r.game.world.mapId = 'ch1.cellar'; r.P.setScene('ch1.cellar'); assert.equal(r.P.current().reason, 'story_blocked');
+  r.P.define({ scenes: { 'ch1.cellar': null } }); r.loads.at(-1).load(); assert.equal(r.P.current().id, 'keeper');
+  r.P.clear(true); r.game.world.mapId = 'ch1.hall'; r.P.setScene('ch1.hall'); hidden(r);
 });
 
-test('explicit suppression survives map changes and unmapped speakers follow scene defaults', () => {
-  const r = runtime(); visible(r);
-  r.P.showFor('石柱', 'ch1.hall'); r.P.setScene('ch1.cellar');
-  assert.equal(r.P.visible(), false);
-  r.P.define({ sources: { npc: 'npc.png' }, scenes: { other: 'npc' } });
-  r.P.showFor('未映射', 'ch1.hall');
-  r.P.setScene('other');
-  assert.equal(r.P.current().id, 'npc');
-  r.P.showFor('未映射', 'ch1.hall', { side: 'right' });
-  r.P.setScene('other');
-  assert.equal(r.P.current().id, 'npc');
-  assert.equal(r.P.current().side, 'right');
-  r.P.showFor('???', 'other');
-  assert.equal(r.P.visible(), false);
+test('scene presentation overrides still evaluate identity and visual conditions', () => {
+  const r = runtime({ reduced: true });
+  r.P.define({ sources: { keeper: 'keeper.png' }, characters: { keeper: { identityPublic: true, map: 'elsewhere', portraitId: 'keeper' } },
+    scenes: { 'ch1.hall': { characters: { keeper: { visualized: true, identityWhen: 'revealed', visualWhen: 'onstage' } } } } });
+  r.P.setNode(speech({ speakerId: 'keeper' }), r.game); assert.equal(r.P.current().reason, 'identity_unrevealed');
+  r.G.Story.setFlag('revealed', 1); assert.equal(r.P.current().reason, 'voice_only');
+  r.G.Story.setFlag('onstage', 1); r.loads.at(-1).load(); assert.equal(r.P.current().id, 'keeper');
 });
 
-test('explicit per-line null and false suppress portraits without changing global mappings', () => {
-  const r = runtime(); visible(r);
-  assert.equal(r.P.showFor('你', 'ch1.hall', { id: null }), false);
-  assert.equal(r.P.showFor('你', 'ch1.hall', false), false);
-  assert.equal(r.P.showFor('你', 'ch1.hall'), true);
-});
-
-test('reduced motion skips delayed hiding and image crossfade', () => {
-  const r = runtime({ reduced: true }); visible(r);
-  r.P.define({ sources: { npc: 'npc.png' } });
-  r.P.show('npc'); r.loads.at(-1).load();
+test('reduced motion skips exit delays and expression crossfades', () => {
+  const r = runtime({ reduced: true });
+  r.P.define({ sources: { wanderer: { src: 'base.png', expressions: { tense: 'tense.png' } } } }); show(r);
+  r.P.setNode(speech({ portrait: { expression: 'tense' } }), r.game); r.loads.at(-1).load();
   assert.equal(r.e.portrait.classList.contains('switching'), false);
-  r.P.hide();
-  assert.equal(r.e.portrait.classList.contains('hidden'), true);
-  assert.equal(r.e['dialogue-scene'].classList.contains('has-portrait'), false);
+  r.P.clear(); assert.equal(r.P.current().status, 'hidden');
 });
 
-test('headless story environments can call the full API safely', () => {
+test('headless and unavailable image environments fail closed without throwing', () => {
   const r = runtime({ headless: true });
-  assert.equal(r.P.showFor('你', 'ch1.hall'), false);
-  r.P.setState('thinking'); r.P.setScene('ch1.cellar'); r.P.hide();
-  r.P.define({ speakers: { '访客': null } });
+  assert.equal(r.P.setNode(thought(), r.game), false); r.P.setState('thinking'); r.P.setScene('ch1.cellar'); r.P.clear(true);
   assert.equal(r.P.visible(), false);
+  const unavailable = runtime({ image: false }); unavailable.P.setNode(thought(), unavailable.game);
+  hidden(unavailable); assert.equal(unavailable.P.current().reason, 'asset_error');
 });

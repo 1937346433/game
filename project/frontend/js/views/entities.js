@@ -30,7 +30,37 @@
     P.tri(-nx,-ny,-nz,224,216,190,b.tipX,b.tipY,b.tipZ,a.tipX,a.tipY,a.tipZ,x0,y0,z0,.23,4);
   }
 
-  function capeTriangle(mesh, a, b, c, tone) {
+  /* ---------------- 角色光照参数（只作用于玩家与披风） ----------------
+     主光：世界空间的左前上方，方位比场景补光更偏侧（约 57°）、仰角约 43°，
+     强度是场景方向光的 1.6 倍，并乘上烘焙的自阴影 —— 帽檐、肩甲、披肩和身体
+     自己挡住的面收不到这束光。环境光 = 遮蔽 × 天空/地面半球 × 轮廓光：
+       遮蔽    烘焙的环境光可见度，最暗压到 30%（帽檐下、腋下、下摆里、鞋底）；
+       半球    朝上的面 1.22、竖直面 1.00、朝下的面 0.78 —— 天光自上而下；
+       轮廓光  法线越垂直于视线越亮（最多 +80%），深色衣料在暗处也能从地面上分出轮廓。
+     场景里的火把等点光源仍由 lights.js 逐面计算，同样查这张方向遮蔽表。 */
+  var KEY = (function () {
+    var x = -.62, y = .40, z = .68, l = Math.sqrt(x * x + y * y + z * z);
+    return [x / l, y / l, z / l];
+  })();
+  var KEY_GAIN = 1.6, AO_FLOOR = .30, SKY_BASE = 1, SKY_SPAN = .22, RIM = .8;
+  var keyHalf = [0, 0, 1], view = [0, 0, 1], keyLookup = new Float64Array(8), keyPitch = NaN;
+  function prepareKey() {
+    // 相机只平移不旋转，视线方向由俯角唯一确定；半程向量随之固定。
+    var pitch = P.PITCH === undefined ? .78 : P.PITCH;
+    if (pitch === keyPitch) return;
+    keyPitch = pitch; view[1] = Math.cos(pitch); view[2] = Math.sin(pitch);
+    var hx = KEY[0], hy = KEY[1] + view[1], hz = KEY[2] + view[2], l = Math.sqrt(hx * hx + hy * hy + hz * hz);
+    keyHalf[0] = hx / l; keyHalf[1] = hy / l; keyHalf[2] = hz / l;
+  }
+  // 环境光系数里与朝向有关的两项：半球项和轮廓光。
+  function skylight(ny, nz) {
+    var grazing = 1 - (ny * view[1] + nz * view[2]);
+    if (grazing > 1) grazing = 1;
+    return (SKY_BASE + SKY_SPAN * nz) * (1 + RIM * grazing * grazing);
+  }
+
+  // 披风与披肩同色：正面绯红，朝向身体的里子更暗；越靠近肩背受到的遮蔽越重。
+  function capeTriangle(mesh, a, b, c, tone, shade) {
     a *= 3; b *= 3; c *= 3;
     var ux = mesh[b] - mesh[a], uy = mesh[b + 1] - mesh[a + 1], uz = mesh[b + 2] - mesh[a + 2];
     var vx = mesh[c] - mesh[a], vy = mesh[c + 1] - mesh[a + 1], vz = mesh[c + 2] - mesh[a + 2];
@@ -38,53 +68,87 @@
     var length = Math.sqrt(nx * nx + ny * ny + nz * nz);
     if (length < .00001) return;
     nx /= length; ny /= length; nz /= length;
+    var key = (nx * KEY[0] + ny * KEY[1] + nz * KEY[2]) * KEY_GAIN;
     // 不透明哑光布面：由真实折面法线受光，反面较暗；不使用发光或透明叠层。
-    P.tri(nx, ny, nz, 177 * tone, 103 * tone, 82 * tone,
+    if (P.surface) P.surface(shade * skylight(ny, nz), key > 0 ? key : 0, 0, 0, 1);
+    P.tri(nx, ny, nz, 186 * tone, 56 * tone, 54 * tone,
       mesh[a], mesh[a + 1], mesh[a + 2], mesh[b], mesh[b + 1], mesh[b + 2],
       mesh[c], mesh[c + 1], mesh[c + 2]);
-    P.tri(-nx, -ny, -nz, 140 * tone, 79 * tone, 65 * tone,
+    if (P.surface) P.surface(shade * .55 * skylight(-ny, -nz), key < 0 ? -key : 0, 0, 0, 1);
+    P.tri(-nx, -ny, -nz, 124 * tone, 36 * tone, 40 * tone,
       mesh[c], mesh[c + 1], mesh[c + 2], mesh[b], mesh[b + 1], mesh[b + 2],
       mesh[a], mesh[a + 1], mesh[a + 2]);
   }
   function drawCape(p, yaw, z, bob) {
     var mesh = G.Cape && G.Cape.mesh(p);
     if (!mesh || !P.tri) {
-      P.localBox(p.x, p.y, yaw, -8, 0, z + 9 + bob, 5, 17, 15, 177, 103, 82, 1.02);
+      P.localBox(p.x, p.y, yaw, -4.6, 0, z + 11 + bob, 2.4, 15, 19, 186, 56, 54, 1.02);
       return;
     }
     // 20 个共享顶点、24 个三角形；双面提交后由现有背面剔除和深度缓冲处理。
     for (var row = 0; row < 4; row++) {
       for (var col = 0; col < 3; col++) {
         var a = row * 4 + col, b = a + 1, c = a + 4, d = c + 1;
-        var tone = (col === 1 ? .94 : 1) * (row === 3 ? .91 : 1);
-        capeTriangle(mesh, a, b, c, tone); capeTriangle(mesh, b, d, c, tone);
+        var tone = (col === 1 ? .94 : 1) * (row === 3 ? .91 : 1), shade = .72 + .07 * row;
+        capeTriangle(mesh, a, b, c, tone, shade); capeTriangle(mesh, b, d, c, tone, shade);
       }
     }
+    if (P.surface) P.surface();
   }
 
-  // 灰蓝衣料和暖灰护甲之外，棕发、朱红领巾与布袖口帮助辨认小尺寸角色。
-  var playerPalette = new Float64Array([190, 201, 189, 98, 123, 131, 70, 86, 91, 224, 193, 158,
-    103, 78, 53, 219, 226, 213, 200, 171, 111, 34, 42, 43,
-    82, 57, 39, 177, 103, 82, 111, 130, 127, 190, 184, 158, 173, 135, 101,
-    239, 240, 221, 125, 87, 52]);
+  /* 材质表：r, g, b, 高光强度, 高光指数。固有色取自立绘各部位的受光中间调
+     （藏青外衣、冷钢甲、绯红披肩、黄铜扣件、深棕皮具、炭灰长裤）；只有金属、
+     玻璃和上过油的皮革带高光，布料、皮肤、头发是纯漫反射。编号见 player-rig.js。 */
+  var MATERIALS = [
+    150, 157, 176, .50, 16,    84, 100, 136, 0, 1,      48, 58, 82, 0, 1,
+    228, 172, 142, 0, 1,       122, 82, 62, .10, 6,     198, 208, 220, .85, 28,
+    204, 160, 98, .65, 20,     38, 42, 56, 0, 1,        104, 66, 50, 0, 1,
+    186, 56, 54, 0, 1,         112, 120, 140, .45, 14,  214, 194, 180, 0, 1,
+    176, 122, 100, 0, 1,       234, 240, 246, .90, 36,  140, 94, 70, 0, 1,
+    68, 80, 108, 0, 1,         42, 42, 54, .08, 8,      52, 78, 102, 0, 1,
+    72, 66, 72, 0, 1,          90, 66, 56, .12, 7,      50, 38, 34, 0, 1,
+    98, 76, 70, .10, 6,        122, 132, 154, .30, 12,  94, 70, 60, .08, 6,
+    176, 128, 62, .50, 24,     96, 70, 44, .30, 12,     58, 42, 36, 0, 1
+  ];
+  var MATERIAL_COUNT = MATERIALS.length / 5;
+  // 受击泛红、无敌闪烁各有一张整体换色的调色板，绘制时只换指针，不改玩法状态。
+  var paletteNormal = new Float64Array(MATERIAL_COUNT * 3), paletteHurt = new Float64Array(MATERIAL_COUNT * 3);
+  var paletteBlink = new Float64Array(MATERIAL_COUNT * 3), flash = [255, 150, 138];
+  for (var mi = 0; mi < MATERIAL_COUNT; mi++) for (var ch = 0; ch < 3; ch++) {
+    var base = MATERIALS[mi * 5 + ch];
+    paletteNormal[mi * 3 + ch] = base;
+    paletteHurt[mi * 3 + ch] = base * .45 + flash[ch] * .55;
+    paletteBlink[mi * 3 + ch] = base * .68;
+  }
   function drawPlayer(p, time) {
     var rig = G.PlayerRig && G.PlayerRig.sample(p);
     if (!rig || !P.tri) { drawLegacyPlayer(p, time); return; }
     var hurt = p.hurtFlash > 0, blink = p.invuln > 0 && Math.floor(time * 22) % 2 === 0;
-    playerPalette[0] = blink ? 139 : hurt ? 250 : 190;
-    playerPalette[1] = blink ? 155 : hurt ? 168 : 201;
-    playerPalette[2] = blink ? 149 : hurt ? 156 : 189;
-    playerPalette[3] = blink ? 74 : hurt ? 178 : 98;
-    playerPalette[4] = blink ? 97 : hurt ? 92 : 123;
-    playerPalette[5] = blink ? 106 : hurt ? 88 : 131;
-    playerPalette[6] = playerPalette[3] * .7; playerPalette[7] = playerPalette[4] * .7; playerPalette[8] = playerPalette[5] * .7;
-    playerPalette[9] = blink ? 167 : hurt ? 252 : 224;
-    playerPalette[10] = blink ? 146 : hurt ? 190 : 193;
-    playerPalette[11] = blink ? 122 : hurt ? 178 : 158;
+    var palette = blink ? paletteBlink : hurt ? paletteHurt : paletteNormal;
     var z = p.z || 0, yaw = Math.round(Math.atan2(p.dirY, p.dirX) / (Math.PI / 4)) * Math.PI / 4;
-    P.shadowDisc(p.x, p.y, p.r * 1.15 * (1 + z * .006), .38 / (1 + z * .04));
+    var m = rig.matrices, lift = 1 + z * .006, fade = 1 / (1 + z * .04);
+    /* 地面阴影分层，取最深值合成：
+       长影  附近最强的固定灯具把身体投成有方向的软影（没有灯具照到时、性能档下不出现）；
+       半影与本影  与碰撞半径同宽的浅色外圈，套一个半径约六成的深色内核；
+       落脚  两只脚各自的接触影，脚抬起时随高度淡出。 */
+    if (P.castShadow && (!P.qualityLevel || P.qualityLevel() > 0)) P.castShadow(p.x, p.y, 6, 18, .30 * fade, p);
+    P.shadowDisc(p.x, p.y, p.r * lift, .26 * fade);
+    P.shadowDisc(p.x, p.y, p.r * .62 * lift, .46 * fade);
+    for (var foot = 16; foot <= 19; foot += 3) {
+      var fk = foot * 12, contact = .42 * (1 - (m[fk + 11] - 2.5) / 5);
+      if (contact > .02) P.shadowDisc(m[fk + 3] + m[fk], m[fk + 7] + m[fk + 4], 3.2, contact > .42 ? .42 : contact);
+    }
+    var mesh = rig.positions, ids = rig.indices, surface = P.surface;
+    var occlusion = rig.occlusion, ambient = rig.ambient, stride = rig.occlusionStride || 0;
+    var rootYaw = rig.rootYaw === undefined ? yaw : rig.rootYaw, cosYaw = Math.cos(rootYaw), sinYaw = Math.sin(rootYaw);
+    var shadowed = !!(surface && occlusion && stride && G.Lights && G.Lights.occlusionWeights);
+    if (surface) prepareKey();
+    // 模型原点取腰线：视线方向和每盏灯在遮蔽表里的位置按它算一次，整个模型共用。
+    if (P.surfaceBegin) P.surfaceBegin(p.x, p.y, z + 22, shadowed ? occlusion : null, cosYaw, sinYaw);
     drawCape(p, yaw, z, 0);
-    var mesh = rig.positions, ids = rig.indices;
+    var kw = keyLookup;
+    // 主光方向转进模型空间后，在遮蔽表里的四个采样位置和权重整帧不变。
+    if (shadowed) G.Lights.occlusionWeights(KEY[0] * cosYaw + KEY[1] * sinYaw, -KEY[0] * sinYaw + KEY[1] * cosYaw, KEY[2], kw);
     for (var i = 0; i < ids.length; i += 3) {
       var triangle = i / 3;
       if (!rig.weaponVisible && triangle >= rig.weaponTriangleStart && triangle < rig.weaponTriangleEnd) continue;
@@ -94,10 +158,27 @@
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       var length = Math.sqrt(nx * nx + ny * ny + nz * nz);
       if (length < .00001) continue;
+      nx /= length; ny /= length; nz /= length;
       var material = rig.materials[i / 3] * 3;
-      P.tri(nx / length, ny / length, nz / length, playerPalette[material], playerPalette[material + 1], playerPalette[material + 2],
+      if (surface) {
+        var look = material / 3 * 5, at = triangle * stride, gloss = MATERIALS[look + 3], shine = 0;
+        var facing = nx * KEY[0] + ny * KEY[1] + nz * KEY[2], key = 0;
+        if (facing > 0) {
+          var lit = KEY_GAIN;
+          if (shadowed) lit *= occlusion[at + kw[0]] * kw[4] + occlusion[at + kw[1]] * kw[5] + occlusion[at + kw[2]] * kw[6] + occlusion[at + kw[3]] * kw[7];
+          key = facing * lit;
+          // 主光高光与漫反射共用同一份自阴影：被挡住的甲片不会凭空发亮。
+          var half = nx * keyHalf[0] + ny * keyHalf[1] + nz * keyHalf[2];
+          if (gloss > 0 && half > 0) shine = Math.pow(half, MATERIALS[look + 4]) * gloss * lit;
+        }
+        surface((AO_FLOOR + (1 - AO_FLOOR) * (ambient ? ambient[triangle] : 1)) * skylight(ny, nz),
+          key, shine, gloss, MATERIALS[look + 4], shadowed ? at : -1);
+      }
+      P.tri(nx, ny, nz, palette[material], palette[material + 1], palette[material + 2],
         mesh[a], mesh[a + 1], mesh[a + 2], mesh[b], mesh[b + 1], mesh[b + 2], mesh[c], mesh[c + 1], mesh[c + 2]);
     }
+    if (surface) surface();
+    if (P.surfaceEnd) P.surfaceEnd();
     drawSwordTrail(p);
   }
   function drawLegacyPlayer(p, time) {

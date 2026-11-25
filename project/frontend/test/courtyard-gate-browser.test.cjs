@@ -56,13 +56,23 @@ async function main() {
   }
   async function finishTravel(map) {
     const phases = new Set();
+    const source = await evaluate('({map:G.Game.world.mapId,x:G.Game.player.x,y:G.Game.player.y,opening:!!(G.Game.doorTransition.animateDoor&&G.Game.doorTransition.sourceDoor)})');
     for (let i = 0; i < 30; i++) {
-      const phase = await evaluate('G.Game.doorTransition?.phase'); if (!phase) break;
-      phases.add(phase); await evaluate('G.Game.update(.05);G.Input.endFrame();G.Game.render(0);');
+      const state = await evaluate('G.Game.doorTransition&&({phase:G.Game.doorTransition.phase,alpha:G.Game.doorTransition.alpha,progress:G.Game.doorTransition.doorProgress,map:G.Game.world.mapId,x:G.Game.player.x,y:G.Game.player.y})');
+      if (!state) break;
+      phases.add(state.phase);
+      if (state.phase !== 'in') {
+        assert.equal(state.map, source.map);
+        assert.deepEqual([state.x, state.y], [source.x, source.y], 'player stays in front of the source door until loading');
+      }
+      if (state.phase === 'opening') assert.equal(state.alpha, 0, 'opening remains visible before fading');
+      if (source.opening && ['out', 'load'].includes(state.phase)) assert.equal(state.progress, 1, 'entry waits for the fully open door');
+      if (state.phase === 'load') assert.equal(state.alpha, 1);
+      await evaluate('G.Game.update(.05);G.Input.endFrame();G.Game.render(0);');
     }
     assert.equal(await evaluate('G.Game.doorTransition'), null);
     assert.equal(await evaluate('G.Game.world.mapId'), map);
-    assert.ok(phases.has('load') && phases.has('in'));
+    assert.deepEqual([...phases], source.opening ? ['opening', 'out', 'load', 'in'] : ['out', 'load', 'in']);
   }
   try {
     const portFile = path.join(profile, 'DevToolsActivePort'); let port;
@@ -100,9 +110,9 @@ async function main() {
       await shot('courtyard-closed-' + quality);
     }
     await evaluate('G.Render3D.setQuality("fine");gatePlace("森林来向",0,22);');
-    // Inspect the animated model without the transition blackout obscuring the hinges.
-    for (const [name, alpha] of [['half-open', .5], ['open', 1]]) {
-      await evaluate(`G.Game.doorTransition={phase:'out',alpha:${alpha},animateDoor:true,sourceDoor:G.Game.world.props.find(p=>p.doorStyle==='iron-double')};G.Render3D.render(G.Game,0);`);
+    // The opening stage has its own leaf progress and no transition blackout.
+    for (const [name, progress] of [['half-open', .5], ['open', 1]]) {
+      await evaluate(`G.Game.doorTransition={phase:'opening',alpha:0,doorProgress:${progress},animateDoor:true,sourceDoor:G.Game.world.props.find(p=>p.doorStyle==='iron-double')};G.Render3D.render(G.Game,0);`);
       await shot('courtyard-' + name);
     }
     await evaluate('G.Game.doorTransition=null;G.Game.render(0);');
@@ -131,7 +141,7 @@ async function main() {
     assert.equal(await evaluate('G.Game.world.props.find(p=>p.kind==="barrel").broken'), true);
     assert.equal(await evaluate('G.Game.world.props.find(p=>p.label==="庭院灯").lit'), true);
     assert.equal(await evaluate('G.Game.player.dirY'), 1);
-    pass('E travels both ways with matching iron gates, safe arrivals and preserved courtyard progress');
+    pass('E waits for the complete opening before travel in both directions, with safe arrivals and preserved courtyard progress');
 
     await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await evaluate(`gatePlace('森林来向');`); await interact();
@@ -144,7 +154,9 @@ async function main() {
     await evaluate(`gatePlace('森林来向',0,22);G.Game.persist();G.Game.toMenu();`);
     assert.equal(await evaluate('G.Game.continueSession("story",false)'), true);
     assert.equal(await evaluate('G.Game.world.props.at(-1).doorStyle'), 'iron-double');
-    await command('Page.reload', { ignoreCache: true }); await wait('window.G&&G.Game&&G.Game.canvas&&G.Game.save');
+    await evaluate('window.gateReloadPending=true;');
+    await command('Page.reload', { ignoreCache: true });
+    await wait('!window.gateReloadPending&&window.G&&G.Game&&G.Game.canvas&&G.Game.save');
     assert.equal(await evaluate('G.Game.continueSession("story",false)'), true);
     assert.equal(await evaluate('G.Game.world.mapId'), 'ch1.courtyard');
     assert.equal(await evaluate('G.Game.world.props.at(-1).tw'), 3);

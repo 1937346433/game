@@ -1,6 +1,7 @@
 /* ============================================================
    cape.js —— 仅服务外观的轻量布料，不反作用于玩家/世界碰撞。
    4 列 × 5 行 Verlet 质点；肩线固定，结构/剪切/弯曲距离约束。
+   静止形状按立绘：肩线宽 11.2、垂到小腿中段（长 19），下摆展开到 18.4 宽。
    固定 120 Hz、4 次约束迭代；最多补 6 个子步，渲染只插值。
    ============================================================ */
 (function (window) {
@@ -11,6 +12,11 @@
   var COLS = 4, ROWS = 5, COUNT = COLS * ROWS;
   var STEP = 1 / 120, MAX_STEPS = 6, ITERATIONS = 4;
   var GRAVITY = 900, DAMPING = Math.exp(-1.35 * STEP);
+  // 肩线到后背的距离、肩线半宽、垂长，以及下摆相对肩线的后移和加宽。
+  var BACK = 3.7, HALF_WIDTH = 5.6, LENGTH = 19, SWEEP = 2.4, FLARE = 3.6;
+  // 背部保护面：披风不会穿进躯干、下摆外衣和靴筒（它们最靠后的面在 x = -3.5）。
+  // 肩线必须落在保护面之后（BACK > -GUARD_X），长度约束把质点拉回肩线时才不会越过它。
+  var GUARD_X = -3.6, GUARD_HALF = 6.4, GUARD_DEPTH = -19.5;
   var TILT = 55 * Math.PI / 180, SIN_TILT = Math.sin(TILT), COS_TILT = Math.cos(TILT);
   var rest = new Float64Array(COUNT * 3), lengths = new Float64Array(COUNT);
   var links = [], fallback = new Float64Array(COUNT * 3), renderPose = new Float64Array(7);
@@ -33,12 +39,12 @@
   for (var row = 0; row < ROWS; row++) {
     for (var col = 0; col < COLS; col++) {
       var i = row * COLS + col, k = i * 3, t = row / (ROWS - 1);
-      rest[k] = -7.8 - 2.1 * t + (col % 2 ? .45 : -.45) * t;
-      rest[k + 1] = (col / (COLS - 1) * 2 - 1) * (8.5 + 2.5 * t);
+      rest[k] = -BACK - SWEEP * t + (col % 2 ? .45 : -.45) * t;
+      rest[k + 1] = (col / (COLS - 1) * 2 - 1) * (HALF_WIDTH + FLARE * t);
       // 网格顶边与 chest 子级 cape 骨骼原点对齐；capePose 使用该骨骼的完整世界变换。
-      rest[k + 2] = -17.5 * t;
+      rest[k + 2] = -LENGTH * t;
       var root = col * 3, dx = rest[k] - rest[root], dy = rest[k + 1] - rest[root + 1];
-      lengths[i] = Math.sqrt(dx * dx + dy * dy + 17.5 * 17.5 * t * t);
+      lengths[i] = Math.sqrt(dx * dx + dy * dy + LENGTH * LENGTH * t * t);
     }
   }
   for (row = 0; row < ROWS; row++) {
@@ -65,7 +71,7 @@
     if (rig) { out.set(rig); return isFinite(out[0] + out[1] + out[2] + out[3] + out[4] + out[5] + out[6]); }
     var moving = p.grounded !== false && p.vx * p.vx + p.vy * p.vy > 1;
     var bob = moving ? Math.abs(Math.sin(p.walkPhase || 0)) * 1.2 : 0;
-    out[0] = p.x; out[1] = p.y; out[2] = (p.z || 0) + 24 + bob;
+    out[0] = p.x; out[1] = p.y; out[2] = (p.z || 0) + 29.8 + bob;
     out[3] = Math.round(Math.atan2(p.dirY, p.dirX) / (Math.PI / 4)) * (Math.PI / 4);
     out[4] = out[5] = 0; out[6] = p.z || 0;
     return isFinite(out[0] + out[1] + out[2] + out[3] + out[4] + out[5] + out[6]);
@@ -106,7 +112,7 @@
       var ly = b[1] * dx + b[4] * dy + b[7] * dz;
       var lz = b[2] * dx + b[5] * dy + b[8] * dz;
       // 背部保护面只约束披风，不推开角色；下摆可在腿后自由回摆。
-      if (lz > -16 && Math.abs(ly) < 10.3 && lx > -7.6) lx = -7.6;
+      if (lz > GUARD_DEPTH && Math.abs(ly) < GUARD_HALF && lx > GUARD_X) lx = GUARD_X;
       var rx = lx - rest[root], ry = ly - rest[root + 1], rz = lz - rest[root + 2];
       var radial = Math.sqrt(rx * rx + ry * ry), maxRadial = length * SIN_TILT;
       if (radial > maxRadial) { rx *= maxRadial / radial; ry *= maxRadial / radial; }
@@ -117,8 +123,8 @@
       }
       lx = rest[root] + rx; ly = rest[root + 1] + ry; lz = rest[root + 2] + rz;
       // 径向投影会轻微改变 ly；再检查一次，避免刚好进入躯干侧面。
-      if (lz > -16 && Math.abs(ly) < 10.3 && lx > -7.6) {
-        lx = -7.6; rx = lx - rest[root]; ry = ly - rest[root + 1]; rz = lz - rest[root + 2];
+      if (lz > GUARD_DEPTH && Math.abs(ly) < GUARD_HALF && lx > GUARD_X) {
+        lx = GUARD_X; rx = lx - rest[root]; ry = ly - rest[root + 1]; rz = lz - rest[root + 2];
         distance = Math.sqrt(rx * rx + ry * ry + rz * rz);
         if (distance > length * 1.025) {
           scale = length * 1.025 / distance; rx *= scale; ry *= scale; rz *= scale;
@@ -217,7 +223,8 @@
     },
     reset: function () { state = null; },
     stats: function () {
-      return { nodes: COUNT, pinned: COLS, constraints: links.length, stepHz: 120,
+      return { back: BACK, halfWidth: HALF_WIDTH, length: LENGTH, sweep: SWEEP, flare: FLARE,
+        guard: { x: GUARD_X, halfWidth: GUARD_HALF, depth: GUARD_DEPTH }, nodes: COUNT, pinned: COLS, constraints: links.length, stepHz: 120,
         iterations: ITERATIONS, maxSubsteps: MAX_STEPS, substeps: state ? state.steps : 0,
         maxTiltDegrees: 55, maxHemOffset: Math.max.apply(null, lengths) * SIN_TILT,
         triangles: (COLS - 1) * (ROWS - 1) * 2, maxTriangleSubmissions: 48 };

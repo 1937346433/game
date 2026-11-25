@@ -68,8 +68,8 @@ async function main() {
     await command('Page.addScriptToEvaluateOnNewDocument', { source: 'window.requestAnimationFrame=()=>0;' });
     await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await load();
-    assert.equal(await evaluate('G.Quests.list().length'), 3, await evaluate('G.Quests.lastError()'));
-    assert.equal(await evaluate('G.Dialogue.list().length'), 2, await evaluate('G.Dialogue.lastError()'));
+    assert.equal(await evaluate('G.Quests.list().length'), 10, await evaluate('G.Quests.lastError()'));
+    assert.equal(await evaluate('G.Dialogue.list().length'), 6, await evaluate('G.Dialogue.lastError()'));
     await evaluate(`G.Game.startStory('ch1.hall');G.Game.update(0);G.Story.update(G.Game,2);G.Story.stop(G.Game);G.Game.player.invuln=9999;`);
     await visit('keeper');
     assert.equal(await evaluate(`document.querySelectorAll('#dlg-choices button:disabled').length`), 4);

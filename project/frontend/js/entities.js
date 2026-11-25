@@ -347,6 +347,12 @@
       g.pickups.push({ type: 'heart', x: e.x, y: e.y, bob: Math.random() * 6.28, life: 20 });
     }
     if (G.Quests) G.Quests.notify('kill', e.type, 1, g);
+    /* 剧情刷出的一波敌人（Game.spawnWave）共用一个 tag。最后一只倒下时把这一波的旗子立起来，
+       剧情那边用 trigger:'when' 接着往下播。旗子名记在敌人自己身上，所以读档续玩后照样作数。 */
+    if (e.tag && e.clearFlag && G.Story && G.Story.setFlag &&
+        !g.enemies.some(function (other) { return other !== e && other.alive && other.tag === e.tag; })) {
+      G.Story.setFlag(e.clearFlag, 1);
+    }
   }
 
   /* ============================================================
