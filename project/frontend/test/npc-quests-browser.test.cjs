@@ -48,6 +48,13 @@ async function main() {
   }
   async function load() { await command('Page.navigate', { url }); await wait('window.G&&G.Game&&G.Game.save&&G.QuestUI'); await delay(40); }
   const status = id => evaluate(`G.Quests.status(${JSON.stringify(id)})`);
+  const labels = () => evaluate('G.Story.ui().labels');
+  async function compactMenu() {
+    const visible = await labels();
+    assert.ok(visible.includes('我能做什么？') && visible.includes('聊聊这座宅子'));
+    assert.ok(visible.length <= 4 && !visible.some(label => /接取|交付|报告：/.test(label)), visible.join(' | '));
+    assert.equal(await evaluate('document.querySelectorAll("#dlg-choices button").length'), visible.length, 'old submenu buttons removed');
+  }
   async function shot(name) {
     if (!process.argv.includes('--screenshots')) return;
     await delay(60); await evaluate('G.Game.render(1/60)');
@@ -72,12 +79,23 @@ async function main() {
     assert.equal(await evaluate('G.Dialogue.list().length'), 6, await evaluate('G.Dialogue.lastError()'));
     await evaluate(`G.Game.startStory('ch1.hall');G.Game.update(0);G.Story.update(G.Game,2);G.Story.stop(G.Game);G.Game.player.invuln=9999;`);
     await visit('keeper');
-    assert.equal(await evaluate(`document.querySelectorAll('#dlg-choices button:disabled').length`), 4);
+    assert.equal(await evaluate(`document.querySelectorAll('#dlg-choices button:disabled').length`), 0);
+    await compactMenu();
     await shot('dialogue');
-    await choose('我能做些什么？');
+    await choose('我能做什么？');
+    assert.deepEqual(await labels(), ['接取「留一簇火」', '接取「廊下的异响」', '返回主菜单', '我这就去。']);
+    await shot('dialogue-tasks');
+    await choose('返回主菜单'); await compactMenu(); await shot('dialogue-return');
+    await choose('聊聊这座宅子');
+    assert.equal(await evaluate(`document.querySelectorAll('#dlg-choices button:disabled').length`), 1, 'locked secret is inside the topic list');
+    await choose('返回主菜单'); await compactMenu();
+    await choose('我能做什么？');
     await press('Enter'); // keyboard selection accepts the first available quest
     assert.equal(await status('keeper.embers'), 'active');
-    await choose('还有别的委托吗？'); await choose('接取「廊下的异响」'); await endTalk();
+    await choose('返回主菜单'); await compactMenu(); await choose('我能做什么？');
+    assert.deepEqual(await labels(), ['接取「廊下的异响」', '返回主菜单', '我这就去。']);
+    await choose('返回主菜单'); await choose('我能做什么？');
+    await choose('接取「廊下的异响」'); await endTalk();
     assert.equal(await status('keeper.patrol'), 'active');
     console.log('PASS real NPC proximity/E, locked branches, keyboard and mouse acceptance');
 
@@ -89,7 +107,7 @@ async function main() {
     await press('Escape'); assert.equal(await evaluate('G.Game.state'), 'quests');
     await evaluate(`document.querySelector('#quest-abandon').click();document.querySelector('#quest-abandon-confirm').click()`);
     assert.equal(await status('keeper.embers'), 'abandoned');
-    await press('Escape'); await visit('keeper'); await choose('我能做些什么？'); await choose('接取「留一簇火」'); await endTalk();
+    await press('Escape'); await visit('keeper'); await compactMenu(); await choose('我能做什么？'); await choose('接取「留一簇火」'); await endTalk();
     console.log('PASS journal freezes world, escape cancels confirmation, abandon and reaccept');
 
     // Use the shipped supply interaction and the combat damage pipeline.
@@ -99,6 +117,12 @@ async function main() {
     await evaluate(`(()=>{const e=G.Game.enemies.find(e=>e.alive);if(!e)throw Error('missing enemy');G.Ent.damageEnemy(G.Game,e,10000,false,1,0,0);G.Ent.damageEnemy(G.Game,e,10000,false,1,0,0);})()`);
     assert.equal(await status('keeper.patrol'), 'ready'); assert.equal(await evaluate('G.Game.stats.kills'), 1);
     await visit('keeper'); const coins = await evaluate('G.Game.stats.coins'), matches = await evaluate('G.Quests.quantity("match")');
+    await compactMenu(); await choose('我能做什么？');
+    assert.deepEqual((await labels()).slice(0, 2), ['交付「留一簇火」', '报告：怪物已被击败']);
+    await evaluate('G.Game.persist()'); await load(); await wait('G.Game._activeSession');
+    assert.deepEqual((await labels()).slice(0, 2), ['交付「留一簇火」', '报告：怪物已被击败'], 'submenu resumes after reload');
+    assert.equal(await evaluate('G.Game.stats.coins'), coins, 'navigation grants no rewards');
+    await choose('返回主菜单'); await compactMenu(); await choose('我能做什么？');
     await choose('交付「留一簇火」');
     assert.equal(await status('keeper.embers'), 'completed'); assert.equal(await evaluate('G.Game.stats.coins'), coins + 12);
     assert.equal(await evaluate('G.Quests.quantity("match")'), matches - 1);
@@ -116,10 +140,11 @@ async function main() {
     assert.equal(await status('keeper.message'), 'ready');
     assert.match(await evaluate('G.Story.ui().text'), /阿衡的灯/); await endTalk();
     await evaluate(`G.Game.loadMap('ch1.hall');G.Game.state='playing';G.Input.clear()`); await visit('keeper');
-    await choose('报告：口信已经带到'); await choose('继续交谈'); await choose('报告：怪物已被击败'); await endTalk();
+    await compactMenu(); await choose('我能做什么？'); await choose('报告：口信已经带到');
+    await choose('继续交谈'); await compactMenu(); await choose('我能做什么？'); await choose('报告：怪物已被击败'); await endTalk();
     assert.equal(await status('keeper.message'), 'completed'); assert.equal(await status('keeper.patrol'), 'completed');
     await evaluate(`G.Story.setFlag('ch1_钥匙',1);window.secretCalls=0;G.Dialogue.on('keeper.secret',()=>secretCalls++)`);
-    await visit('keeper'); await choose('询问旧宅的秘密'); assert.equal(await evaluate('secretCalls'), 1); await endTalk();
+    await visit('keeper'); await choose('聊聊这座宅子'); await choose('询问旧宅的秘密'); assert.equal(await evaluate('secretCalls'), 1); await endTalk();
     console.log('PASS cross-map talk, dynamic entry, quest turn-in and custom event callback');
 
     await press('KeyQ'); await evaluate(`document.querySelector('[data-quest-filter="completed"]').click()`); await shot('completed');
@@ -130,6 +155,9 @@ async function main() {
     await evaluate('G.Game.persist()'); await load(); await wait('G.Game._activeSession');
     assert.equal(await evaluate('G.Game.state'), 'quests'); assert.equal(await evaluate('G.QuestUI.isOpen()'), true);
     await press('Escape'); await visit('keeper'); await shot('dialogue-mobile');
+    await compactMenu(); await choose('我能做什么？');
+    assert.deepEqual(await labels(), ['返回主菜单', '我这就去。'], 'completed tasks no longer clutter the list');
+    await shot('dialogue-tasks-mobile'); await choose('返回主菜单'); await compactMenu();
     assert.equal(await evaluate(`document.querySelector('#dialogue-scene').parentNode===document.body`), true);
     assert.equal(await evaluate(`(()=>{const r=document.querySelector('#dialogue').getBoundingClientRect();return r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight})()`), true);
     assert.deepEqual(errors, []); assert.deepEqual(await evaluate('G.Story.errors()'), []);

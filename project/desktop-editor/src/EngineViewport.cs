@@ -674,6 +674,7 @@ namespace AbyssCode
                 case "books": return Color.FromArgb(117, 83, 66);
                 case "rug": return Color.FromArgb(104, 65, 57);
                 case "banner": return Color.FromArgb(117, 72, 62);
+                case "house": return Color.FromArgb(105, 123, 111);
                 case "tree": return Color.FromArgb(87, 112, 75);
                 case "bush": return Color.FromArgb(79, 110, 68);
                 case "well": return Color.FromArgb(143, 151, 133);

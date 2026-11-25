@@ -53,7 +53,8 @@ function runtime(options = {}) {
     const world = game.world;
     if (x < 0 || y < 0 || x >= world.pixelW || y >= world.pixelH || world.isSolidAt(x, y)) return false;
     const resolved = world.resolveCircle(x, y, game.player.r);
-    return Math.hypot(resolved.x - x, resolved.y - y) < .05;
+    return Math.hypot(resolved.x - x, resolved.y - y) < .05 &&
+      G.NPCs.list(game).every(npc => Math.hypot(x - npc.x, y - npc.y) >= game.player.r + npc.r - G.Physics.SLOP);
   }
   /* 在锚点周围由近及远找落脚点；accept 说了算（比如"此刻 E 选中的正是这个事件"） */
   function stand(at, reach, accept, what) {
@@ -192,13 +193,14 @@ function sceneEvents(G) {
   return G.Story.all().filter(e => e.map !== '__procedural' && !e.id.startsWith('npc'));
 }
 /* 以玩家半径做一遍洪泛：返回"从出生点走得到的位置"判定函数 */
-function reachability(world) {
+function reachability(world, npcs = []) {
   const step = 8, width = Math.ceil(world.pixelW / step), height = Math.ceil(world.pixelH / step), seen = new Uint8Array(width * height);
   const clear = (x, y) => {
     if (x < 0 || y < 0 || x >= width || y >= height) return false;
     const px = x * step + step / 2, py = y * step + step / 2;
     const resolved = world.resolveCircle(px, py, 11);
-    return !world.isSolidAt(px, py) && Math.hypot(resolved.x - px, resolved.y - py) < .05;
+    return !world.isSolidAt(px, py) && Math.hypot(resolved.x - px, resolved.y - py) < .05 &&
+      npcs.every(npc => Math.hypot(px - npc.x, py - npc.y) >= 11 + npc.r);
   };
   const sx = Math.floor(world.spawn.x / step), sy = Math.floor(world.spawn.y / step), queue = [];
   for (let radius = 0; radius < 6 && !queue.length; radius++) {
@@ -329,7 +331,7 @@ test('every interaction point, touch zone and NPC can actually be walked up to',
   const { G } = runtime();
   G.Story.setFlag('ch1_开门次数', 1);
   for (const map of MAPS) {
-    const world = G.Map.build(map), reach = reachability(world);
+    const world = G.Map.build(map), reach = reachability(world, G.NPCs.list({ world }));
     for (const [name, point] of Object.entries(world.markers)) assert.ok(reach(point, 44), map + ' marker ' + name);
     for (const event of sceneEvents(G).filter(e => e.map === map && e.at)) {
       const at = G.Story.anchor(event.at, world);
@@ -345,7 +347,7 @@ test('every interaction point, touch zone and NPC can actually be walked up to',
   }
   // 都长和岑九站在桌子后面：人不必绕过去，站在桌前隔着桌面就在交谈半径（58）之内
   for (const [map, id, desk] of [['ch1.office', 'chief', '签押案'], ['ch1.antique', 'antiquarian', '柜台']]) {
-    const world = G.Map.build(map), reach = reachability(world);
+    const world = G.Map.build(map), reach = reachability(world, G.NPCs.list({ world }));
     const npc = G.NPCs.list({ world }).find(entry => entry.id === id), table = world.markers[desk];
     assert.ok(npc.y < table.y && Math.abs(npc.x - table.x) < 1, id + ' stands behind the middle of the ' + desk);
     const front = reach.cells.filter(cell => cell.y > table.y + 16 && Math.hypot(cell.x - npc.x, cell.y - npc.y) <= 58 - 4);
@@ -663,9 +665,9 @@ test('the thorough route: every clue, the master talked down, the lamp closed by
   /* --- 庭院与林路 --- */
   r.enter('ch1.courtyard');
   r.interact('courtyard.well'); r.interact('courtyard.flowerbed'); r.interact('courtyard.oldtree');
-  assert.match(r.talk('gardener', ['你最后一次见到宅里的人，是什么时候？']).join(''), /不同檐，不相干/);
+  assert.match(r.talk('gardener', ['打听庭院的事', '你最后一次见到宅里的人，是什么时候？']).join(''), /不同檐，不相干/);
   assert.equal(r.choice('雨停了').labels.includes('（告诉她宅里的事）'), false, 'there is nothing to tell her yet');
-  assert.match(r.talk('gardener', ['花圃里的第十三个坑', '谢谢。']).join(''), /等人回来，让她自己栽/);
+  assert.match(r.talk('gardener', ['打听庭院的事', '花圃里的第十三个坑', '谢谢。']).join(''), /等人回来，让她自己栽/);
   r.enter('ch1.forest');
   r.interact('forest.traces');
   assert.match(r.interact('forest.north').join(''), /这条路不认你/);
@@ -958,7 +960,7 @@ test('loose ends close themselves: a late file for the chief, and a gardener tol
   r.interact('forest.traces');
   r.enter('ch1.courtyard');
   r.interact('courtyard.well'); r.interact('courtyard.flowerbed'); r.interact('courtyard.oldtree');
-  r.talk('gardener', ['你最后一次见到宅里的人，是什么时候？']);
+  r.talk('gardener', ['打听庭院的事', '你最后一次见到宅里的人，是什么时候？']);
   const told = r.talk('gardener', ['（告诉她宅里的事）']).join('');
   assert.match(told, /见过了。/);
   assert.equal(r.status('ch1.side.mother'), 'available', 'no errand is handed out for a conversation that already happened');
@@ -988,8 +990,8 @@ test('skipping the prologue leaves the manor exactly as quiet as it was before t
   r.talk('keeper', ['再会。']);
   const offered = r.choice('灯还亮着');
   assert.deepEqual(offered.labels.filter((label, index) => offered.enabled[index]),
-    ['我能做些什么？', '栖灯庄园是什么地方？', '宅里游荡的是什么东西？', '这宅子出了什么事？', '再会。'],
-    'the four quest options stay locked; the briefing is on offer to anyone who has not heard it');
+    ['我能做什么？', '聊聊这座宅子', '这宅子出了什么事？', '再会。'],
+    'quests and topics stay inside their menus; the unplayed briefing remains directly available');
   G.Story.setFlag('ch1_开门次数', 1);
   r.interact('hall.door_already_open'); r.settle();
   assert.equal(r.status('ch1.main.rite'), 'available', 'no quest is handed out behind the player\'s back');

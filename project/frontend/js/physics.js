@@ -1,9 +1,9 @@
 /* ============================================================
-   physics.js —— 单位间实体碰撞（玩家 ↔ 怪物、怪物 ↔ 怪物）
+   physics.js —— 单位间实体碰撞（玩家、怪物与固定 NPC）
    ------------------------------------------------------------
    为什么单独一层，而不是塞进 entities.js：
      墙体碰撞是"实体 vs 静态几何"，world.resolveCircle 已经解决；
-     单位碰撞是"实体 vs 实体"，约束双方都在动，是另一类问题。
+     单位碰撞是"实体 vs 实体"，还要区分可移动单位和固定的 NPC。
      混在一起写，就会出现 entities.js 里那种"移动时顺手推一下别人"
      的代码 —— 谁先更新谁占便宜，而且推完不检查墙。
 
@@ -14,7 +14,7 @@
        SLOP 是一条容差带：贴着（pen 在 0~SLOP 之间）不算碰撞。
        不留容差的话，两个静止接触的单位会因为浮点误差每帧互相
        推 0.0001px，表现为持续抖动。
-     · 只处理 alive 的单位。子弹、拾取物、道具不是单位，不参与
+     · 处理存活的玩家、怪物及当前地图的 NPC。子弹、拾取物、道具不参与
        （子弹要能打到人，拾取物要能被吸附）。
 
    二、触发时机（两处，各司其职）
@@ -33,6 +33,7 @@
 
    三、响应行为
      · 位置：最小平移分离（MTV），沿两心连线把双方各推 pen/2。
+       NPC 固定在剧情锚点，全部分离距离由撞上它的可移动单位承担。
      · 速度：只清零"朝向对方的法向分量"，切向分量保留。
        全部归零会让人贴着怪物走时寸步难行；保留切向才能沿着
        怪物边缘滑过去，这也是墙体碰撞已有的手感。
@@ -85,6 +86,11 @@
         if (e && e.alive) out.push(e);
       }
     }
+    // NPC 列表与渲染共用当前地图的锚点；换图后不留下旧地图的阻挡。
+    if (G.NPCs) {
+      var npcs = G.NPCs.list(g);
+      for (var j = 0; j < npcs.length; j++) out.push(npcs[j]);
+    }
     return out;
   }
 
@@ -101,6 +107,7 @@
      返回是否真的挪动了 —— 夹死在墙里时返回 false，调用方据此回滚。
      ------------------------------------------------------------ */
   function place(e, nx, ny, world) {
+    if (e.immovable) return false;
     var ox = e.x, oy = e.y;
     if (world && world.resolveCircle) {
       var r = world.resolveCircle(nx, ny, e.r);
@@ -115,6 +122,7 @@
      vx/vy 是玩家移动意图的镜像（渲染要用），knockX/Y 是击退残余，
      两者都得清，否则下一帧击退会把人重新顶回去。 */
   function clipVelocity(e, nx, ny) {
+    if (e.immovable) return;
     if (e.vx || e.vy) {
       var vn = e.vx * nx + e.vy * ny;
       if (vn > 0) { e.vx -= vn * nx; e.vy -= vn * ny; }
@@ -127,20 +135,22 @@
 
   /* ------------------------------------------------------------
      解一对重叠。n 是"a 指向 b"的单位法线。
-     双方各承担一半；若一方被墙挡住挪不动，把它的份额转给另一方，
-     否则贴墙的单位会永远压着对方。
+     可移动单位各承担一半；固定 NPC 不挪动，另一方承担全部距离。
+     若可移动单位被墙挡住，把它的份额转给另一方。
      ------------------------------------------------------------ */
   function separate(a, b, nx, ny, pen, world) {
-    var half = (pen + EPS) * 0.5;
+    var correction = pen + EPS;
+    var shareA = a.immovable ? 0 : b.immovable ? correction : correction * 0.5;
+    var shareB = b.immovable ? 0 : a.immovable ? correction : correction * 0.5;
 
-    var movedA = place(a, a.x - nx * half, a.y - ny * half, world);
-    var movedB = place(b, b.x + nx * half, b.y + ny * half, world);
+    var movedA = shareA > 0 && place(a, a.x - nx * shareA, a.y - ny * shareA, world);
+    var movedB = shareB > 0 && place(b, b.x + nx * shareB, b.y + ny * shareB, world);
 
     // 一方没挪成，让另一方补上剩下的份额
-    if (!movedA && movedB) {
-      place(b, b.x + nx * half, b.y + ny * half, world);
-    } else if (movedA && !movedB) {
-      place(a, a.x - nx * half, a.y - ny * half, world);
+    if (!movedA && movedB && shareA > 0) {
+      place(b, b.x + nx * shareA, b.y + ny * shareA, world);
+    } else if (movedA && !movedB && shareB > 0) {
+      place(a, a.x - nx * shareB, a.y - ny * shareB, world);
     }
 
     /* 传入的是"指向对方"的方向：a 看 b 是 +n，b 看 a 是 -n。
@@ -175,8 +185,9 @@
       for (var i = 0; i < n; i++) {
         var a = units[i];
         for (var j = i + 1; j < n; j++) {
-          if (++pairs > PAIR_CAP) break;
           var b = units[j];
+          if (a.immovable && b.immovable) continue;
+          if (++pairs > PAIR_CAP) break;
           var dx = b.x - a.x, dy = b.y - a.y;
           var minD = a.r + b.r;
           var d2 = dx * dx + dy * dy;
@@ -208,6 +219,7 @@
      因为别人走过来就凭空位移（那会让待机敌人集体漂移）。
      ------------------------------------------------------------ */
   function blockAt(e, x, y, g) {
+    if (e.immovable) return { x: e.x, y: e.y };
     var units = collect(g, []);
     for (var k = 0; k < 4; k++) {
       var worst = 0, wnx = 0, wny = 0, hit = false;
@@ -246,7 +258,7 @@
      ------------------------------------------------------------ */
   function moveUnit(e, dx, dy, g, impactSpeed) {
     var world = g && g.world;
-    if (!world) return;
+    if (!world || e.immovable) return;
 
     var dist = Math.sqrt(dx * dx + dy * dy);
     var subs = dist > STEP_MAX ? Math.min(MAX_SUB, Math.ceil(dist / STEP_MAX)) : 1;

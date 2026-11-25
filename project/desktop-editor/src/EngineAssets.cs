@@ -204,6 +204,7 @@ namespace AbyssCode
                 case "bush": return "灌木";
                 case "well": return "石井";
                 case "bench": return "长椅";
+                case "house": return "瓦顶民居";
                 default: return kind;
             }
         }

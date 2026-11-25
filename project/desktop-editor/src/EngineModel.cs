@@ -21,7 +21,7 @@ namespace AbyssCode
     public static class EngineModel
     {
         public static readonly string[] Types = { "group", "prop", "spawn", "marker", "anchor", "ui" };
-        public static readonly string[] Kinds = { "crate", "chest", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner", "tree", "bush", "well", "bench" };
+        public static readonly string[] Kinds = { "crate", "chest", "barrel", "desk", "shelf", "lamp", "pillar", "rubble", "blood", "door", "stele", "altar", "sigil", "urn", "planter", "sack", "books", "rug", "banner", "tree", "bush", "well", "bench", "house" };
         public static readonly string[] ChestStyles = { "oak", "velvet", "verdigris", "moonstone", "cinder" };
         public static readonly string[] ChestStyleLabels = { "A · 旧橡木补给箱", "B · 绯绒贵族宝匣", "C · 苔铜炼金匣", "D · 月纹石质遗匣", "E · 灰烬封印铁箱" };
         public static readonly string[] Enemies = { "slime", "crawler", "shooter" };
@@ -489,6 +489,13 @@ namespace AbyssCode
                     appearance["chestStyle"] = "oak";
                     appearance["emptyIf"] = "";
                 }
+                if (kind == "house")
+                {
+                    appearance.Remove("height"); n["name"] = KindLabel(kind);
+                    n["width"] = 128.0; n["height"] = 96.0;
+                    var collision = (Dictionary<string, object>)((Dictionary<string, object>)n["components"])["Collision"];
+                    collision["pad"] = 0.0;
+                }
                 if (Array.IndexOf(new[] { "urn", "planter", "sack", "books", "rug", "banner" }, kind) >= 0)
                 {
                     appearance.Remove("height");
@@ -547,6 +554,7 @@ namespace AbyssCode
                 case "bush": return "灌木";
                 case "well": return "石井";
                 case "bench": return "长椅";
+                case "house": return "瓦顶民居";
                 default: return kind;
             }
         }

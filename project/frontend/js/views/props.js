@@ -1607,6 +1607,7 @@
 
   function drawProp(p, time) {
     if (!P || p.broken) return;
+    if (p.kind === 'house' && G.Views.buildings) { G.Views.buildings.draw(p); return; }
     if (p.kind === 'chest' && G.Chests) { G.Chests.draw(p); return; }
     var s = propSize(p);
     if (s.k.decorative) {
@@ -1936,7 +1937,7 @@
      第一块迁移时用的是 G.Views 平铺 API，这里收口，避免两套约定并存。 */
   G.Views = G.Views || {};
   G.Views.props = {
-    init: function (prim) { P = prim; if (G.Chests) G.Chests.init(prim); },
+    init: function (prim) { P = prim; if (G.Chests) G.Chests.init(prim); if (G.Views.buildings) G.Views.buildings.init(prim); },
     ready: ready,
     propSize: propSize,
     /* 贴图道具的只读信息：测试和预算检查用。textures(p) 返回这个木箱会用的两张 mip 链。 */

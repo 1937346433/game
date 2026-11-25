@@ -1744,6 +1744,7 @@
   var T = G.TILE;
 
   var PROP_KINDS = {
+    house:  { fw: 1, fd: 1, h: 94, r: 161, g: 163, b: 140, top: 1.06 },
     //         宽/深是格宽的倍数   高    基色              顶面提亮  固体
     crate:  { fw: 0.80, fd: 0.80, h: 18, r: 148, g: 117, b: 76,  top: 1.12 },
     chest:  { fw: 0.80, fd: 0.80, h: 18, r: 159, g: 119, b: 72,  top: 1.12 },

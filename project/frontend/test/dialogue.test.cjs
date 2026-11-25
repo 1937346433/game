@@ -47,7 +47,13 @@ function runtime() {
     while(G.Story.ui().choiceIndex!==index && n++ < 80) press('down');
     assert.equal(G.Story.ui().choiceIndex,index); press('confirm');
   }
-  return {G,game,calls,states,saves,press,select,context};
+  function choose(label) {
+    const index = G.Story.ui().labels.indexOf(label);
+    assert.notEqual(index, -1, 'missing choice ' + label + ': ' + G.Story.ui().labels.join(' | '));
+    assert.equal(G.Story.ui().enabled[index], true, 'locked choice ' + label);
+    select(index);
+  }
+  return {G,game,calls,states,saves,press,select,choose,context};
 }
 const tree = (extra={}) => ({id:'keeper',npc:'old-keeper',name:'守灯人',start:'hello',nodes:{hello:{text:'愿意帮忙吗？',choices:[
   {label:'接受委托',next:'accepted',actions:[{type:'accept',quest:'light'}]},
@@ -147,7 +153,7 @@ test('story transactions publish only final flag and quest snapshots; load/reset
   r.states.light='active';r.G.Story.reset();assert.deepEqual({...r.states},{});
 });
 
-test('shipped NPC definitions validate; collection turn-in unlocks the gardener message and grants rewards once',()=>{
+function shippedRuntime() {
   const r=runtime();
   // Use actual inventory and quest code for this contract test, keeping only NPC
   // rendering out of the headless environment.
@@ -157,15 +163,103 @@ test('shipped NPC definitions validate; collection turn-in unlocks the gardener 
   assert.equal(r.G.Quests.list().length,3,r.G.Quests.lastError());
   assert.equal(r.G.Dialogue.list().length,2,r.G.Dialogue.lastError());assert.equal(npcs.length,2);
   r.G.Story.onChange(()=>r.G.Quests.sync(r.game));
+  return r;
+}
+
+test('shipped NPC definitions validate; collection turn-in unlocks the gardener message and grants rewards once',()=>{
+  const r=shippedRuntime();
   assert.equal(r.G.Quests.accept('keeper.embers',r.game),true);
   r.G.Story.setFlag('ch1_火柴',1);assert.equal(r.G.Quests.status('keeper.embers'),'ready');
-  r.G.Dialogue.start('keeper',r.game);r.select(1);
+  r.G.Dialogue.start('keeper',r.game);r.choose('我能做什么？');r.choose('交付「留一簇火」');
   assert.equal(r.G.Quests.status('keeper.embers'),'completed');assert.equal(r.G.Quests.reputation(),1);assert.equal(r.game.stats.coins,12);
   assert.equal(r.G.Story.flag('ch1_火柴'),0);assert.equal(r.G.Story.flag('ch1_瓶装萤火虫'),1);
   r.G.Story.stop(r.game);assert.equal(r.G.Quests.accept('keeper.message',r.game),true);
   r.G.Dialogue.start('gardener',r.game);
   assert.match(r.G.Story.ui().text,/阿衡的灯还亮着/);assert.equal(r.G.Quests.status('keeper.message'),'ready');
-  r.select(0);r.G.Dialogue.start('keeper',r.game);r.select(3);
+  r.choose('我会转告他。');r.G.Dialogue.start('keeper',r.game);r.choose('我能做什么？');r.choose('报告：口信已经带到');
   assert.equal(r.G.Quests.status('keeper.message'),'completed');assert.equal(r.game.stats.coins,32);
   assert.equal(r.G.Quests.complete('keeper.message',r.game),false);assert.equal(r.game.stats.coins,32);
+});
+
+test('NPC main menus fold commissions and topics, and every return replaces the list without repeating talk progress',()=>{
+  const r=shippedRuntime(), G=r.G; let starts=0;
+  G.Story.setFlag('ch1_序章',1); G.Dialogue.on('start',()=>starts++);
+  G.Dialogue.start('keeper',r.game);
+  const main=['我能做什么？','聊聊这座宅子','再会。'];
+  assert.deepEqual(copy(G.Story.ui().labels),main);
+  const before=copy(G.Quests.exportState());
+  for(let i=0;i<25;i++) {
+    r.choose('我能做什么？');
+    assert.deepEqual(copy(G.Story.ui().labels),['接取「留一簇火」','接取「廊下的异响」','返回主菜单','我这就去。']);
+    r.choose('返回主菜单');assert.deepEqual(copy(G.Story.ui().labels),main);
+    r.choose('聊聊这座宅子');assert.ok(G.Story.ui().labels.includes('询问旧宅的秘密'));
+    assert.ok(!G.Story.ui().labels.some(label=>/接取|交付|报告：/.test(label)));
+    r.choose('返回主菜单');assert.deepEqual(copy(G.Story.ui().labels),main);
+  }
+  assert.equal(starts,1);assert.deepEqual(copy(G.Quests.exportState()),before);
+  assert.ok(G.Story.captureRuntime().stack.length<=2);
+  r.choose('再会。');G.Dialogue.start('keeper',r.game);
+  assert.deepEqual(copy(G.Story.ui().labels),main,'reopening starts collapsed');
+});
+
+test('task menus update acceptance, turn-in and prerequisite availability and rewards return to a collapsed menu',()=>{
+  const r=shippedRuntime(), G=r.G;
+  G.Story.setFlag('ch1_序章',1);G.Dialogue.start('keeper',r.game);
+  r.choose('我能做什么？');r.choose('接取「留一簇火」');r.choose('返回主菜单');
+  assert.deepEqual(copy(G.Story.ui().labels),['我能做什么？','聊聊这座宅子','再会。']);
+  r.choose('我能做什么？');
+  assert.deepEqual(copy(G.Story.ui().labels),['接取「廊下的异响」','返回主菜单','我这就去。']);
+  r.choose('返回主菜单');G.Story.setFlag('ch1_火柴',1);r.choose('我能做什么？');
+  assert.equal(G.Story.ui().labels[0],'交付「留一簇火」','turn-ins come first');
+  r.choose('交付「留一簇火」');r.choose('返回主菜单');
+  assert.deepEqual(copy(G.Story.ui().labels),['我能做什么？','聊聊这座宅子','再会。']);
+  assert.equal(r.game.stats.coins,12);assert.equal(G.Quests.quantity('match'),0);
+  r.choose('我能做什么？');
+  assert.deepEqual(copy(G.Story.ui().labels),['接取「廊下的异响」','接取「雨后的口信」','返回主菜单','我这就去。']);
+  r.choose('接取「廊下的异响」');r.choose('还有别的委托吗？');r.choose('接取「雨后的口信」');
+  r.choose('返回主菜单');r.choose('我能做什么？');
+  assert.deepEqual(copy(G.Story.ui().labels),['返回主菜单','我这就去。'],'ongoing jobs do not create disabled duplicates');
+  r.choose('返回主菜单');r.choose('再会。');assert.equal(r.game.state,'playing');
+});
+
+test('a saved submenu resumes without rewards or talk events replaying, and returns to the main menu',()=>{
+  const r=shippedRuntime(), G=r.G;let starts=0;
+  G.Dialogue.on('start',()=>starts++);G.Dialogue.start('keeper',r.game);r.choose('我能做什么？');
+  r.choose('接取「留一簇火」');r.choose('返回主菜单');G.Story.setFlag('ch1_火柴',1);r.choose('我能做什么？');
+  const labels=copy(G.Story.ui().labels), saved={}, active=copy(G.Story.captureRuntime());G.Story.flush(saved);
+  G.Story.suspendRuntime();G.Story.load(saved);assert.equal(G.Story.restoreRuntime(active,r.game),true);
+  assert.deepEqual(copy(G.Story.ui().labels),labels);assert.equal(starts,1);assert.equal(r.game.stats.coins,0);
+  r.choose('返回主菜单');assert.equal(G.Story.ui().labels.includes('交付「留一簇火」'),false);
+  r.choose('我能做什么？');r.choose('交付「留一簇火」');assert.equal(r.game.stats.coins,12);
+});
+
+test('legacy root and work selections retain their original state-changing targets after menu reorganization',()=>{
+  const r=shippedRuntime(), G=r.G;
+  const old=[['work',0,'keeper.embers','accept'],['work',1,'keeper.patrol','accept'],['work',2,'keeper.message','accept'],
+    ['root',1,'keeper.embers','complete'],['root',2,'keeper.patrol','complete'],['root',3,'keeper.message','complete']];
+  const tree=G.Dialogue.get('keeper');
+  for(const [node,option,quest,type] of old) {
+    assert.deepEqual(copy(tree.nodes[node].choices[option].actions),[{type,quest}]);
+    assert.equal(G.Dialogue.validCommand({t:'dialogue-select',id:'keeper',node,option}),true);
+  }
+  G.Quests.accept('keeper.embers',r.game);G.Story.setFlag('ch1_火柴',1);
+  G.Story.define([{id:'legacy.menu',cmds:[{t:'dialogue-node',id:'keeper',node:'root'}]}]);
+  G.Story.start('legacy.menu',r.game);
+  const saved={}, active=copy(G.Story.captureRuntime());G.Story.flush(saved);
+  G.Story.suspendRuntime();G.Story.load(saved);assert.equal(G.Story.restoreRuntime(active,r.game),true);
+  r.choose('交付「留一簇火」');assert.equal(G.Quests.status('keeper.embers'),'completed');assert.equal(r.game.stats.coins,12);
+  r.choose('返回主菜单');assert.equal(G.Story.ui().labels.includes('交付「留一簇火」'),false);
+});
+
+test('gardener topics return to her menu and the messenger entry can continue into the same menu',()=>{
+  const r=shippedRuntime(), G=r.G;
+  G.Dialogue.start('gardener',r.game);assert.deepEqual(copy(G.Story.ui().labels),['打听庭院的事','祝你平安。']);
+  r.choose('打听庭院的事');r.choose('问问庭院的路');r.choose('返回主菜单');
+  assert.deepEqual(copy(G.Story.ui().labels),['打听庭院的事','祝你平安。']);
+  G.Story.setFlag('ch1_附身',1);r.choose('打听庭院的事');r.choose('返回主菜单');
+  assert.ok(G.Story.ui().labels.includes('（告诉她宅里的事）'),'current story hook stays directly accessible');
+  G.Story.stop(r.game);G.Quests.accept('keeper.embers',r.game);G.Story.setFlag('ch1_火柴',1);G.Quests.complete('keeper.embers',r.game);
+  G.Quests.accept('keeper.message',r.game);G.Dialogue.start('gardener',r.game);
+  assert.match(G.Story.ui().text,/阿衡的灯还亮着/);r.choose('继续交谈');
+  assert.ok(G.Story.ui().labels.includes('打听庭院的事'));assert.equal(G.Quests.status('keeper.message'),'ready');
 });

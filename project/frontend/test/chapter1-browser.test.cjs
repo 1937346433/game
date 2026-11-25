@@ -25,7 +25,8 @@ function pageHelpers() {
     const world = game.world;
     if (x < 0 || y < 0 || x >= world.pixelW || y >= world.pixelH || world.isSolidAt(x, y)) return false;
     const resolved = world.resolveCircle(x, y, game.player.r);
-    return Math.hypot(resolved.x - x, resolved.y - y) < .05;
+    return Math.hypot(resolved.x - x, resolved.y - y) < .05 &&
+      G.NPCs.list(game).every(npc => Math.hypot(x - npc.x, y - npc.y) >= game.player.r + npc.r - G.Physics.SLOP);
   }
   const api = window.ch1 = {
     choices: [],     // 出现过的每一次选择：提示语、选项、徽标、色调
@@ -103,6 +104,41 @@ function pageHelpers() {
       return api.play(picks);
     },
     talk(npc, picks) { return api.interact('npc.' + npc, picks); },
+    /* 真实按键持续跑向 NPC：撞到后仍能从接触位置直接按 E 交谈。 */
+    collideNPC(id) {
+      const npc = G.NPCs.list(game).find(n => n.id === id), p = game.player;
+      if (!npc) throw Error('没有 NPC ' + id);
+      const gap = p.r + npc.r;
+      const routes = [[0, 1, 'KeyW'], [-1, 0, 'KeyD'], [1, 0, 'KeyA'], [0, -1, 'KeyS']];
+      const route = routes.find(([dx, dy]) => Array.from({ length: 17 }, (_, i) => gap + i)
+        .every(distance => standable(npc.x + dx * distance, npc.y + dy * distance)));
+      if (!route) throw Error(id + ' 没有可走到接触点的路径');
+      const [dx, dy, code] = route;
+      p.x = npc.x + dx * (gap + 16); p.y = npc.y + dy * (gap + 16);
+      p.stamina = p.maxStamina; p.runExhausted = false; p.knockX = p.knockY = 0;
+      G.Input.clear(); key('keydown', code); key('keydown', 'ShiftLeft'); key('keydown', 'KeyL');
+      try {
+        for (let frame = 0; frame < 45; frame++) {
+          game.update(1 / 60); G.Input.endFrame();
+          if (game.state !== 'playing') throw Error(id + ' 移动被剧情打断');
+          if (!standable(p.x, p.y)) throw Error(id + ' 移动时穿进 NPC 或场景');
+          if ((p.x - npc.x) * dx + (p.y - npc.y) * dy <= 0) throw Error(id + ' 被穿过');
+          const current = G.NPCs.list(game).find(n => n.id === id);
+          if (current.x !== npc.x || current.y !== npc.y) throw Error(id + ' 被推离站位');
+        }
+      } finally { G.Input.clear(); }
+      const distance = Math.hypot(p.x - npc.x, p.y - npc.y);
+      if (distance > gap + 1) throw Error(id + ' 未移动到碰撞体');
+      G.Render3D.snap(p.x, p.y); game.render(1 / 60);
+      const at = { x: p.x, y: p.y };
+      api.step(15);
+      if (p.x !== at.x || p.y !== at.y) throw Error(id + ' 接触后抖动');
+      api.tap('KeyE');
+      if (G.Story.currentId() !== 'npc.' + id || document.getElementById('dialogue').classList.contains('hidden'))
+        throw Error(id + ' 碰撞后不能交谈');
+      G.Story.suspendRuntime(); game.state = 'playing';
+      return { id, distance };
+    },
     touch(id, picks) {
       const event = G.Story.find(id);
       api.stand(G.Story.anchor(event.at, game.world), (event.radius || 46) - 1, () => true, id);
@@ -365,6 +401,17 @@ async function main() {
     for (const id of ['ch1.main.house', 'ch1.main.rite', 'ch1.main.report', 'ch1.main.origin', 'ch1.main.north']) assert.equal(await status(id), 'completed', id);
     await healthy('ending');
     console.log('PASS departure: chapter summary with recorded choices; no browser, story or map errors');
+
+    /* 单独检查全部六名 NPC 的实体接触；剧情全流程已在上面完成。 */
+    const contacts = [];
+    for (const map of ['ch1.hall', 'ch1.courtyard', 'ch1.town', 'ch1.office', 'ch1.antique']) {
+      await evaluate('G.Game.loadMap(' + JSON.stringify(map) + ');G.Story.suspendRuntime();G.Game.state="playing";G.Game.enemies=[];');
+      const ids = await evaluate('G.NPCs.list(G.Game).map(n=>n.id)');
+      for (const id of ids) contacts.push(await call('collideNPC', id));
+    }
+    assert.equal(contacts.length, 6);
+    await healthy('NPC collision');
+    console.log('PASS real keyboard running/jumping, stable collision and E dialogue for ' + contacts.map(c => c.id).join(', '));
   } finally {
     if (ws?.readyState === WebSocket.OPEN) { await command('Browser.close').catch(() => {}); ws.close(); }
     if (child.exitCode === null) child.kill(); await Promise.race([exited, delay(1000)]);

@@ -212,6 +212,8 @@
         doorway: pr.kind === 'door' && pr.doorway === true, // 嵌墙场景门：通行由门事件控制
         doorStyle: pr.kind === 'door' && pr.doorStyle === 'iron-double' ? 'iron-double' : null,
         doorSwing: pr.doorSwing === -1 ? -1 : 1,
+        houseStyle: ['office', 'antique'].indexOf(pr.houseStyle) >= 0 ? pr.houseStyle : 'home',
+        houseEntrance: pr.kind === 'house' && pr.houseEntrance === true,
         label: pr.label || null,
         chestStyle: pr.chestStyle || 'oak',
         emptyIf: pr.emptyIf || null,
@@ -423,6 +425,7 @@
         kind: p.kind, x: p.x, y: p.y, tw: p.tw, th: p.th, rot: p.rot,
         h: p.h, color: p.color, solid: p.solid, solidIf: p.solidIf, doorway: p.doorway,
         doorStyle: p.doorStyle, doorSwing: p.doorSwing,
+        houseStyle: p.houseStyle, houseEntrance: p.houseEntrance,
         label: p.label, lit: p.lit, litIf: p.litIf, pad: p.pad, breakable: p.breakable,
         chestStyle: p.chestStyle, emptyIf: p.emptyIf, chestEmpty: p.chestEmpty,
         open: p.open

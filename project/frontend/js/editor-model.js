@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   var TYPES = ['group', 'prop', 'spawn', 'marker', 'anchor', 'ui'];
-  var KINDS = ['crate', 'chest', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner', 'tree', 'bush', 'well', 'bench'];
+  var KINDS = ['crate', 'chest', 'barrel', 'desk', 'shelf', 'lamp', 'pillar', 'rubble', 'blood', 'door', 'stele', 'altar', 'sigil', 'urn', 'planter', 'sack', 'books', 'rug', 'banner', 'tree', 'bush', 'well', 'bench', 'house'];
   var CHEST_STYLES = [
     { value: 'oak', label: 'A · 旧橡木补给箱' }, { value: 'velvet', label: 'B · 绯绒贵族宝匣' },
     { value: 'verdigris', label: 'C · 苔铜炼金匣' }, { value: 'moonstone', label: 'D · 月纹石质遗匣' },
@@ -234,6 +234,10 @@
   function createNode(type, x, y, kind) {
     var n = node(type, { prop: '新道具', spawn: '敌人出生点', marker: '标记点', ui: '界面对象', group: '新分组' }[type] || type, x, y);
     if (type === 'prop') { n.components.Appearance = { kind: kind || 'crate', color: '', height: 24 }; n.components.Collision = clone(COMPONENTS.Collision.defaults); }
+    if (type === 'prop' && kind === 'house') {
+      n.name = '瓦顶民居'; n.width = 128; n.height = 96;
+      delete n.components.Appearance.height; n.components.Collision.pad = 0;
+    }
     if (type === 'prop' && kind === 'chest') {
       n.name = '道具箱'; delete n.components.Appearance.height;
       n.components.Appearance.chestStyle = 'oak'; n.components.Appearance.emptyIf = '';

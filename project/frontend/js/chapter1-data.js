@@ -156,9 +156,20 @@
         { kind: 'door', at: '都署门', label: '都署', doorway: true, solid: true, pad: 0 },
         { kind: 'door', at: '拾遗斋门', label: '拾遗斋', doorway: true, solid: true, pad: 0 },
 
+        // 门面沿原北墙 y=32 对齐，屋身向墙后延伸，门洞交给已有的场景门。
+        { kind: 'house', at: '都署门', dy: -48, tw: 8, th: 4, h: 112,
+          houseStyle: 'office', houseEntrance: true, solid: false, label: '都署正屋' },
+        { kind: 'house', at: '拾遗斋门', dy: -40, tw: 7, th: 3.5, h: 102,
+          houseStyle: 'antique', houseEntrance: true, solid: false, label: '拾遗斋店屋' },
+        // 街边民居有完整实体占地；为街井、老槐、门前和南北主路留下通行空间。
+        { kind: 'house', at: [2.5, 5], tw: 4, th: 3, h: 90, pad: 0, label: '西街瓦舍' },
+        { kind: 'house', at: [2.5, 11.2], tw: 4, th: 3, h: 85, pad: 0, label: '井边民居' },
+        { kind: 'house', at: [28.5, 5], tw: 4, th: 3, h: 94, pad: 0, label: '东街木作坊' },
+        { kind: 'house', at: [28.5, 12], tw: 4, th: 3, h: 87, pad: 0, label: '槐南民居' },
+
         // 都署门面：两面署旗、一对门灯、一张告示
-        { kind: 'banner', at: [4, 1], dy: -15.1, solid: false, label: '都署署旗' },
-        { kind: 'banner', at: [8, 1], dy: -15.1, solid: false },
+        { kind: 'banner', at: [4.9, 1], dy: -12.1, solid: false, label: '都署署旗' },
+        { kind: 'banner', at: [7.1, 1], dy: -12.1, solid: false },
         { kind: 'banner', at: '告示', dy: -15.1, solid: false, label: '都署告示' },
         { kind: 'lamp', at: [3.6, 1.7], lit: true, tw: .75, th: .75, pad: 6, label: '都署门灯' },
         { kind: 'lamp', at: [8.4, 1.7], lit: true, tw: .75, th: .75, pad: 6, label: '都署门灯' },
@@ -212,8 +223,8 @@
         { kind: 'tree', at: [28.9, 8.9], tw: 1.7, th: 1.7, h: 60, pad: 16, rot: .3 },
         { kind: 'tree', at: [1.9, 17.2], tw: 1.6, th: 1.6, h: 58, pad: 16 },
         { kind: 'tree', at: [29.7, 17.3], tw: 1.6, th: 1.6, h: 62, pad: 16, rot: -.4 },
-        { kind: 'bush', at: [1.8, 4.6], tw: 1.2, th: 1.1, h: 14, pad: 4 },
-        { kind: 'bush', at: [29.8, 4.5], tw: 1.2, th: 1.1, h: 15, pad: 4, rot: .4 },
+        { kind: 'bush', at: [1.8, 7.4], tw: 1.2, th: 1.1, h: 14, pad: 4 },
+        { kind: 'bush', at: [29.8, 7.2], tw: 1.2, th: 1.1, h: 15, pad: 4, rot: .4 },
         { kind: 'bush', at: [1.9, 2.4], tw: 1.1, th: 1, h: 13, pad: 4 },
         { kind: 'bush', at: [29.9, 2.3], tw: 1.1, th: 1, h: 13, pad: 4 }
       ],

@@ -1,5 +1,6 @@
 /* Neutral NPCs share Story's proximity / line-of-sight interactions. Definitions
-   live outside map geometry, so adding a character does not invalidate saves. */
+   live outside map geometry, so adding a character does not invalidate saves.
+   Their fixed bodies participate in Physics at the same anchors as the models. */
 (function (window) {
   'use strict';
   var G = window.G, definitions = [], ids = Object.create(null);
@@ -73,7 +74,8 @@
       return definitions.filter(function (npc) { return npc.map === game.world.mapId; }).map(function (npc) {
         var point = G.Story.anchor(npc.at, game.world);
         return point ? { id: npc.id, name: npc.name, x: point.x, y: point.y,
-          kind: 'npc', robe: npc.robe || [76, 100, 100], yaw: npc.yaw || 0 } : null;
+          kind: 'npc', r: 12, immovable: true,
+          robe: npc.robe || [76, 100, 100], yaw: npc.yaw || 0 } : null;
       }).filter(Boolean);
     }
   };

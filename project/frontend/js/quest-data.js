@@ -24,7 +24,7 @@
       rewards: { coins: 20, reputation: 1 } }
   ]);
 
-  G.Dialogue.define([
+  var dialogues = [
     { id: 'keeper', npc: 'keeper', name: '守灯人 · 阿衡', start: 'root', nodes: {
       root: { dialogueType: 'speech', speakerId: 'keeper', text: '灯还亮着。只要它亮着，门厅里那些东西就不敢近前。\n要我搭把手，或者要我说点什么，都行。按 Q 能看你手上的差事。', choices: [
         { label: '我能做些什么？', next: 'work' },
@@ -83,7 +83,64 @@
         ] }
       }
     }
+  ];
+
+  // 保留 root / work 的选项下标：旧存档中的 dialogue-select 仍可安全结算。
+  // 新交谈进入独立菜单；所有“返回”都指向该菜单，不会再次展开旧的长列表。
+  function page(source, text, choices) {
+    return Object.assign({}, source, { text: text, choices: choices });
+  }
+  function visibleChoice(option) {
+    return Object.assign({}, option, { hideWhenLocked: true });
+  }
+  var keeper = dialogues[0], k = keeper.nodes, root = k.root.choices, work = k.work.choices;
+  k.menu = page(k.root, '灯还亮着。有什么事，慢慢说。', [
+    { label: '我能做什么？', next: 'tasks' },
+    { label: '聊聊这座宅子', next: 'topics' },
+    root[7], root[8], root[9]
   ]);
+  k.tasks = page(k.work, '有能接下的差事，或已经办妥的，就在这里告诉我。\n手上还没办完的委托，记在任务日志里。', [
+    visibleChoice(root[1]), visibleChoice(root[2]), visibleChoice(root[3]),
+    visibleChoice(work[0]), visibleChoice(work[1]), visibleChoice(work[2]),
+    { label: '返回主菜单', next: 'menu' }, { label: '我这就去。' }
+  ]);
+  k.topics = page(k.root, '这宅子里的事，你想问哪一桩？', [
+    root[5], root[6], root[4], work[3],
+    { label: '返回主菜单', next: 'menu' }, { label: '再会。' }
+  ]);
+  k.accepted.choices = [
+    { label: '返回主菜单', next: 'menu' },
+    { label: '还有别的委托吗？', next: 'tasks' }, { label: '出发。' }
+  ];
+  k.embersDone.choices = [
+    { label: '返回主菜单', next: 'menu' },
+    { label: '听听新委托', next: 'tasks' }, { label: '收下报酬，告辞。' }
+  ];
+  k.supplies.choices = [{ label: '返回主菜单', next: 'menu' }, { label: '我这就去。' }];
+  keeper.start = 'menu';
+
+  var gardener = dialogues[1], q = gardener.nodes, garden = q.root.choices;
+  q.menu = page(q.root, q.root.text, [
+    { label: '打听庭院的事', next: 'topics' }, garden[3], garden[4]
+  ]);
+  q.topics = page(q.root, '庭院的路我熟。宅里的人……你想知道什么？', [
+    garden[0], garden[1], garden[2],
+    { label: '返回主菜单', next: 'menu' }, { label: '祝你平安。' }
+  ]);
+  q.message.choices.push({ label: '继续交谈', next: 'menu' });
+  q.directions.choices = [{ label: '返回主菜单', next: 'menu' }, { label: '谢谢，再会。' }];
+  gardener.start = 'menu';
+
+  dialogues.forEach(function (tree) {
+    Object.keys(tree.nodes).forEach(function (key) {
+      (tree.nodes[key].choices || []).forEach(function (option) {
+        if (option.next === 'root') option.next = 'menu';
+        if (option.next === 'work') option.next = 'tasks';
+        if (option.label === '返回') option.label = '返回主菜单';
+      });
+    });
+  });
+  G.Dialogue.define(dialogues);
   G.NPCs.define([
     { id: 'keeper', name: '守灯人 · 阿衡', dialogue: 'keeper', map: 'ch1.hall', at: { x: 112, y: 496 }, robe: [94, 107, 119], yaw: .25,
       quests: ['keeper.embers', 'keeper.patrol', 'keeper.message'] },
