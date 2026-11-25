@@ -35,19 +35,69 @@
     return d;
   };
 
-  // Sword animation and gameplay share seconds, aim and blade endpoints.
-  // Runtime contacts/buffer are deliberately transient (not part of a save).
+  // 挥剑的动画与命中判定共用同一条轨迹：时间（秒）、朝向、手位与剑身端点。
+  // 三段：前摇 0–80 ms（剑从肩侧落到身后蓄势，不产生命中）、挥砍 80–170 ms
+  // （命中窗口，剑身水平扫过 ±1.15 rad）、后摇 170–330 ms（顺势带过后提剑回肩，不产生命中）。
+  // 运行期的接触表与输入缓冲只存于 WeakMap，不进存档。
   var attackStates = new WeakMap();
-  var attackConfig = Object.freeze({ duration: .33, windup: .07, activeEnd: .17,
-    settle: .23, buffer: .11, hitPause: .024, range: 62, padding: 4,
-    arc: 1.15, damage: 19, cd: .33, critChance: .18, critMul: 1.9, knockback: 130 });
-  // time, hand x/y/z, blade yaw/pitch, torso twist
-  var swordKeys = [[0,1,-10,14,-.65,.35,0], [.07,4,-10.5,19.5,-1.15,-.26,-.13],
-    [.17,5.8,-5.8,17.8,1.15,.18,.16], [.23,4.4,-6,16.5,1.28,.28,.11],
-    [.33,1,-10,14,-.65,.35,0]];
+  var attackTiming = { duration: .33, windup: .08, activeEnd: .17, settle: .24 };
+  // 关键姿态：手位 x/y/z（角色局部，x 向前、y 向左）、剑身偏航/俯仰、躯干扭转。
+  var SWORD_REST = [1,-10,14,-.5,-1.1,0];        // 剑斜立在右肩侧：出现与消失时的朝向
+  var SWORD_COCK = [3.4,-10.6,17.6,-1.15,0,-.15]; // 前摇终点：剑平举在右后方
+  var SWORD_END = [5.8,-5.8,16.6,1.15,.2,.17];    // 挥砍终点：剑尖略低，扫到左前方
+  var SWORD_FOLLOW = [4.4,-6,16,1.5,.3,.11];      // 顺势带过后停住
+  var STRIKE_EXIT = .6; // 挥砍结束时保留的角速度（相对平均速度），交给后摇减速
+  var FOLLOW_POWER = STRIKE_EXIT*(SWORD_END[3]-SWORD_COCK[3])/(attackTiming.activeEnd-attackTiming.windup)*
+    (attackTiming.settle-attackTiming.activeEnd)/(SWORD_FOLLOW[3]-SWORD_END[3]);
+  var BLADE_BASE = 6.8, BLADE_TIP = 27, BLADE_DROP = .1; // 手 → 武器骨 [2,0,-.1]，剑刃在网格里占 [4.8..25]
+  var swordLocal = new Float64Array(6);
   function attackSmooth(t) { t = G.clamp(t,0,1); return t*t*(3-2*t); }
+  function swordMix(a, b, u) { for (var i=0;i<6;i++) swordLocal[i]=a[i]+(b[i]-a[i])*u; }
+  // 角色局部空间里的剑：只依赖时间，动画、判定与范围推导都从这里取值。
+  function swordAt(t) {
+    var c=attackTiming, u;
+    if (t<=c.windup) swordMix(SWORD_REST,SWORD_COCK,attackSmooth(t/c.windup));
+    else if (t<=c.activeEnd) {
+      // 起步速度为零、越挥越快，末端带着余速离开命中窗口。
+      u=(t-c.windup)/(c.activeEnd-c.windup);
+      swordMix(SWORD_COCK,SWORD_END,(3-STRIKE_EXIT)*u*u+(STRIKE_EXIT-2)*u*u*u);
+    } else if (t<=c.settle) {
+      // 接住挥砍末速度并减到零，偏航角速度在 170 ms 处连续。
+      u=(t-c.activeEnd)/(c.settle-c.activeEnd);
+      swordMix(SWORD_END,SWORD_FOLLOW,1-Math.pow(1-u,FOLLOW_POWER));
+    } else {
+      // 收剑：先把剑提起来，再转回肩侧 —— 剑经过身前时已接近竖直，不会读成第二次横扫。
+      u=G.clamp((t-c.settle)/(c.duration-c.settle),0,1);
+      swordMix(SWORD_FOLLOW,SWORD_REST,attackSmooth(u));
+      swordLocal[3]=G.lerp(SWORD_FOLLOW[3],SWORD_REST[3],attackSmooth((u-.25)/.75));
+      swordLocal[4]=G.lerp(SWORD_FOLLOW[4],SWORD_REST[4],attackSmooth(u/.6));
+    }
+    return swordLocal;
+  }
+  // 由挥砍阶段的剑身轨迹推出判定范围（角色局部、水平面内，角色站立不动时）。
+  var attackSweep = (function () {
+    var c=attackTiming, reach=0, inner=Infinity, low=Infinity, high=-Infinity;
+    for (var i=0;i<=180;i++) {
+      var k=swordAt(c.windup+(c.activeEnd-c.windup)*i/180), cp=Math.cos(k[4]), sp=Math.sin(k[4]);
+      for (var end=0;end<2;end++) {
+        var along=(end?BLADE_TIP:BLADE_BASE)*cp-BLADE_DROP*sp;
+        var d=Math.hypot(k[0]+along*Math.cos(k[3]),k[1]+along*Math.sin(k[3]));
+        var z=k[2]-(end?BLADE_TIP:BLADE_BASE)*sp-BLADE_DROP*cp;
+        if(end)reach=Math.max(reach,d);else inner=Math.min(inner,d);
+        low=Math.min(low,z);high=Math.max(high,z);
+      }
+    }
+    return Object.freeze({ reach: reach, inner: inner, low: low, high: high,
+      from: SWORD_COCK[3], to: SWORD_END[3], blade: BLADE_TIP-BLADE_BASE });
+  })();
+  // range 只用于候选目标粗筛：剑尖最远距离 + 容差；真正的命中仍是剑身线段与目标体积相交。
+  var attackConfig = Object.freeze({ duration: attackTiming.duration, windup: attackTiming.windup,
+    activeEnd: attackTiming.activeEnd, settle: attackTiming.settle, buffer: .11, hitPause: .024,
+    range: Math.ceil(attackSweep.reach+4), padding: 4, arc: SWORD_END[3], damage: 19, cd: .33,
+    critChance: .18, critMul: 1.9, knockback: 130 });
   G.PlayerAttack = {
     config: attackConfig,
+    sweep: attackSweep,
     state: function (p, world) {
       var s = attackStates.get(p);
       if (!s || s.world !== world) {
@@ -72,25 +122,24 @@
     },
     pose: function (p, out, time, x, y, z) {
       var s = attackStates.get(p), t = time === undefined ? this.elapsed(p) : time;
-      var a = swordKeys[0], b = swordKeys[1];
-      for (var i=1;i<swordKeys.length;i++) { b=swordKeys[i]; a=swordKeys[i-1]; if(t<=b[0])break; }
-      var u=attackSmooth((t-a[0])/(b[0]-a[0]));
+      var k = swordAt(t);
       var facing = Number.isFinite(p.facing) ? p.facing : Math.atan2(p.dirY||0,p.dirX===undefined?1:p.dirX);
       var aim = s && s.active ? s.aim : facing;
       var release=attackSmooth((t-attackConfig.activeEnd)/(attackConfig.duration-attackConfig.activeEnd));
       aim += G.angleDiff(aim,facing)*release;
-      var c=Math.cos(aim), sn=Math.sin(aim), hx=G.lerp(a[1],b[1],u), hy=G.lerp(a[2],b[2],u);
-      out.yaw=aim; out.swing=G.lerp(a[4],b[4],u); out.pitch=G.lerp(a[5],b[5],u);
-      out.body=G.lerp(a[6],b[6],u); out.angle=aim+out.swing;
+      var c=Math.cos(aim), sn=Math.sin(aim), hx=k[0], hy=k[1];
+      out.yaw=aim; out.swing=k[3]; out.pitch=k[4];
+      out.body=k[5]; out.angle=aim+out.swing;
+      // weight 只管手臂与躯干从移动姿态过渡到出剑姿态；剑身朝向始终取 angle/pitch。
       out.weight=attackSmooth(t/.035)*(1-attackSmooth((t-attackConfig.settle)/(attackConfig.duration-attackConfig.settle)));
       out.phase=t<attackConfig.windup?'windup':t<attackConfig.activeEnd?'strike':t<attackConfig.duration?'recover':'idle';
       out.x=(x===undefined?p.x:x)+hx*c-hy*sn;
       out.y=(y===undefined?p.y:y)+hx*sn+hy*c;
-      out.z=(z===undefined?(p.z||0):z)+G.lerp(a[3],b[3],u);
+      out.z=(z===undefined?(p.z||0):z)+k[2];
       var ca=Math.cos(out.angle),sa=Math.sin(out.angle),cp=Math.cos(out.pitch),sp=Math.sin(out.pitch);
-      // Hand -> weapon offset [2,0,-.1], then blade [4.8..25] in the mesh.
-      out.baseX=out.x+6.8*ca*cp-.1*ca*sp; out.baseY=out.y+6.8*sa*cp-.1*sa*sp; out.baseZ=out.z-6.8*sp-.1*cp;
-      out.tipX=out.x+27*ca*cp-.1*ca*sp; out.tipY=out.y+27*sa*cp-.1*sa*sp; out.tipZ=out.z-27*sp-.1*cp;
+      // weight 为 1 时（35 ms 起至 settle，覆盖整个挥砍阶段）这两个端点与网格剑刃重合。
+      out.baseX=out.x+BLADE_BASE*ca*cp-BLADE_DROP*ca*sp; out.baseY=out.y+BLADE_BASE*sa*cp-BLADE_DROP*sa*sp; out.baseZ=out.z-BLADE_BASE*sp-BLADE_DROP*cp;
+      out.tipX=out.x+BLADE_TIP*ca*cp-BLADE_DROP*ca*sp; out.tipY=out.y+BLADE_TIP*sa*cp-BLADE_DROP*sa*sp; out.tipZ=out.z-BLADE_TIP*sp-BLADE_DROP*cp;
       return out;
     }
   };

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>行走与奔跑 · 动作预览</title>
+<style>
+:root{color-scheme:dark;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#15201d;color:#e9e3ce}
+*{box-sizing:border-box}body{max-width:1100px;margin:0 auto;padding:28px}h1{font-size:25px;margin:0 0 8px}h2{font-size:16px;margin:0 0 12px}p{color:#b2c0b3;line-height:1.7;font-size:13px;margin:0 0 20px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}article{padding:16px;background:#1c2d25;border:1px solid #415545}canvas{width:100%;display:block;image-rendering:pixelated;background:#111b16}.strip{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-top:12px}.strip canvas{border:1px solid #405341}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}button,select{font:inherit;font-size:13px;padding:9px 15px;border:1px solid #6f7e58;background:#293d2d;color:#e9e3ce;border-radius:4px;cursor:pointer}button[aria-pressed=true]{background:#bba269;color:#172219}#live{max-width:720px;margin:auto}#status{display:block;min-height:2em;margin-top:12px;color:#d5c696;font-size:13px}.engine{position:absolute;left:-10000px;width:960px;height:540px;border:0}
+@media(max-width:650px){body{padding:15px}.pair{gap:10px}article{padding:10px}.strip{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<h1>行走与奔跑</h1>
+<p>对照上身前倾、摆臂与抬膝。下方可切换行走、奔跑、停止和方向，观察实际动作的衔接。</p>
+<div class="pair">
+<article><h2>行走 · 140 单位/秒</h2><canvas id="walk" width="384" height="320"></canvas><div class="strip" id="walk-strip"></div></article>
+<article><h2>奔跑 · 200 单位/秒</h2><canvas id="run" width="384" height="320"></canvas><div class="strip" id="run-strip"></div></article>
+</div>
+<div class="controls">
+<button data-mode="walk" aria-pressed="true">行走</button><button data-mode="run" aria-pressed="false">奔跑</button><button data-mode="idle" aria-pressed="false">停止</button>
+<select id="direction" aria-label="移动方向"><option value="0.7853981633974483">东南</option><option value="0">东</option><option value="1.5707963267948966">南</option><option value="2.356194490192345">西南</option><option value="3.141592653589793">西</option><option value="-2.356194490192345">西北</option><option value="-1.5707963267948966">北</option><option value="-0.7853981633974483">东北</option></select>
+<button id="jump">短跳</button><button id="attack">攻击</button><button id="pause" aria-pressed="false">暂停</button>
+</div>
+<article><h2>连续切换</h2><canvas id="live" width="720" height="400"></canvas><output id="status">正在加载角色…</output></article>
+<iframe id="engine" class="engine" aria-hidden="true" tabindex="-1" title="动作预览游戏实例"></iframe>
+<script src="player-run-preview.js"></script>
+</body>
+</html>

@@ -1809,9 +1809,8 @@
   /* ============================================================
      没有地图站位的两个"人"
      陆廷舟只在地窖现身；残魂只有声音，身份也还没有揭开。
-     两人目前都没有立绘，所以对白旁不会出图（也不会拿主角的图顶上）。
-     以后画了图：在 G.Portrait.define({ sources: { master: { ownerId: 'master', src: '…' } } }) 里登记即可；
-     残魂要等剧情揭开它是谁，再把 identityPublic / visualized 打开。
+     两人的素材均在 portrait.js 按角色 ID 登记，陆廷舟现身说话时使用自己的立绘。
+     残魂仍保留声音演出：等剧情揭开身份并安排可见形象，再打开 identityPublic / visualized。
      ============================================================ */
   if (G.Portrait && G.Portrait.define) {
     G.Portrait.define({ characters: {

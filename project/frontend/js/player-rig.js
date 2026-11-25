@@ -305,6 +305,16 @@
   for (j = 0; j < 4; j++) triangle(ring + j, ring + (j + 1) % 4, tip, j % 2 ? 13 : 5);
   weaponTriangleEnd = materials.length;
 
+  // 下摆和前襟沿用骨盆/大腿双权重：腰带以上固定，衣角随抬腿让开护膝。
+  // 仍是原来的 22 根骨骼和网格；只调整低于腰线、原本僵硬绑定骨盆的衣料。
+  for (n = 0; n < vertices.length; n++) {
+    var cloth = vertices[n];
+    if (cloth[3] === 1 && cloth[4] === 1 && cloth[2] < 19.6) {
+      cloth[4] = cloth[1] >= 0 ? 14 : 17;
+      cloth[5] = 1 - Math.min(.6, (19.6 - cloth[2]) * .1);
+    }
+  }
+
   // 两份局部坐标就是 inverseBind * bindVertex；运行期只做两次刚体变换加权。
   aLocal = new Float64Array(vertices.length * 3); bLocal = new Float64Array(vertices.length * 3);
   aBone = new Uint8Array(vertices.length); bBone = new Uint8Array(vertices.length); weights = new Float64Array(vertices.length);
@@ -443,23 +453,52 @@
   function makePose() {
     return { player: null, world: null, matrices: new Float64Array(COUNT * 12), positions: new Float64Array(VERTICES * 3),
       rotations: new Float64Array(COUNT * 3), capePose: new Float64Array(7), indices: indices, materials: materialIds,
+      walkGait: new Float64Array(7), runGait: new Float64Array(7),
       occlusion: occlusion, ambient: ambient, occlusionStride: OCC_STRIDE,
       weaponTriangleStart: weaponTriangleStart, weaponTriangleEnd: weaponTriangleEnd, weaponVisible: false,
       sword: {}, move: 0, run: 0, air: 0, turn: 0, land: 0, attack: 0, hit: 0, time: 0, yaw: 0, rootYaw: 0, x: 0, y: 0, z: 0,
-      attackClock: -1, attackAim: 0 };
+      attackClock: -1, attackAim: 0, facing: 0, phase: 0, vx: 0, vy: 0, grounded: true };
   }
   var active = makePose(), preview = makePose();
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function yawOf(p) { return Math.round(Math.atan2(p.dirY || 0, p.dirX === undefined ? 1 : p.dirX) / (Math.PI / 4)) * Math.PI / 4; }
   function angleDelta(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
   function set(r, bone, x, y, z) { var k = bone * 3; r[k] = x; r[k + 1] = y; r[k + 2] = z; }
-  // 两段式腿部 IK：髋到踝的距离决定屈膝角，脚掌始终保持水平。
-  function leg(r, thigh, stride, move, air, rootBob) {
-    var x = stride * 5 * move + air * 1.8, lift = Math.max(0, stride) * 3 * move + air * 4.2;
+  function runWeight(p, speed) {
+    return G.Movement ? G.Movement.runWeight(p, speed) : clamp((speed / (p.speed || 140) - 1) / (200 / 140 - 1), 0, 1);
+  }
+  // 相位 0 从后方离地；先摆向前，再贴地回到后方。两个采样器输出脚位与重心，
+  // 在同一相位混合后才解 IK，切换步态不会换脚，也不会把两套膝角混成过伸的腿。
+  function walkGait(phase, out) {
+    for (var side = 0; side < 2; side++) {
+      var a = phase + side * Math.PI, swing = Math.max(0, Math.sin(a)), k = side * 3;
+      out[k] = -Math.cos(a) * 5;
+      out[k + 1] = swing * swing * 3;
+      out[k + 2] = 0;
+    }
+    // 略降骨盆，为迈开的支撑腿留出长度，避免 IK 夹到最大腿长后鞋底悬空。
+    out[6] = -1.05 + Math.sin(phase) * Math.sin(phase) * .5;
+  }
+  function runGait(phase, out) {
+    for (var side = 0; side < 2; side++) {
+      var cycle = phase / (Math.PI * 2) + side * .5;
+      cycle -= Math.floor(cycle);
+      // 60% 的周期用于抬膝收腿，40% 支撑，左右脚交替时有短暂腾空。
+      var swing = cycle < .6, t = swing ? cycle / .6 : (cycle - .6) / .4;
+      var lift = swing ? Math.pow(Math.sin(t * Math.PI), 2) : 0, k = side * 3;
+      out[k] = (swing ? -1 : 1) * Math.cos(t * Math.PI) * 6;
+      out[k + 1] = lift * 6.6;
+      out[k + 2] = lift * .28;
+    }
+    out[6] = -1.8 + .45 * Math.cos(phase * 2 - Math.PI * .2);
+  }
+  // 两段式腿部 IK：限制腿长，支撑脚保持水平；腾空时才允许脚尖下压。
+  function leg(r, thigh, x, lift, pitch, move, air, rootBob) {
+    x = x * move + air * 1.8; lift = lift * move + air * 4.2;
     var down = LEG + rootBob - lift, distance = clamp(Math.hypot(x, down), 2, LEG * .997);
     var hip = Math.atan2(-x, down) - Math.acos(clamp((THIGH * THIGH + distance * distance - SHIN * SHIN) / (2 * THIGH * distance), -1, 1));
     var knee = Math.PI - Math.acos(clamp((THIGH * THIGH + SHIN * SHIN - distance * distance) / (2 * THIGH * SHIN), -1, 1));
-    set(r, thigh, 0, hip, 0); set(r, thigh + 1, 0, knee, 0); set(r, thigh + 2, 0, -hip - knee, 0);
+    set(r, thigh, 0, hip, 0); set(r, thigh + 1, 0, knee, 0); set(r, thigh + 2, 0, -hip - knee + pitch * move * (1 - air), 0);
   }
   // Align a limb's local -Z axis with the segment. Full rigid transforms keep
   // the bracer, glove and sword attached while the elbow bends independently.
@@ -501,47 +540,62 @@
     var handYaw=Math.atan2(m[h+4],m[h]),handPitch=Math.asin(clamp(-m[h+8],-1,1)),handRoll=Math.atan2(m[h+9],m[h+10]);
     compose(m,13,-1,hx,hy,hz,handRoll*(1-w),handPitch+(pose.pitch-handPitch)*w,
       handYaw+angleDelta(handYaw,pose.angle)*w);
-    compose(m,20,13,2,0,-.1,0,0,0);
+    // 剑的朝向始终取共享轨迹（与命中判定同一份数据），不随手臂权重回落；
+    // 握点仍刚性固定在手骨的 [2,0,-.1] 处。权重为 1 时与手骨子级完全一致。
+    compose(m,20,-1,0,0,0,0,pose.pitch,pose.angle);
+    var g=20*12;
+    m[g+3]=hx+m[g]*2-m[g+2]*.1;m[g+7]=hy+m[g+4]*2-m[g+6]*.1;m[g+11]=hz+m[g+8]*2-m[g+10]*.1;
   }
   function evaluate(s, p, time) {
-    var r = s.rotations, yaw = yawOf(p), phase = p.walkPhase || 0;
+    var r = s.rotations, yaw = s.facing, phase = p.walkPhase || 0;
     s.weaponVisible = p.attacking > 0;
     var attackClock=G.PlayerAttack?G.PlayerAttack.elapsed(p):0;
-    if(s.weaponVisible && G.PlayerAttack) { G.PlayerAttack.pose(p,s.sword); yaw=s.sword.yaw; }
-    var stride = Math.sin(phase), breath = Math.sin(time * 1.8) * .07;
-    var bob = Math.abs(stride) * .8 * s.move * (1 - s.air) - s.land * .8;
+    if(s.weaponVisible && G.PlayerAttack) G.PlayerAttack.pose(p,s.sword);
     var attackWeight=s.weaponVisible&&G.PlayerAttack?s.sword.weight:0;
+    if (attackWeight) yaw += angleDelta(yaw, s.sword.yaw) * attackWeight;
     var twist=attackWeight?s.sword.body:0;
+    var run = s.run * (1 - s.air) * (1 - attackWeight), move = s.move * (1 - s.air);
+    var stride = -Math.cos(phase), runStride = -Math.cos(phase - Math.PI * .1);
+    var arm = stride + (runStride - stride) * run, breath = Math.sin(time * 1.8) * .07;
+    walkGait(phase, s.walkGait); runGait(phase, s.runGait);
+    var bob = (s.walkGait[6] + (s.runGait[6] - s.walkGait[6]) * run) * move - s.land * .8;
     // 出剑的手位在腰线上下，是与命中判定共用的数据；肩比手高出一截，
     // 所以挥砍时屈膝压低重心并前倾上身，把肩送到够得着的位置。
     var crouch = attackWeight * 2.2;
     r.fill(0);
     set(r, 0, 0, 0, yaw);
-    set(r, 2, 0, .045 * s.move + .045 * s.run - .07 * s.hit + .17 * attackWeight, -.06 * stride * s.move);
-    set(r, 3, .025 * stride * s.move*(1-attackWeight*.75), .035 * s.run + .15 * attackWeight, -.13 * s.turn*(1-attackWeight) + twist);
-    set(r, 4, 0, -.025 * s.move - .12 * attackWeight, .06 * s.turn - twist*.45);
-    set(r, 5, 0, -.025 * s.run - .14 * attackWeight, .035 * s.turn);
-    leg(r, 14, stride, s.move, s.air, bob - crouch); leg(r, 17, -stride, s.move, s.air, bob - crouch);
+    set(r, 2, 0, .045 * move + .20 * run - .07 * s.hit + .17 * attackWeight, -.06 * arm * move);
+    set(r, 3, .025 * arm * move*(1-attackWeight*.75), .14 * run + .15 * attackWeight,
+      -.13 * s.turn*(1-attackWeight) - .045 * arm * run + twist);
+    set(r, 4, 0, -.025 * move - .12 * run - .12 * attackWeight, .06 * s.turn - twist*.45);
+    set(r, 5, 0, -.11 * run - .14 * attackWeight, .035 * s.turn);
+    var speed=Math.hypot(p.vx||0,p.vy||0)||1;
+    var forward=1+(((p.vx||0)*Math.cos(yaw)+(p.vy||0)*Math.sin(yaw))/speed-1)*attackWeight;
+    for (var side = 0; side < 2; side++) {
+      var k = side * 3, walk = s.walkGait, running = s.runGait;
+      leg(r, side ? 17 : 14, (walk[k] + (running[k] - walk[k]) * run) * forward,
+        walk[k + 1] + (running[k + 1] - walk[k + 1]) * run, running[k + 2] * run,
+        move, s.air, bob + breath - crouch);
+    }
     if(attackWeight) {
-      var speed=Math.hypot(p.vx||0,p.vy||0)||1;
-      var forward=((p.vx||0)*Math.cos(yaw)+(p.vy||0)*Math.sin(yaw))/speed;
-      var side=(-(p.vx||0)*Math.sin(yaw)+(p.vy||0)*Math.cos(yaw))/speed;
-      leg(r,14,stride*forward,s.move,s.air,bob-crouch);leg(r,17,-stride*forward,s.move,s.air,bob-crouch);
-      r[14*3]=side*stride*.28*s.move;r[17*3]=-side*stride*.28*s.move;
+      var lateral=(-(p.vx||0)*Math.sin(yaw)+(p.vy||0)*Math.cos(yaw))/speed*attackWeight;
+      r[14*3]=lateral*stride*.28*move;r[17*3]=-lateral*stride*.28*move;
       r[16*3]=-r[14*3];r[19*3]=-r[17*3];
     }
     set(r, 6, 0, 0, .035 * s.turn); set(r, 10, 0, 0, -.035 * s.turn);
-    set(r, 7, .08 + s.run * .06, stride * (.32 + .13 * s.run) * s.move*(1-attackWeight*.7)-attackWeight*.25, .035+twist*.35);
-    set(r, 8, 0, -.16 - .25 * s.run - Math.max(0, -stride) * .16 * s.move-attackWeight*.32, 0);
+    // 屈肘的大幅反向摆臂；略微外展让护腕和手套避开胸甲、腰包与提灯。
+    set(r, 7, .08 + run * .16, arm * (.32 + .48 * run) * move*(1-attackWeight*.7)-attackWeight*.25, .035+twist*.35);
+    set(r, 8, 0, -.16 - .94 * run - Math.max(0, -arm) * (.16 + .08 * run) * move-attackWeight*.32, 0);
     set(r, 9, 0, .06, 0);
-    set(r, 11, -.08 - s.run * .06, -stride * .27 * s.move, -.035);
-    set(r, 12, 0, -.2 - s.run * .15, 0);
+    set(r, 11, -.08 - run * .16, -arm * (.27 + .53 * run) * move, -.035);
+    set(r, 12, 0, -.2 - .9 * run - Math.max(0, arm) * .24 * run * move, 0);
     set(r, 13, 0, .08, 0);
     set(r, 20, 0, 0, -.55);
     for (var bone = 0; bone < COUNT; bone++) {
       var b = bones[bone], k = bone * 3;
       compose(s.matrices, bone, b[1], bone ? b[2] : p.x, bone ? b[3] : p.y,
-        bone ? b[4] : (p.z || 0) + bob + breath - crouch, r[k], r[k + 1], r[k + 2]);
+        // 渲染石板位于 z=.5：整体抬高半单位，保留待机比例并让鞋底贴住实际表面。
+        bone ? b[4] : (p.z || 0) + .5 + bob + breath - crouch, r[k], r[k + 1], r[k + 2]);
     }
     if(s.weaponVisible && G.PlayerAttack) swordArm(s);
     for (var i = 0; i < VERTICES; i++) {
@@ -562,6 +616,7 @@
     cape[3] = Math.atan2(m[o + 4], m[o]); cape[4] = Math.asin(clamp(-m[o + 8], -1, 1));
     cape[5] = Math.atan2(m[o + 9], m[o + 10]); cape[6] = p.z || 0;
     s.x = p.x; s.y = p.y; s.z = p.z || 0; s.yaw = yawOf(p);
+    s.phase = phase; s.vx = p.vx || 0; s.vy = p.vy || 0; s.grounded = p.grounded !== false;
     // 遮蔽表在模型空间里烘焙；渲染层按根骨骼的实际朝向把光的方向转回来。
     s.rootYaw = yaw;
     s.attackClock=attackClock;s.attackAim=p.facing;
@@ -569,10 +624,13 @@
   function sample(p) {
     if (!p || !isFinite(p.x + p.y + (p.z || 0))) return null;
     if (active.player === p && active.x === p.x && active.y === p.y && active.z === (p.z || 0) && active.yaw === yawOf(p) &&
-        active.weaponVisible === (p.attacking>0) && active.attackAim === p.facing &&
+        active.phase === (p.walkPhase || 0) && active.vx === (p.vx || 0) && active.vy === (p.vy || 0) &&
+        active.grounded === (p.grounded !== false) && active.weaponVisible === (p.attacking>0) && active.attackAim === p.facing &&
         (!G.PlayerAttack || active.attackClock === G.PlayerAttack.elapsed(p))) return active;
-    preview.move = Math.hypot(p.vx || 0, p.vy || 0) > 1 ? 1 : 0;
-    preview.run = 0; preview.air = p.grounded === false ? 1 : 0; preview.turn = preview.land = preview.hit = 0;
+    var speed = Math.hypot(p.vx || 0, p.vy || 0);
+    preview.move = clamp(speed / (p.speed || 140), 0, 1);
+    preview.run = runWeight(p, speed); preview.air = p.grounded === false ? 1 : 0; preview.turn = preview.land = preview.hit = 0;
+    preview.facing = yawOf(p);
     preview.attack = p.attacking > 0 ? 1 : 0;
     evaluate(preview, p, 0); return preview;
   }
@@ -583,13 +641,15 @@
       if (!isFinite(p.x + p.y + (p.z || 0))) return;
       if (s.player !== p || s.world !== game.world || game.time < s.time || Math.hypot(p.x - s.x, p.y - s.y) > 64) {
         s.player = p; s.world = game.world; s.move = s.run = s.turn = s.land = s.attack = s.hit = 0;
-        s.air = p.grounded === false ? 1 : 0; s.yaw = yaw;
+        s.air = p.grounded === false ? 1 : 0; s.yaw = s.facing = yaw;
       }
       var speed = Math.hypot(p.vx || 0, p.vy || 0), response = 1 - Math.exp(-14 * frame);
-      s.move += ((speed > 1 ? 1 : 0) - s.move) * response;
-      s.run += (clamp((speed / (p.speed || 140) - 1) / (G.Movement ? G.Movement.runMultiplier - 1 : 200 / 140 - 1), 0, 1) - s.run) * response;
+      s.move += (clamp(speed / (p.speed || 140), 0, 1) - s.move) * response;
+      s.run += (runWeight(p, speed) - s.run) * response;
       s.air += ((p.grounded === false ? 1 : 0) - s.air) * response;
-      s.turn += (clamp(angleDelta(s.yaw, yaw) / frame / 12, -1, 1) - s.turn) * (1 - Math.exp(-10 * frame));
+      var turn = clamp(angleDelta(s.facing, yaw) * (1 - Math.exp(-18 * frame)), -10 * frame, 10 * frame);
+      s.facing += turn;
+      s.turn += (clamp(turn / frame / 12, -1, 1) - s.turn) * (1 - Math.exp(-10 * frame));
       s.attack += ((p.attacking > 0 ? 1 : 0) - s.attack) * (1 - Math.exp(-28 * frame));
       s.hit += ((p.hurtFlash > 0 ? 1 : 0) - s.hit) * response;
       s.land = Math.max(s.land * Math.exp(-14 * frame), p.justLanded ? Math.min(.65, (p.landImpact || 0) / 400) : 0);

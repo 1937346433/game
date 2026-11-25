@@ -36,7 +36,7 @@ QuestUI.syncDialogue → 窄屏 NPC 布局 → CSS 再次隐藏
 
 资源与测试的事实边界：
 
-- 正式立绘目录只有 `assets/portraits/cape-swordsman-lantern.png`；阿衡、青禾目前没有独立立绘。资源缺失应解释这两人的隐藏，不能用主角代替。
+- 2026-11-25 素材接入：正式目录保留主角立绘，并新增阿衡、青禾、沈鹤亭、岑九、老冯、杜婶、陆廷舟、残魂的同名 PNG。`portrait.js` 将这八张图分别绑定到 `keeper / gardener / chief / antiquarian / gatekeeper / mother / master / remnant`，每张图的 `ownerId` 与角色一致。残魂已有素材，但仍受身份与声音演出规则限制。
 - `story-data.js` 是程序化示例：21 条文本中有 13 条旁白、2 条“你”、4 条“石柱”、2 条“???”，均使用自动配置。它与正片的数据写法不同。
 - `endings-data.js:91–143` 的“系统测试”文本来自可选工厂，不会自动注入正片；手动调用时也会受未知姓名的地图回退影响。
 - `portrait.test.cjs:99,151` 将“旁白显示主角”和“未映射者跟随地图”固定为旧行为。`test/map.html:470–474` 直接调用石柱姓名映射，没有验证正片 `cellar.stele` 的空 who 数据。`dialogue.test.cjs` 使用无 DOM 环境且未加载 Portrait，不能验证立绘联动。现有测试通过不代表规则一致。
@@ -306,7 +306,7 @@ decidePortrait(input); // visible=true、state=thinking
 | --- | --- |
 | hall.awake 开头两句：地板、熄掉的灯 | 明确作为主角 thought，speakerId=wanderer，显示 thinking。 |
 | hall.awake 的回忆与楼上闷响、阿衡的外貌 | narration，默认隐藏；要表现主角反应另明确演出主体。 |
-| hall.awake 中阿衡的话 | speech + keeper。第一句的显示姓名是"苍老的声音"，身份仍是 keeper；阿衡没有自己的图，因此隐藏，不借用主角。 |
+| hall.awake 中阿衡的话 | speech + keeper。第一句的显示姓名是"苍老的声音"，身份仍是 keeper；显示阿衡自己的立绘。 |
 | hall.awake 的"先说什么"与第一章其余的内心抉择 | thought 类型的 choice，显示主角，默认 thinking。 |
 | hall.awake 末句：WASD／E／J／Q | system，隐藏。 |
 | cellar.enter “比楼上冷得多” | 可明确作为主角 thought，显示；后面的石壁与脚步描写归 narration，隐藏。 |
@@ -314,9 +314,9 @@ decidePortrait(input); // visible=true、state=thinking
 | hall.lamp 与 courtyard.lamp，及点亮后的反馈 | 相同 narration 规则，隐藏；开门的动作结果同样隐藏。 |
 | cellar.stele 与庭院／林间长椅刻字 | 原文归 document，调查／重复反馈归 narration，均隐藏；不能依赖把 who 改成“石柱”来关图。 |
 | cellar.altar 的未知呼唤 | 环境叙述隐藏；拆出的未知声音为 speech + unknown，也隐藏。 |
-| 阿衡、青禾现场对白 | speech + keeper／gardener，auto；当前无各自资源，因此隐藏，补齐资源后自然显示各自人物。主角回复独立用 wanderer。 |
-| 第一章新增人物：都长、岑九、老冯、杜婶 | 同上：speech + chief／antiquarian／gatekeeper／mother，由 NPCs.define 登记，无图则隐藏。 |
-| 陆廷舟（只在地窖现身，不是 NPC） | speech + master；在 chapter1-data.js 末尾登记为地窖的角色，尚无图，隐藏。 |
+| 阿衡、青禾现场对白 | speech + keeper／gardener，auto；显示各自同名 PNG。主角回复独立用 wanderer。 |
+| 第一章新增人物：都长、岑九、老冯、杜婶 | speech + chief／antiquarian／gatekeeper／mother，由 NPCs.define 登记，显示各自同名 PNG。 |
+| 陆廷舟（只在地窖现身，没有地图交互站位） | speech + master；在 chapter1-data.js 末尾登记为地窖的角色，显示陆廷舟.png。 |
 | 残魂 | speech + remnant，显示姓名先是"？？？"后是"残魂"。只有声音且身份未揭开：登记为 identityPublic=false、visualized=false，始终隐藏；主角开口的答话用 speech + wanderer，照常显示。 |
 | 程序化示例中的“旁白” | narration 默认隐藏；确需主角演出时改 thought 或显式旁白焦点。石柱、??? 仍按 document／unknown 隐藏。 |
 | EndingsData.demoEvent 的“系统测试” | system，所有地图一致隐藏。 |

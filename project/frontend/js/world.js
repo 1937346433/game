@@ -481,6 +481,14 @@
     recoveryDelay: 1,
     resumeStamina: 20,
     blendPerSecond: 6,
+    // 两种步态共用距离驱动的相位；跑步每步长 20%，步频仍随实际速度提高。
+    runStrideScale: 1.2,
+    runWeight: function (p, speed) {
+      return G.clamp((speed / Math.max(1, p.speed) - 1) / (this.runMultiplier - 1), 0, 1);
+    },
+    phasePerDistance: function (p, speed) {
+      return 11 / Math.max(1, p.speed) / (1 + (this.runStrideScale - 1) * this.runWeight(p, speed));
+    },
     capture: function (p) {
       return p ? { stamina: p.stamina, recoveryDelay: p.staminaDelay, exhausted: p.runExhausted } : null;
     },

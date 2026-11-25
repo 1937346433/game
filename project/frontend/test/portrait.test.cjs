@@ -75,7 +75,7 @@ test('null, false and id:null have the same hiding meaning', () => {
 
 test('NPC resources are owned by their character; missing and mismatched resources hide', () => {
   const r = runtime({ reduced: true });
-  r.P.define({ characters: { keeper: { identityPublic: true, visualized: true, portraitId: 'keeper' } } });
+  r.P.define({ sources: { keeper: null }, characters: { keeper: { identityPublic: true, visualized: true, portraitId: 'keeper' } } });
   const cmd = speech({ speakerId: 'keeper', who: '阿衡' });
   r.P.setNode(cmd, r.game); hidden(r); assert.equal(r.P.current().reason, 'asset_missing');
   r.P.setNode({ ...cmd, portrait: 'wanderer' }, r.game); hidden(r);

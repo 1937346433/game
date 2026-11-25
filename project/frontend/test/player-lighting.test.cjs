@@ -18,10 +18,11 @@ function rigOnly() {
   for (const file of ['core.js', 'player-rig.js', 'lights.js']) vm.runInContext(read(file), context);
   return context.G;
 }
-// 模型空间里按材质取顶点范围：绑定姿态、朝向 +x、脚底在 z = 0。
+// 按材质量模型相对石板表面（z=.5）的比例，去除运行时的整体地面偏移。
 function bindPose(G) {
   const p = player(); p.dirX = 1; p.dirY = 0;
-  const pose = G.PlayerRig.sample(p), ranges = new Map();
+  const source = G.PlayerRig.sample(p), pose = { ...source,
+    positions: Float64Array.from(source.positions, (v, i) => i % 3 === 2 ? v - .5 : v) }, ranges = new Map();
   for (let t = 0; t < pose.weaponTriangleStart; t++) {
     const material = pose.materials[t];
     if (!ranges.has(material)) ranges.set(material, { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity });
@@ -99,7 +100,7 @@ const luminance = c => c.r * .3 + c.g * .59 + c.b * .11;
 
 test('bind pose follows the portrait landmarks from sole to cap', () => {
   const G = rigOnly(), { ranges, player: p } = bindPose(G), rig = G.PlayerRig;
-  const z = name => rig.joint(p, name).z;
+  const z = name => rig.joint(p, name).z - .5;
   let top = -Infinity, bottom = Infinity;
   for (const r of ranges.values()) { top = Math.max(top, r.maxZ); bottom = Math.min(bottom, r.minZ); }
   assert.ok(Math.abs(top - 38) < .05 && bottom > 0 && bottom < .3, 'Figure stands 38 units tall on the floor');

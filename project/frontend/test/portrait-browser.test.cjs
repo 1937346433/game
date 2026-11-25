@@ -12,7 +12,8 @@ async function main() {
   assert.ok(edge, 'Chromium browser required');
   const temp = fs.realpathSync(os.tmpdir()), profile = fs.mkdtempSync(path.join(temp, 'abyss-portrait-'));
   const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const url = process.argv.includes('--file') ? pathToFileURL(path.resolve(__dirname, '../index.html')).href : 'http://127.0.0.1:' + server.address().port + '/index.html';
+  const localFile = process.argv.includes('--file'), origin = 'http://127.0.0.1:' + server.address().port;
+  const url = localFile ? pathToFileURL(path.resolve(__dirname, '../index.html')).href : origin + '/index.html';
   const child = spawn(edge, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true });
   const exited = new Promise(resolve => { child.once('exit', resolve); child.once('error', resolve); });
   let ws, sequence = 0; const pending = new Map(), errors = [];
@@ -51,15 +52,28 @@ async function main() {
     if (reason) assert.equal(s.portrait.reason, reason);
     return s;
   }
+  async function assertPreviousHidden() {
+    const previous = await evaluate('(()=>{const p=document.getElementById("portrait-previous"),s=getComputedStyle(p);return {src:p.getAttribute("src"),display:s.display,visibility:s.visibility,opacity:s.opacity};})()');
+    assert.ok(previous.display === 'none' || previous.visibility === 'hidden' || Number(previous.opacity) === 0,
+      'inactive portrait layer must not paint a missing-image frame: ' + JSON.stringify(previous));
+  }
   async function assertShown(id, emphasis) {
     await wait('G.Portrait.visible()'); const s = await state();
     assert.equal(s.portrait.id, id); assert.equal(s.portrait.state, emphasis);
     assert.equal(s.show, true); assert.equal(s.aria, 'false'); assert.equal(s.column, true); assert.notEqual(s.display, 'none');
+    if (!await evaluate('document.getElementById("portrait").classList.contains("switching")')) await assertPreviousHidden();
     return s;
   }
   async function viewport(width) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: false });
     await wait('innerWidth===' + width); await evaluate('G.Game.resize();G.QuestUI.update(G.Game);G.Portrait.refresh()');
+  }
+  async function shot(name) {
+    if (!process.argv.includes('--screenshots')) return;
+    await evaluate('G.Story.update(G.Game,10);G.Game.render(1/60)'); await delay(80);
+    const dir = path.resolve(__dirname, '../../../output/npc-portraits'); fs.mkdirSync(dir, { recursive: true });
+    const result = await command('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(dir, name + '.png'), Buffer.from(result.data, 'base64'));
   }
   async function intercept(pattern) {
     requests.clear();
@@ -89,14 +103,18 @@ async function main() {
     await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await load();
     await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await intercept('*assets/portraits/cape-swordsman-lantern.png');
+    if (!localFile) await intercept('*assets/portraits/cape-swordsman-lantern.png');
     await evaluate('G.Game.startStory("ch1.hall");G.Game.update(0);');
-    await wait('G.Portrait.current().status==="loading"');
-    for (let i = 0; i < 100 && requests.size === 0; i++) await delay(20);
-    assert.ok(requests.size > 0, 'intercepted real portrait load');
-    const loading = await assertHidden('asset_loading');
-    assert.equal(loading.portrait.targetId, 'wanderer'); assert.equal(loading.display, 'none'); assert.equal(loading.sceneColumn, false);
-    await release(); await assertShown('wanderer', 'thinking');
+    // Chromium's Fetch interception applies to network requests, not file:// images.
+    if (!localFile) {
+      await wait('G.Portrait.current().status==="loading"');
+      for (let i = 0; i < 100 && requests.size === 0; i++) await delay(20);
+      assert.ok(requests.size > 0, 'intercepted real portrait load');
+      const loading = await assertHidden('asset_loading');
+      assert.equal(loading.portrait.targetId, 'wanderer'); assert.equal(loading.display, 'none'); assert.equal(loading.sceneColumn, false);
+      await release();
+    }
+    await assertShown('wanderer', 'thinking');
     assert.equal(await evaluate('(()=>{const p=document.getElementById("portrait").getBoundingClientRect(),d=document.querySelector(".dlg-box").getBoundingClientRect();return p.right<=d.left||d.right<=p.left;})()'), true);
     console.log('PASS real asset loading, accessibility and separate portrait layout');
 
@@ -104,13 +122,13 @@ async function main() {
     await evaluate('G.Story.update(G.Game,.5)'); await assertShown('wanderer', 'thinking');
     await advanceSay(); await assertHidden('narration_without_focus');
     await advanceSay(); await assertHidden('narration_without_focus');
-    // The keeper speaks before he has art of his own: hidden for want of an asset, never replaced by the protagonist.
-    await advanceSay(); assert.equal(await evaluate('G.Story.ui().speakerId'), 'keeper'); await assertHidden('asset_missing');
+    // The keeper owns his portrait even when the first line uses a descriptive display name.
+    await advanceSay(); assert.equal(await evaluate('G.Story.ui().speakerId'), 'keeper'); await assertShown('keeper', 'speaking');
     await advanceSay(); await assertHidden('narration_without_focus');
-    await advanceSay(); await assertHidden('asset_missing');
+    await advanceSay(); await assertShown('keeper', 'speaking');
     await advanceSay(); assert.equal(await evaluate('G.Story.ui().kind'), 'choice'); await assertShown('wanderer', 'thinking');
     await press();
-    for (let line = 0; line < 4; line++) { await assertHidden('asset_missing'); await advanceSay(); }
+    for (let line = 0; line < 4; line++) { await assertShown('keeper', 'speaking'); await advanceSay(); }
     await assertHidden('text_only');
     assert.equal(await evaluate('G.Story.flag("ch1_序章")'), 1);
     await advanceSay(); await assertHidden('dialogue_inactive');
@@ -123,17 +141,45 @@ async function main() {
         await start([say({ dialogueType, speakerId: null })]); await assertHidden();
       }
     }
-    await evaluate('G.Story.suspendRuntime();G.Game.state="playing";G.Game.loadMap("ch1.hall");G.Story.suspendRuntime();G.Dialogue.start("keeper",G.Game);');
-    const missing = await assertHidden('asset_missing');
-    assert.equal(missing.ui.speakerId, 'keeper'); assert.equal(missing.ui.sessionType, 'npc');
-    console.log('PASS all four maps agree and NPC without artwork cannot use the protagonist');
+    const cast = [
+      ['keeper', '阿衡', 'ch1.hall'], ['gardener', '青禾', 'ch1.courtyard'],
+      ['chief', '沈鹤亭', 'ch1.office'], ['antiquarian', '岑九', 'ch1.antique'],
+      ['gatekeeper', '老冯', 'ch1.town'], ['mother', '杜婶', 'ch1.town'],
+      ['master', '陆廷舟', 'ch1.cellar']
+    ];
+    for (const [id, name, map] of cast) {
+      await evaluate('G.Story.suspendRuntime();G.Game.state="playing";G.Game.loadMap(' + JSON.stringify(map) + ');G.Story.suspendRuntime();');
+      if (id === 'master') await evaluate('G.Story.start("cellar.master.talk",G.Game)');
+      else await evaluate('G.Dialogue.start(' + JSON.stringify(id) + ',G.Game);G.QuestUI.update(G.Game);');
+      const shown = await assertShown(id, 'listening');
+      assert.equal(shown.ui.speakerId, id);
+      assert.equal(shown.src, 'assets/portraits/' + name + '.png');
+      assert.equal(await evaluate('document.getElementById("portrait-image").naturalWidth'), 1024);
+      if (id !== 'master') assert.equal(shown.ui.sessionType, 'npc');
+      await shot(id);
+    }
+    // Binding artwork does not reveal a voice-only character before the story does.
+    for (const who of ['？？？', '残魂']) {
+      await start([say({ speakerId: 'remnant', who })]); await assertHidden('identity_unrevealed');
+    }
+    await evaluate('G.Portrait.define({characters:{remnant:{identityPublic:true}}})');
+    await assertHidden('voice_only');
+    await evaluate('G.Portrait.define({characters:{remnant:{visualized:true}}})');
+    const remnant = await assertShown('remnant', 'speaking');
+    assert.equal(remnant.src, 'assets/portraits/残魂.png');
+    assert.equal(await evaluate('document.getElementById("portrait-image").naturalWidth'), 1024);
+    await evaluate('G.Portrait.define({characters:{remnant:{identityPublic:false,visualized:false}}})');
+    await assertHidden('identity_unrevealed');
+    console.log('PASS all eight named PNG assets load, seven shipped characters display their own portraits, and the remnant keeps its story gates');
+
+    await evaluate('G.Story.suspendRuntime();G.Game.state="playing";G.Game.loadMap("ch1.hall");G.Story.suspendRuntime();');
 
     await start([thought({ portrait: { visibleWhen: 'portrait_ready' } })]); await assertHidden('condition_false');
     await evaluate('G.Story.setFlag("portrait_ready",1)'); await assertShown('wanderer', 'thinking');
     await evaluate('G.Story.setFlag("portrait_ready",0)'); await assertHidden('condition_false');
     await evaluate('G.Story.setFlag("portrait_ready",1)'); await assertShown('wanderer', 'thinking');
 
-    await evaluate('G.Portrait.define({sources:{keeper:{ownerId:"keeper",src:"assets/portraits/portrait-test-keeper.svg"}}})');
+    await evaluate('G.Portrait.define({sources:{keeper:{ownerId:"keeper",src:' + JSON.stringify(origin + '/assets/portraits/portrait-test-keeper.svg') + '}}})');
     await intercept('*portrait-test-keeper.svg');
     await start([say(), choice({ speakerId: 'keeper', who: '守灯人 · 阿衡', portrait: { state: 'tense' } })], 'npc');
     await assertShown('wanderer', 'speaking'); await advanceSay();
@@ -146,6 +192,38 @@ async function main() {
     await release(artwork);
     const keeper = await assertShown('keeper', 'tense'); assert.equal(keeper.previous, null);
     console.log('PASS dynamic conditions and cross-character loading without the previous speaker');
+
+    // Exercise the actual CSS cascade as well as the renderer's switching class.
+    const expression = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="700"><rect width="300" height="700" fill="#795d42"/></svg>').toString('base64');
+    await evaluate('G.Portrait.define({sources:{keeper:{ownerId:"keeper",src:' + JSON.stringify(keeper.src) + ',expressions:{test:' + JSON.stringify(expression) + '}}}})');
+    await wait('G.Portrait.current().targetStatus==="shown"');
+    await evaluate('G.Portrait.show("keeper",{expression:"test",state:"listening"})');
+    await wait('G.Portrait.current().expression==="test"');
+    await assertShown('keeper', 'listening');
+    await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    const fading = await evaluate(`(()=>{
+      G.Portrait.show('keeper',{state:'listening'});
+      const root=document.getElementById('portrait'), previous=document.getElementById('portrait-previous');
+      const animation=previous.getAnimations().find(a=>a.animationName==='portraitImageOut');
+      if(animation){animation.pause();animation.currentTime=90;}
+      const style=getComputedStyle(previous);
+      return {switching:root.classList.contains('switching'),src:previous.getAttribute('src'),display:style.display,opacity:Number(style.opacity),animated:!!animation};
+    })()`);
+    assert.equal(fading.switching, true); assert.equal(fading.src, expression);
+    assert.equal(fading.animated, true); assert.notEqual(fading.display, 'none');
+    assert.ok(fading.opacity > 0 && fading.opacity < .68, 'loaded previous portrait still fades out');
+    await wait('!document.getElementById("portrait").classList.contains("switching")');
+    assert.equal((await state()).previous, null); await assertPreviousHidden();
+    for (const emphasis of ['speaking', 'listening', 'thinking', 'tense']) {
+      await evaluate('G.Portrait.setState(' + JSON.stringify(emphasis) + ')');
+      await assertShown('keeper', emphasis);
+    }
+    await evaluate('G.Portrait.show("keeper",{expression:"test",state:"tense"})');
+    await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await assertPreviousHidden();
+    await wait('!document.getElementById("portrait").classList.contains("switching")');
+    await assertShown('keeper', 'tense');
+    console.log('PASS inactive image layers stay hidden in every emphasis state; expression crossfade, cleanup and reduced motion remain intact');
 
     await viewport(700);
     const mobile = await assertHidden('layout_blocked');

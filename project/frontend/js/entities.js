@@ -195,7 +195,7 @@
         p.movementState = 'land';
       }
     }
-    if (p.grounded !== false && moving) p.walkPhase += distance * 11 / Math.max(1, p.speed);
+    if (p.grounded !== false && moving) p.walkPhase += distance * config.phasePerDistance(p, distance / dt);
 
     // 外力独立于受控速度、步态与体力；空中也走同一套水平碰撞。
     updatePlayerKnockback(g, dt);

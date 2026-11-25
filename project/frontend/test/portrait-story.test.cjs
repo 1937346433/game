@@ -40,7 +40,7 @@ test('every shipped display node has explicit semantic metadata and valid policy
 });
 
 test('first-chapter opening follows thought, narration, NPC speech, inner choice and tutorial rules through the actual interpreter', () => {
-  const r = runtime({ story: true, reduced: true }); shipped(r);
+  const r = npcRuntime({ reduced: true }); r.load('quest-data'); shipped(r);
   const ui = () => r.G.Story.ui();
   r.G.Story.start('hall.awake', r.game);
   assert.equal(ui().dialogueType, 'thought'); assert.equal(ui().speakerId, 'wanderer');
@@ -49,17 +49,19 @@ test('first-chapter opening follows thought, narration, NPC speech, inner choice
   r.G.Story.update(r.game, .5); assert.equal(ui().dialogueType, 'thought'); assert.equal(r.P.visible(), true);
   r.finishLine(); assert.equal(ui().dialogueType, 'narration'); assert.equal(r.P.visible(), false);
   r.finishLine(); assert.equal(ui().dialogueType, 'narration'); assert.equal(r.P.visible(), false);
-  // The keeper has no art of his own yet: his lines must never borrow the protagonist's portrait.
+  // The shipped keeper uses his own asset, including lines with a descriptive display name.
   r.finishLine(); assert.equal(ui().dialogueType, 'speech'); assert.equal(ui().speakerId, 'keeper');
-  assert.equal(ui().who, '苍老的声音'); assert.equal(r.P.visible(), false); assert.equal(r.P.current().targetId, null);
+  assert.equal(ui().who, '苍老的声音'); assert.equal(r.P.visible(), false); assert.equal(r.P.current().targetId, 'keeper');
+  r.loads.at(-1).load(); assert.equal(r.P.current().id, 'keeper');
   r.finishLine(); assert.equal(ui().dialogueType, 'narration');
   r.finishLine(); assert.equal(ui().speakerId, 'keeper'); assert.equal(ui().who, '守灯人 · 阿衡');
+  assert.equal(r.P.current().id, 'keeper');
   r.finishLine(); assert.equal(ui().kind, 'choice'); assert.equal(ui().dialogueType, 'thought'); assert.equal(ui().speakerId, 'wanderer');
   assert.equal(ui().choiceCount, 3); assert.equal(r.P.visible(), true); assert.equal(r.P.current().state, 'thinking');
   r.press();
   let replies = 0;
   for (; replies < 12 && ui().dialogueType !== 'system'; replies++) {
-    assert.equal(ui().speakerId, 'keeper'); assert.equal(r.P.visible(), false); r.finishLine();
+    assert.equal(ui().speakerId, 'keeper'); assert.equal(r.P.current().id, 'keeper'); r.finishLine();
   }
   assert.equal(replies, 4, 'one answer to the chosen opening line, then the three-line briefing');
   assert.equal(ui().dialogueType, 'system'); assert.equal(r.P.visible(), false);
@@ -98,7 +100,8 @@ test('NPC compilation defaults to its own identity, preserves unnamed narration 
     narration: { who: '', text: '灯光摇晃了一下。' } });
   r.G.Dialogue.start('conversation', r.game);
   assert.equal(r.G.Story.ui().speakerId, 'keeper'); assert.equal(r.G.Story.ui().who, '守灯人');
-  assert.equal(r.P.current().reason, 'asset_missing'); assert.equal(r.P.visible(), false);
+  assert.equal(r.P.current().reason, 'asset_loading'); assert.equal(r.P.visible(), false);
+  r.loads.at(-1).load(); assert.equal(r.P.current().id, 'keeper');
   r.press(); assert.equal(r.G.Story.ui().speakerId, 'wanderer'); assert.equal(r.G.Story.ui().who, '');
   r.loads.at(-1).load(); assert.equal(r.P.current().state, 'thinking');
   r.finishLine(); assert.equal(r.G.Story.ui().who, ''); assert.equal(r.G.Story.ui().dialogueType, 'narration'); assert.equal(r.P.visible(), false);

@@ -790,8 +790,9 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   transition: opacity 180ms ease, filter 200ms ease, transform 200ms ease;
 }
 
-.portrait-previous { opacity: 0; }
-.portrait.switching .portrait-previous { animation: portraitImageOut 180ms ease both; }
+/* 旧图层仅在有图片的表情切换中绘制，避免强调样式覆盖 opacity 后露出空图片边框。 */
+.portrait-previous { display: none; opacity: 0; }
+.portrait.switching .portrait-previous[src] { display: block; animation: portraitImageOut 180ms ease both; }
 .portrait.switching #portrait-image { animation: portraitImageIn 180ms ease both; }
 
 .portrait[data-state="listening"] .portrait-image,
@@ -803,8 +804,6 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
 .portrait[data-state="tense"] .portrait-image {
   filter: brightness(1.10) saturate(.82) drop-shadow(0 3px 10px rgba(240, 201, 135, .22));
 }
-/* 旧图只在换图的 180ms 内可见，不受静态强调状态的 opacity 覆盖。 */
-.portrait .portrait-image.portrait-previous { opacity: 0; }
 .portrait.loading { opacity: 0; animation: none; }
 
 .dialogue-scene > .dialogue {
@@ -854,7 +853,8 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); }
   .portrait, .portrait-image { transition: none; }
   .portrait.entering,
   .portrait.switching #portrait-image,
-  .portrait.switching .portrait-previous { animation: none; }
+  .portrait.switching .portrait-previous[src] { animation: none; }
+  .portrait.switching .portrait-previous[src] { display: none; }
   .portrait, .portrait-image { transform: none !important; }
 }
 

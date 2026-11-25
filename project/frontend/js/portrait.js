@@ -5,7 +5,17 @@
   'use strict';
   var G = window.G, Rules = G && G.PortraitRules;
   if (!Rules) return;
-  var sources = { wanderer: { ownerId: 'wanderer', src: 'assets/portraits/cape-swordsman-lantern.png' } };
+  var sources = {
+    wanderer: { ownerId: 'wanderer', src: 'assets/portraits/cape-swordsman-lantern.png' },
+    keeper: { ownerId: 'keeper', src: 'assets/portraits/阿衡.png' },
+    gardener: { ownerId: 'gardener', src: 'assets/portraits/青禾.png' },
+    chief: { ownerId: 'chief', src: 'assets/portraits/沈鹤亭.png' },
+    antiquarian: { ownerId: 'antiquarian', src: 'assets/portraits/岑九.png' },
+    gatekeeper: { ownerId: 'gatekeeper', src: 'assets/portraits/老冯.png' },
+    mother: { ownerId: 'mother', src: 'assets/portraits/杜婶.png' },
+    master: { ownerId: 'master', src: 'assets/portraits/陆廷舟.png' },
+    remnant: { ownerId: 'remnant', src: 'assets/portraits/残魂.png' }
+  };
   var characters = { wanderer: { identityPublic: true, portraitId: 'wanderer', player: true } };
   var scenes = Object.create(null), assetStates = Object.create(null);
   var node = null, game = null, sceneId = null, target = null, rendered = null;

@@ -36,9 +36,16 @@
     var yaw = Math.atan2(player.dirY, player.dirX);
     yaw = Math.round(yaw / (Math.PI / 4)) * (Math.PI / 4);
     var fx = Math.cos(yaw), fy = Math.sin(yaw);
-    // 和 views/entities.js 的脚步相位一致，只从当前没有抬起的那只脚发射。
+    // 角色骨架在场时选实际较低的脚，转身、跑步腾空与过渡不会把尘留在旧脚位。
+    var rig = G.PlayerRig && G.PlayerRig.sample(player), footZ = 0;
     var stride = Math.sin(phase || 0), foot = stride >= 0 ? -1 : 1;
-    var footX = 1 + stride * foot * 3;
+    var footX = 1 + stride * foot * 3, footY = foot * 5;
+    if (rig && !landing) {
+      var m = rig.matrices, bone = m[16 * 12 + 11] <= m[19 * 12 + 11] ? 16 : 19, k = bone * 12;
+      footX = m[k + 3] - player.x; footY = m[k + 7] - player.y;
+      footZ = m[k + 11] - (player.z || 0) - 3;
+      if (footZ > .25) return;
+    }
     var strength = landing ? G.clamp((player.landImpact || 180) / 180, 0.6, 1.35) : 1;
     var count = Math.round(profile.count * strength);
     for (var j = 0; j < count; j++) {
@@ -47,8 +54,8 @@
       var px = x + Math.cos(angle) * radius;
       var py = y + Math.sin(angle) * radius;
       if (!landing) {
-        px += fx * footX - fy * foot * 5;
-        py += fy * footX + fx * foot * 5;
+        px += rig ? footX : fx * footX - fy * footY;
+        py += rig ? footY : fy * footX + fx * footY;
       }
       if (blocked(w, px, py)) continue;
       if (!free.length) { dropped++; continue; }
@@ -132,7 +139,7 @@
       var steps = Math.min(MAX_STEPS, crossings);
       for (var k = 0; k < steps; k++) {
         var along = G.clamp((profile.spacing - before + k * profile.spacing) / distance, 0, 1);
-        var phase = player.walkPhase - distance * (1 - along) * 11 / Math.max(1, player.speed);
+        var phase = player.walkPhase - distance * (1 - along) * G.Movement.phasePerDistance(player, speed);
         emit(player, w, player.x - vx * dt * (1 - along), player.y - vy * dt * (1 - along),
           dx, dy, profile, false, phase);
       }
